@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/MainWindow.h"
 
+#include "client/FriendsService.h"
+#include "models/StatusIcon.h"
 #include "views/ConnectionsDialog.h"
 #include "views/DisconnectedPage.h"
+#include "views/FriendsPage.h"
 #include "views/PairDialog.h"
 #include "views/SettingsDialog.h"
 #include "views/PlaceholderPage.h"
@@ -11,6 +14,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -21,6 +25,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QToolBar>
 
 using namespace Qt::StringLiterals;
 
@@ -35,6 +40,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     : QMainWindow(parent)
     , m_client(client)
     , m_profiles(profiles)
+    , m_friends(new FriendsService(client, this))
     , m_root(new QStackedWidget(this))
     , m_disconnected(new DisconnectedPage(client, this))
     , m_mainArea(new QSplitter(Qt::Horizontal, this))
@@ -42,6 +48,8 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_pages(new QStackedWidget(this))
     , m_connIcon(new QLabel(this))
     , m_connText(new QLabel(this))
+    , m_friendsIcon(new QLabel(this))
+    , m_friendsText(new QLabel(this))
 {
     setMinimumSize(720, 480);
 
@@ -75,7 +83,11 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     connect(m_disconnected, &DisconnectedPage::manageConnectionsRequested, this,
             &MainWindow::manageConnections);
     connect(m_disconnected, &DisconnectedPage::pairAgainRequested, this, &MainWindow::pairAgain);
+    connect(m_friends, &FriendsService::summaryChanged, this, &MainWindow::updateFriendsSummary);
+    connect(m_friends, &FriendsService::loadedChanged, this, &MainWindow::updateFriendsSummary);
+    connect(m_friends, &FriendsService::requestsChanged, this, &MainWindow::updateFriendsSummary);
     onStateChanged();
+    updateFriendsSummary();
     updateTitle();
 }
 
@@ -88,9 +100,9 @@ void MainWindow::createPages()
     addPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
             new PlaceholderPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
                                 tr("Downloads and uploads will appear here.")));
-    addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"),
-            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"),
-                                tr("Add friends with their friend code, and share yours with them.")));
+    m_friendsPage = new FriendsPage(m_friends, this);
+    m_friendsRow = m_nav->count();
+    addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
     addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
             new PlaceholderPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
                                 tr("Browse a friend's shared folders.")));
@@ -147,6 +159,29 @@ void MainWindow::createMenus()
     if (!m_pageActions.isEmpty())
         m_pageActions.first()->setChecked(true);
 
+    QMenu *friends = menuBar()->addMenu(tr("F&riends"));
+    QAction *addFriend = friends->addAction(themeIcon(QIcon::ThemeIcon::ContactNew),
+                                            tr("&Add Friend…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A),
+                                            this, [this] {
+                                                showFriendsPage();
+                                                m_friendsPage->addFriend();
+                                            });
+    addFriend->setToolTip(tr("Add a friend from the friend code they sent you"));
+    QAction *myCode = friends->addAction(tr("&My Friend Code…"), this, [this] {
+        m_friendsPage->showMyCode();
+    });
+    myCode->setToolTip(tr("Show the code to send to friends"));
+    QAction *copyCode = friends->addAction(themeIcon(QIcon::ThemeIcon::EditCopy),
+                                           tr("&Copy My Friend Code"), this, &MainWindow::copyMyCode);
+    m_connectedActions = {addFriend, myCode, copyCode};
+
+    QToolBar *toolbar = addToolBar(tr("Main Toolbar"));
+    toolbar->setObjectName("mainToolbar");
+    toolbar->setMovable(false);
+    toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toolbar->addAction(addFriend);
+    toolbar->addAction(myCode);
+
     QMenu *help = menuBar()->addMenu(tr("&Help"));
     QAction *about = help->addAction(tr("&About Relvia"), this, &MainWindow::showAbout);
     about->setIcon(themeIcon(QIcon::ThemeIcon::HelpAbout));
@@ -163,6 +198,51 @@ void MainWindow::createStatusBar()
     layout->addWidget(m_connIcon);
     layout->addWidget(m_connText);
     statusBar()->addWidget(box);
+
+    auto *friendsBox = new QWidget(this);
+    auto *friendsLayout = new QHBoxLayout(friendsBox);
+    friendsLayout->setContentsMargins(4, 0, 4, 0);
+    friendsLayout->setSpacing(6);
+    friendsLayout->addWidget(m_friendsIcon);
+    friendsLayout->addWidget(m_friendsText);
+    statusBar()->addPermanentWidget(friendsBox);
+}
+
+void MainWindow::updateFriendsSummary()
+{
+    const bool show = m_client->state() == DaemonClient::State::Connected && m_friends->isLoaded();
+    const int total = int(m_friends->friends().size());
+    const int online = m_friends->onlineCount();
+    m_friendsIcon->setVisible(show);
+    m_friendsText->setVisible(show);
+    if (show) {
+        m_friendsIcon->setPixmap(
+            StatusIcon::dot(online > 0 ? StatusIcon::online() : StatusIcon::offline()).pixmap(10, 10));
+        m_friendsText->setText(total == 0 ? tr("No friends yet")
+                                          : tr("%1/%2 friends online").arg(online).arg(total));
+    }
+    // Show pending requests on the navigation item.
+    if (QListWidgetItem *item = m_nav->item(m_friendsRow)) {
+        const qsizetype pending = show ? m_friends->requests().size() : 0;
+        item->setText(pending > 0 ? tr("Friends (%1)").arg(pending) : tr("Friends"));
+        QFont f = item->font();
+        f.setBold(pending > 0);
+        item->setFont(f);
+    }
+}
+
+void MainWindow::showFriendsPage()
+{
+    m_nav->setCurrentRow(m_friendsRow);
+}
+
+void MainWindow::copyMyCode()
+{
+    const QString code = m_friends->identity().friendCode;
+    if (code.isEmpty())
+        return;
+    QApplication::clipboard()->setText(code);
+    statusBar()->showMessage(tr("Your friend code was copied to the clipboard."), 4000);
 }
 
 void MainWindow::onStateChanged()
@@ -195,6 +275,9 @@ void MainWindow::onStateChanged()
     m_connText->setText(text);
     if (m_settingsAction)
         m_settingsAction->setEnabled(connected);
+    for (QAction *a : std::as_const(m_connectedActions))
+        a->setEnabled(connected);
+    updateFriendsSummary();
 }
 
 bool MainWindow::localDaemonAvailable() const
@@ -282,7 +365,7 @@ void MainWindow::pairAgain()
 
 void MainWindow::showSettings()
 {
-    SettingsDialog dlg(m_client, this);
+    SettingsDialog dlg(m_client, m_friends, this);
     dlg.exec();
 }
 
@@ -319,6 +402,7 @@ void MainWindow::restoreSettings()
     if (!restoreGeometry(s.value("mainWindow/geometry").toByteArray()))
         resize(1000, 640);
     m_mainArea->restoreState(s.value("mainWindow/splitter").toByteArray());
+    restoreState(s.value("mainWindow/state").toByteArray());
     const int page = s.value("mainWindow/page", 0).toInt();
     if (page >= 0 && page < m_nav->count())
         m_nav->setCurrentRow(page);
@@ -330,4 +414,5 @@ void MainWindow::saveSettings() const
     s.setValue("mainWindow/geometry", saveGeometry());
     s.setValue("mainWindow/splitter", m_mainArea->saveState());
     s.setValue("mainWindow/page", m_nav->currentRow());
+    s.setValue("mainWindow/state", saveState());
 }

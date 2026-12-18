@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/UiHelpers.h"
 
+#include "models/StatusIcon.h"
+
 #include <QFontDatabase>
 #include <QLabel>
-#include <QPainter>
-#include <QPixmap>
 
 namespace Ui {
 
@@ -30,22 +30,20 @@ void fixWrappedLabelWidth(QLabel *label, int width)
     label->setFixedHeight(label->text().isEmpty() ? 0 : label->heightForWidth(width));
 }
 
+QString sentence(const QString &message)
+{
+    QString s = message.trimmed();
+    if (s.isEmpty())
+        return s;
+    s[0] = s[0].toUpper();
+    if (!s.endsWith(u'.') && !s.endsWith(u'!') && !s.endsWith(u'?'))
+        s += u'.';
+    return s;
+}
+
 QIcon statusDot(const QColor &color, int size)
 {
-    QIcon icon;
-    // Provide 1x and 2x so it stays crisp on high-DPI screens.
-    for (int scale : {1, 2}) {
-        QPixmap pm(size * scale, size * scale);
-        pm.setDevicePixelRatio(scale);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(color.darker(130));
-        p.setBrush(color);
-        p.drawEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
-        icon.addPixmap(pm);
-    }
-    return icon;
+    return StatusIcon::dot(color, size);
 }
 
 QFont monospaceFont()

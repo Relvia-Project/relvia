@@ -8,6 +8,7 @@
 #include <QWidget>
 
 class DaemonClient;
+class FriendsService;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -62,10 +63,28 @@ private:
     bool m_subscribed = false;
 };
 
+// Settings ▸ Privacy: friend requests and blocked people.
+class PrivacyPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit PrivacyPage(FriendsService *friends, QWidget *parent = nullptr);
+
+private:
+    void refreshBlocked();
+    void unblock();
+
+    FriendsService *m_friends;
+    QCheckBox *m_acceptRequests;
+    QTreeWidget *m_blocked;
+    QPushButton *m_unblock;
+};
+
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(DaemonClient *client, QWidget *parent = nullptr);
+    SettingsDialog(DaemonClient *client, FriendsService *friends, QWidget *parent = nullptr);
 };

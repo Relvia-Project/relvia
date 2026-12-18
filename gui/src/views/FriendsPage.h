@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QWidget>
+
+class FriendsModel;
+class FriendsService;
+class QAction;
+class QGroupBox;
+class QLabel;
+class QPushButton;
+class QSortFilterProxyModel;
+class QStackedWidget;
+class QTreeView;
+class QTreeWidget;
+
+// The Friends page: the friend list with online status, pending friend
+// requests, and the actions on them.
+class FriendsPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    FriendsPage(FriendsService *service, QWidget *parent = nullptr);
+
+    void addFriend();
+    void showMyCode();
+
+private:
+    void updateRequests();
+    void updateEmptyState();
+    void updateActions();
+    void selectPending();
+    QString currentId() const;
+    QString currentName() const;
+    void renameSelected();
+    void removeSelected();
+    void blockSelected();
+    void copyFingerprint();
+    QString selectedRequestId() const;
+    void acceptRequest();
+    void rejectRequest();
+    void blockRequest();
+    void showError(const QString &what, const QString &message);
+
+    FriendsService *m_service;
+    FriendsModel *m_model;
+    QSortFilterProxyModel *m_proxy;
+
+    QGroupBox *m_requestsBox;
+    QLabel *m_requestsLabel;
+    QTreeWidget *m_requests;
+    QPushButton *m_accept;
+    QPushButton *m_reject;
+    QPushButton *m_blockRequest;
+
+    QStackedWidget *m_listStack;
+    QTreeView *m_view;
+    QWidget *m_empty;
+
+    QAction *m_renameAction;
+    QAction *m_removeAction;
+    QAction *m_blockAction;
+    QAction *m_copyFingerprintAction;
+    QPushButton *m_rename;
+    QPushButton *m_remove;
+    QPushButton *m_block;
+
+    QString m_selectAfterReset; // friend to select once the list contains it
+};

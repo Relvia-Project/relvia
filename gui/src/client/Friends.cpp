@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/Friends.h"
+
+#include <QJsonArray>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QDateTime time(const QJsonObject &o, QLatin1StringView key)
+{
+    const QString s = o.value(key).toString();
+    return s.isEmpty() ? QDateTime() : QDateTime::fromString(s, Qt::ISODateWithMs);
+}
+
+QStringList strings(const QJsonObject &o, QLatin1StringView key)
+{
+    QStringList out;
+    const QJsonArray a = o.value(key).toArray();
+    for (const QJsonValue &v : a)
+        out.append(v.toString());
+    return out;
+}
+
+} // namespace
+
+Identity Identity::fromJson(const QJsonObject &o)
+{
+    Identity i;
+    i.id = o.value("id"_L1).toString();
+    i.fingerprint = o.value("fingerprint"_L1).toString();
+    i.name = o.value("name"_L1).toString();
+    i.friendCode = o.value("friendCode"_L1).toString();
+    i.addresses = strings(o, "addresses"_L1);
+    i.listenAddress = o.value("listenAddress"_L1).toString();
+    i.listenError = o.value("listenError"_L1).toString();
+    return i;
+}
+
+Friend Friend::fromJson(const QJsonObject &o)
+{
+    Friend f;
+    f.id = o.value("id"_L1).toString();
+    f.fingerprint = o.value("fingerprint"_L1).toString();
+    f.name = o.value("name"_L1).toString();
+    f.nickname = o.value("nickname"_L1).toString();
+    f.state = o.value("state"_L1).toString();
+    f.address = o.value("address"_L1).toString();
+    f.addresses = strings(o, "addresses"_L1);
+    f.latencyMs = o.contains("latencyMs"_L1) ? o.value("latencyMs"_L1).toDouble() : -1;
+    f.connectedAt = time(o, "connectedAt"_L1);
+    f.lastSeenAt = time(o, "lastSeenAt"_L1);
+    f.addedAt = time(o, "addedAt"_L1);
+    f.requestSent = o.value("requestSent"_L1).toBool();
+    f.lastError = o.value("lastError"_L1).toString();
+    return f;
+}
+
+FriendRequest FriendRequest::fromJson(const QJsonObject &o)
+{
+    FriendRequest r;
+    r.id = o.value("id"_L1).toString();
+    r.fingerprint = o.value("fingerprint"_L1).toString();
+    r.name = o.value("name"_L1).toString();
+    r.addresses = strings(o, "addresses"_L1);
+    r.address = o.value("address"_L1).toString();
+    r.receivedAt = time(o, "receivedAt"_L1);
+    return r;
+}
+
+BlockedPeer BlockedPeer::fromJson(const QJsonObject &o)
+{
+    BlockedPeer b;
+    b.id = o.value("id"_L1).toString();
+    b.fingerprint = o.value("fingerprint"_L1).toString();
+    b.name = o.value("name"_L1).toString();
+    b.blockedAt = time(o, "blockedAt"_L1);
+    return b;
+}
+
+FriendCodeInfo FriendCodeInfo::fromJson(const QJsonObject &o)
+{
+    FriendCodeInfo i;
+    i.id = o.value("id"_L1).toString();
+    i.fingerprint = o.value("fingerprint"_L1).toString();
+    i.name = o.value("name"_L1).toString();
+    i.addresses = strings(o, "addresses"_L1);
+    i.createdAt = time(o, "createdAt"_L1);
+    i.isSelf = o.value("isSelf"_L1).toBool();
+    i.isFriend = o.value("isFriend"_L1).toBool();
+    i.isBlocked = o.value("isBlocked"_L1).toBool();
+    i.hasRequest = o.value("hasRequest"_L1).toBool();
+    return i;
+}
+
+bool FriendCodes::looksLikeCode(const QString &text)
+{
+    return text.contains("relvia1:"_L1, Qt::CaseInsensitive);
+}

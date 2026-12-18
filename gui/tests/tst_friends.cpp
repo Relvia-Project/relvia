@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "DaemonProcess.h"
+#include "client/Friends.h"
+#include "client/FriendsService.h"
+#include "models/FriendsModel.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+// Runs a FriendsService call and waits for its completion.
+bool wait(const std::function<void(FriendsService::Done)> &start, QString *error = nullptr)
+{
+    bool done = false, ok = false;
+    start([&](const RpcError *e) {
+        done = true;
+        ok = !e;
+        if (e && error)
+            *error = e->message;
+    });
+    (void)QTest::qWaitFor([&] { return done; }, 10000);
+    return ok;
+}
+
+} // namespace
+
+class TestFriends : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void parseJson()
+    {
+        const QJsonObject o{
+            {u"id"_s, u"abc"_s},
+            {u"fingerprint"_s, u"RLV-AAAA-BBBB-CCCC"_s},
+            {u"name"_s, u"Bob"_s},
+            {u"nickname"_s, u""_s},
+            {u"state"_s, u"online"_s},
+            {u"address"_s, u"192.0.2.1:47530"_s},
+            {u"addresses"_s, QJsonArray{u"192.0.2.1:47530"_s}},
+            {u"latencyMs"_s, 0.4},
+            {u"addedAt"_s, u"2026-12-17T10:00:00Z"_s},
+            {u"requestSent"_s, false},
+        };
+        const Friend f = Friend::fromJson(o);
+        QVERIFY(f.isOnline());
+        QCOMPARE(f.displayName(), u"Bob"_s);
+        QCOMPARE(f.addresses, QStringList{u"192.0.2.1:47530"_s});
+        QCOMPARE(f.addedAt, QDateTime(QDate(2026, 12, 17), QTime(10, 0), QTimeZone::UTC));
+        QVERIFY(!f.lastSeenAt.isValid());
+        QCOMPARE(FriendsModel::latencyText(f), u"<1 ms"_s);
+        QCOMPARE(FriendsModel::statusText(f), u"Online"_s);
+
+        Friend g = Friend::fromJson(QJsonObject{{u"name"_s, u"Carol"_s},
+                                                {u"nickname"_s, u"C"_s},
+                                                {u"state"_s, u"offline"_s},
+                                                {u"requestSent"_s, true}});
+        QCOMPARE(g.displayName(), u"C"_s);
+        QCOMPARE(g.latencyMs, -1.0);
+        QCOMPARE(FriendsModel::latencyText(g), QString());
+        QCOMPARE(FriendsModel::statusText(g), u"Waiting for them to accept"_s);
+
+        QVERIFY(FriendCodes::looksLikeCode(u"here: RELVIA1:abc"_s));
+        QVERIFY(!FriendCodes::looksLikeCode(u"hello"_s));
+    }
+
+    // Two real daemons befriend each other through the GUI's service and
+    // model: add, request, accept, online, rename, remove, block.
+    void endToEnd()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        FriendsService a(alice.local.get()), b(bob.local.get());
+        FriendsModel aModel(&a), bModel(&b);
+        QVERIFY(QTest::qWaitFor([&] { return a.isLoaded() && b.isLoaded(); }, 10000));
+        QCOMPARE(aModel.rowCount(), 0);
+
+        QVERIFY(wait([&](auto done) { a.setName(u"Alice"_s, nullptr, done); }));
+        QVERIFY(wait([&](auto done) { b.setName(u"Bob"_s, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return b.identity().name == u"Bob"_s; }, 5000));
+        const QString bobCode = b.identity().friendCode;
+        QVERIFY(bobCode.startsWith(u"relvia1:"_s));
+
+        // Live validation.
+        bool parsed = false;
+        FriendCodeInfo info;
+        a.parseCode(bobCode, nullptr, [&](const FriendCodeInfo &i) { info = i; parsed = true; }, {});
+        QVERIFY(QTest::qWaitFor([&] { return parsed; }, 5000));
+        QCOMPARE(info.name, u"Bob"_s);
+        QCOMPARE(info.fingerprint, b.identity().fingerprint);
+        QVERIFY(!info.isSelf && !info.isFriend);
+        QString err;
+        bool failed = false;
+        a.parseCode(u"relvia1:zzzz"_s, nullptr, [](const FriendCodeInfo &) {},
+                    [&](const RpcError &e) { err = e.message; failed = true; });
+        QVERIFY(QTest::qWaitFor([&] { return failed; }, 5000));
+        QVERIFY(err.contains(u"damaged"_s));
+
+        // Alice adds Bob; Bob sees a request and accepts it.
+        QVERIFY(wait([&](auto done) { a.addFriend(bobCode, u"Bobby"_s, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return aModel.rowCount() == 1; }, 5000));
+        QCOMPARE(aModel.data(aModel.index(0, FriendsModel::NameColumn)).toString(), u"Bobby"_s);
+        QVERIFY(QTest::qWaitFor([&] { return b.requests().size() == 1; }, 10000));
+        QCOMPARE(b.requests().first().name, u"Alice"_s);
+        QVERIFY(wait([&](auto done) { b.acceptRequest(b.requests().first().id, nullptr, done); }));
+
+        QVERIFY(QTest::qWaitFor([&] { return a.onlineCount() == 1 && b.onlineCount() == 1; }, 10000));
+        QVERIFY(b.requests().isEmpty());
+        QCOMPARE(bModel.rowCount(), 1);
+        QCOMPARE(bModel.data(bModel.index(0, FriendsModel::StatusColumn)).toString(), u"Online"_s);
+        QVERIFY(bModel.data(bModel.index(0, 0), FriendsModel::OnlineRole).toBool());
+        QVERIFY(QTest::qWaitFor([&] { return a.friends().first().latencyMs >= 0; }, 5000));
+
+        // Rename (local nickname) updates the model in place.
+        QSignalSpy reset(&bModel, &QAbstractItemModel::modelReset);
+        QVERIFY(wait([&](auto done) { b.renameFriend(a.identity().id, u"Ally"_s, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor(
+            [&] { return bModel.data(bModel.index(0, 0)).toString() == u"Ally"_s; }, 5000));
+        QCOMPARE(reset.count(), 0);
+
+        // Alice removes Bob: Bob's side drops at once.
+        const QString bobId = b.identity().id;
+        QVERIFY(wait([&](auto done) { a.removeFriend(bobId, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return aModel.rowCount() == 0; }, 5000));
+        QVERIFY(QTest::qWaitFor([&] { return b.onlineCount() == 0; }, 3000));
+
+        // Bob reconnects and lands in Alice's requests; she blocks him.
+        QVERIFY(QTest::qWaitFor([&] { return a.requests().size() == 1; }, 15000));
+        QVERIFY(wait([&](auto done) { a.block(bobId, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return a.requests().isEmpty(); }, 5000));
+        QList<BlockedPeer> blocked;
+        bool fetched = false;
+        a.fetchBlocked(nullptr, [&](const QList<BlockedPeer> &l) { blocked = l; fetched = true; });
+        QVERIFY(QTest::qWaitFor([&] { return fetched; }, 5000));
+        QCOMPARE(blocked.size(), 1);
+        QCOMPARE(blocked.first().id, bobId);
+        QVERIFY(wait([&](auto done) { a.unblock(bobId, nullptr, done); }));
+
+        // Settings round trip, seen through the event.
+        QVERIFY(a.acceptRequests());
+        QVERIFY(wait([&](auto done) { a.setAcceptRequests(false, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return !a.acceptRequests(); }, 5000));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestFriends)
+#include "tst_friends.moc"

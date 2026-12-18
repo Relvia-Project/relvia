@@ -6,6 +6,8 @@
 #include <QMainWindow>
 
 class DisconnectedPage;
+class FriendsPage;
+class FriendsService;
 class ProfileStore;
 class QLabel;
 class QListWidget;
@@ -38,12 +40,19 @@ private:
     void manageConnections();
     void pairAgain();
     void showSettings();
+    void showFriendsPage();
+    void updateFriendsSummary();
+    void copyMyCode();
     bool localDaemonAvailable() const;
     void restoreSettings();
     void saveSettings() const;
 
     DaemonClient *m_client;
     ProfileStore *m_profiles;
+    FriendsService *m_friends;
+    FriendsPage *m_friendsPage = nullptr;
+    int m_friendsRow = -1;
+    QList<QAction *> m_connectedActions; // enabled only while connected
     QMenu *m_connectMenu = nullptr;
     QAction *m_settingsAction = nullptr;
     QStackedWidget *m_root;          // disconnected page | main area
@@ -53,5 +62,7 @@ private:
     QStackedWidget *m_pages;
     QLabel *m_connIcon;
     QLabel *m_connText;
+    QLabel *m_friendsIcon;
+    QLabel *m_friendsText;
     QList<QAction *> m_pageActions;
 };

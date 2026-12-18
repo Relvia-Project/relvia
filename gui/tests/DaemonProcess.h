@@ -38,7 +38,11 @@ public:
         local = std::make_unique<DaemonClient>();
         local->setProfile(ConnectionProfile::makeLocal(endpoint));
         local->setDaemonExecutable(executable());
-        local->setDaemonArguments(QStringList{QStringLiteral("--home"), m_home.path()} + extraArgs);
+        // Loopback peer port: tests must not bind the real one (47530).
+        local->setDaemonArguments(QStringList{QStringLiteral("--home"), m_home.path(),
+                                              QStringLiteral("--peer-listen"),
+                                              QStringLiteral("127.0.0.1:0")}
+                                  + extraArgs);
         local->start();
         return QTest::qWaitFor([&] { return local->state() == DaemonClient::State::Connected; }, 20000);
     }

@@ -2,6 +2,7 @@
 #include "views/SettingsDialog.h"
 
 #include "client/DaemonClient.h"
+#include "client/FriendsService.h"
 #include "views/UiHelpers.h"
 
 #include <QApplication>
@@ -385,12 +386,107 @@ void RemoteControlPage::showError(const QString &what, const QString &message)
     box.exec();
 }
 
-SettingsDialog::SettingsDialog(DaemonClient *client, QWidget *parent)
+PrivacyPage::PrivacyPage(FriendsService *friends, QWidget *parent)
+    : QWidget(parent)
+    , m_friends(friends)
+    , m_acceptRequests(new QCheckBox(tr("&Accept friend requests"), this))
+    , m_blocked(new QTreeWidget(this))
+    , m_unblock(new QPushButton(tr("&Unblock"), this))
+{
+    auto *requestsBox = new QGroupBox(tr("Friend requests"), this);
+    auto *requestsHelp = new QLabel(
+        tr("When someone adds your friend code and connects, you get a request you can accept "
+           "with one click, so codes only have to be sent one way. When this is off, both of "
+           "you have to add each other's code."),
+        this);
+    requestsHelp->setWordWrap(true);
+    Ui::makeSecondary(requestsHelp);
+    auto *requestsLayout = new QVBoxLayout(requestsBox);
+    requestsLayout->addWidget(m_acceptRequests);
+    requestsLayout->addWidget(requestsHelp);
+
+    auto *blockedBox = new QGroupBox(tr("Blocked people"), this);
+    auto *blockedHelp = new QLabel(tr("Friend requests from these people are ignored."), this);
+    blockedHelp->setWordWrap(true);
+    m_blocked->setHeaderLabels({tr("Name"), tr("Fingerprint"), tr("Blocked")});
+    m_blocked->setRootIsDecorated(false);
+    m_blocked->setUniformRowHeights(true);
+    m_blocked->setAllColumnsShowFocus(true);
+    m_blocked->header()->resizeSection(0, 180);
+    m_blocked->header()->resizeSection(1, 180);
+    m_unblock->setEnabled(false);
+    connect(m_blocked, &QTreeWidget::itemSelectionChanged, this, [this] {
+        const QTreeWidgetItem *item = m_blocked->currentItem();
+        m_unblock->setEnabled(item && item->isSelected());
+    });
+    connect(m_unblock, &QPushButton::clicked, this, &PrivacyPage::unblock);
+    auto *blockedButtons = new QVBoxLayout;
+    blockedButtons->addWidget(m_unblock);
+    blockedButtons->addStretch();
+    auto *blockedRow = new QHBoxLayout;
+    blockedRow->addWidget(m_blocked, 1);
+    blockedRow->addLayout(blockedButtons);
+    auto *blockedLayout = new QVBoxLayout(blockedBox);
+    blockedLayout->addWidget(blockedHelp);
+    blockedLayout->addLayout(blockedRow);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(requestsBox);
+    layout->addWidget(blockedBox, 1);
+
+    auto syncCheck = [this] {
+        const QSignalBlocker block(m_acceptRequests);
+        m_acceptRequests->setChecked(m_friends->acceptRequests());
+    };
+    syncCheck();
+    connect(m_friends, &FriendsService::settingsChanged, this, syncCheck);
+    connect(m_acceptRequests, &QCheckBox::toggled, this, [this, syncCheck](bool on) {
+        m_friends->setAcceptRequests(on, this, [this, syncCheck](const RpcError *e) {
+            if (!e)
+                return;
+            syncCheck();
+            QMessageBox::warning(this, tr("Privacy"), Ui::sentence(e->message));
+        });
+    });
+    connect(m_friends, &FriendsService::blockedChanged, this, &PrivacyPage::refreshBlocked);
+    connect(m_friends, &FriendsService::loadedChanged, this, &PrivacyPage::refreshBlocked);
+    refreshBlocked();
+}
+
+void PrivacyPage::refreshBlocked()
+{
+    m_friends->fetchBlocked(this, [this](const QList<BlockedPeer> &list) {
+        m_blocked->clear();
+        for (const BlockedPeer &b : list) {
+            auto *item = new QTreeWidgetItem(m_blocked);
+            item->setData(0, Qt::UserRole, b.id);
+            item->setText(0, b.name.isEmpty() ? tr("(no name)") : b.name);
+            item->setText(1, b.fingerprint);
+            item->setFont(1, Ui::monospaceFont());
+            item->setText(2, formatTime(b.blockedAt));
+        }
+        m_unblock->setEnabled(false);
+    });
+}
+
+void PrivacyPage::unblock()
+{
+    const QTreeWidgetItem *item = m_blocked->currentItem();
+    if (!item)
+        return;
+    m_friends->unblock(item->data(0, Qt::UserRole).toString(), this, [this](const RpcError *e) {
+        if (e)
+            QMessageBox::warning(this, tr("Privacy"), Ui::sentence(e->message));
+    });
+}
+
+SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("Settings — %1").arg(client->profile().name));
 
     auto *tabs = new QTabWidget(this);
+    tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
     tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);

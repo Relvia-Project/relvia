@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/FriendsService.h"
+
+#include "client/DaemonClient.h"
+
+#include <QJsonArray>
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+FriendsService::FriendsService(DaemonClient *client, QObject *parent)
+    : QObject(parent)
+    , m_client(client)
+{
+    connect(client, &DaemonClient::stateChanged, this, &FriendsService::onClientState);
+    connect(client->rpc(), &JsonRpcConnection::notificationReceived, this,
+            &FriendsService::onNotification);
+    onClientState();
+}
+
+int FriendsService::onlineCount() const
+{
+    return int(std::count_if(m_friends.begin(), m_friends.end(),
+                             [](const Friend &f) { return f.isOnline(); }));
+}
+
+const Friend *FriendsService::findFriend(const QString &id) const
+{
+    for (const Friend &f : m_friends) {
+        if (f.id == id)
+            return &f;
+    }
+    return nullptr;
+}
+
+void FriendsService::onClientState()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    if (connected == m_connected)
+        return;
+    m_connected = connected;
+    ++m_generation;
+    if (!connected) {
+        const bool wasLoaded = m_loaded;
+        m_loaded = false;
+        m_identity = {};
+        m_friends.clear();
+        m_requests.clear();
+        Q_EMIT friendsReset();
+        Q_EMIT requestsChanged();
+        Q_EMIT identityChanged();
+        Q_EMIT summaryChanged();
+        if (wasLoaded)
+            Q_EMIT loadedChanged();
+        return;
+    }
+    // Subscribe before loading so no change between the two is missed.
+    m_client->rpc()->call(u"daemon.subscribe"_s,
+                          QJsonObject{{u"topics"_s, QJsonArray{u"friend"_s, u"identity"_s}}},
+                          this, [](const QJsonValue &) {});
+    refresh();
+}
+
+void FriendsService::refresh()
+{
+    if (!m_connected)
+        return;
+    m_pendingLoads = 4;
+    refreshIdentity();
+    refreshFriends();
+    refreshRequests();
+    const quint64 gen = m_generation;
+    m_client->rpc()->call(u"friends.getSettings"_s, QJsonValue(), this,
+                          [this, gen](const QJsonValue &v) {
+                              if (gen != m_generation)
+                                  return;
+                              m_acceptRequests = v.toObject().value("acceptRequests"_L1).toBool(true);
+                              Q_EMIT settingsChanged();
+                              markPartLoaded();
+                          });
+}
+
+void FriendsService::markPartLoaded()
+{
+    if (m_loaded || m_pendingLoads <= 0)
+        return;
+    if (--m_pendingLoads == 0) {
+        m_loaded = true;
+        Q_EMIT loadedChanged();
+    }
+}
+
+void FriendsService::refreshIdentity()
+{
+    const quint64 gen = m_generation;
+    m_client->rpc()->call(u"identity.get"_s, QJsonValue(), this, [this, gen](const QJsonValue &v) {
+        if (gen != m_generation)
+            return;
+        m_identity = Identity::fromJson(v.toObject());
+        Q_EMIT identityChanged();
+        markPartLoaded();
+    });
+}
+
+void FriendsService::refreshFriends()
+{
+    const quint64 gen = m_generation;
+    m_client->rpc()->call(u"friends.list"_s, QJsonValue(), this, [this, gen](const QJsonValue &v) {
+        if (gen != m_generation)
+            return;
+        m_friends.clear();
+        const QJsonArray a = v.toArray();
+        for (const QJsonValue &f : a)
+            m_friends.append(Friend::fromJson(f.toObject()));
+        Q_EMIT friendsReset();
+        Q_EMIT summaryChanged();
+        markPartLoaded();
+    });
+}
+
+void FriendsService::refreshRequests()
+{
+    const quint64 gen = m_generation;
+    m_client->rpc()->call(u"friends.requests"_s, QJsonValue(), this, [this, gen](const QJsonValue &v) {
+        if (gen != m_generation)
+            return;
+        m_requests.clear();
+        const QJsonArray a = v.toArray();
+        for (const QJsonValue &r : a)
+            m_requests.append(FriendRequest::fromJson(r.toObject()));
+        Q_EMIT requestsChanged();
+        markPartLoaded();
+    });
+}
+
+void FriendsService::onNotification(const QString &method, const QJsonValue &params)
+{
+    if (!m_connected)
+        return;
+    if (method == "friend.status"_L1) {
+        const Friend f = Friend::fromJson(params.toObject());
+        for (int i = 0; i < m_friends.size(); ++i) {
+            if (m_friends[i].id == f.id) {
+                const bool wasOnline = m_friends[i].isOnline();
+                m_friends[i] = f;
+                Q_EMIT friendUpdated(i);
+                if (wasOnline != f.isOnline())
+                    Q_EMIT summaryChanged();
+                return;
+            }
+        }
+        // Not in our list yet: the list change event may still be coming.
+        refreshFriends();
+    } else if (method == "friend.listChanged"_L1) {
+        refreshFriends();
+    } else if (method == "friend.requestsChanged"_L1) {
+        refreshRequests();
+    } else if (method == "friend.blockedChanged"_L1) {
+        Q_EMIT blockedChanged();
+    } else if (method == "friend.settingsChanged"_L1) {
+        m_acceptRequests = params.toObject().value("acceptRequests"_L1).toBool(true);
+        Q_EMIT settingsChanged();
+    } else if (method == "identity.changed"_L1) {
+        m_identity = Identity::fromJson(params.toObject());
+        Q_EMIT identityChanged();
+    }
+}
+
+void FriendsService::simpleCall(const QString &method, const QJsonObject &params, QObject *context,
+                                Done done)
+{
+    if (!m_connected) {
+        const RpcError e{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}};
+        if (done)
+            done(&e);
+        return;
+    }
+    m_client->rpc()->call(
+        method, params, context,
+        [done](const QJsonValue &) {
+            if (done)
+                done(nullptr);
+        },
+        [done](const RpcError &e) {
+            if (done)
+                done(&e);
+        });
+}
+
+void FriendsService::parseCode(const QString &code, QObject *context,
+                               std::function<void(const FriendCodeInfo &)> onResult,
+                               std::function<void(const RpcError &)> onError)
+{
+    if (!m_connected) {
+        if (onError)
+            onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
+        return;
+    }
+    m_client->rpc()->call(
+        u"friends.parseCode"_s, QJsonObject{{u"code"_s, code}}, context,
+        [onResult](const QJsonValue &v) { onResult(FriendCodeInfo::fromJson(v.toObject())); },
+        [onError](const RpcError &e) {
+            if (onError)
+                onError(e);
+        });
+}
+
+void FriendsService::addFriend(const QString &code, const QString &nickname, QObject *context, Done done)
+{
+    QJsonObject p{{u"code"_s, code}};
+    if (!nickname.trimmed().isEmpty())
+        p.insert(u"nickname"_s, nickname.trimmed());
+    simpleCall(u"friends.add"_s, p, context, std::move(done));
+}
+
+void FriendsService::removeFriend(const QString &id, QObject *context, Done done)
+{
+    simpleCall(u"friends.remove"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
+}
+
+void FriendsService::renameFriend(const QString &id, const QString &nickname, QObject *context, Done done)
+{
+    simpleCall(u"friends.rename"_s, QJsonObject{{u"id"_s, id}, {u"nickname"_s, nickname.trimmed()}},
+               context, std::move(done));
+}
+
+void FriendsService::block(const QString &id, QObject *context, Done done)
+{
+    simpleCall(u"friends.block"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
+}
+
+void FriendsService::unblock(const QString &id, QObject *context, Done done)
+{
+    simpleCall(u"friends.unblock"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
+}
+
+void FriendsService::acceptRequest(const QString &id, QObject *context, Done done)
+{
+    simpleCall(u"friends.acceptRequest"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
+}
+
+void FriendsService::rejectRequest(const QString &id, QObject *context, Done done)
+{
+    simpleCall(u"friends.rejectRequest"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
+}
+
+void FriendsService::setName(const QString &name, QObject *context, Done done)
+{
+    simpleCall(u"identity.setName"_s, QJsonObject{{u"name"_s, name}}, context, std::move(done));
+}
+
+void FriendsService::setAcceptRequests(bool on, QObject *context, Done done)
+{
+    simpleCall(u"friends.setSettings"_s, QJsonObject{{u"acceptRequests"_s, on}}, context,
+               std::move(done));
+}
+
+void FriendsService::fetchBlocked(QObject *context,
+                                  std::function<void(const QList<BlockedPeer> &)> onResult)
+{
+    if (!m_connected)
+        return;
+    m_client->rpc()->call(u"friends.blocked"_s, QJsonValue(), context, [onResult](const QJsonValue &v) {
+        QList<BlockedPeer> out;
+        const QJsonArray a = v.toArray();
+        for (const QJsonValue &b : a)
+            out.append(BlockedPeer::fromJson(b.toObject()));
+        onResult(out);
+    });
+}

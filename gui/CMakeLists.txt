@@ -31,6 +31,10 @@ add_library(relvia_client STATIC
     src/client/DaemonStatus.h
     src/client/Endpoint.cpp
     src/client/Endpoint.h
+    src/client/Friends.cpp
+    src/client/Friends.h
+    src/client/FriendsService.cpp
+    src/client/FriendsService.h
     src/client/JsonRpcConnection.cpp
     src/client/JsonRpcConnection.h
     src/client/Pairing.cpp
@@ -43,15 +47,30 @@ target_compile_definitions(relvia_client PUBLIC
     QT_DISABLE_DEPRECATED_UP_TO=0x060800
     QT_NO_KEYWORDS)
 
+# --- Item models (Qt Gui, no widgets; unit-tested) ---------------------------
+add_library(relvia_models STATIC
+    src/models/FriendsModel.cpp
+    src/models/FriendsModel.h
+    src/models/StatusIcon.cpp
+    src/models/StatusIcon.h
+)
+target_link_libraries(relvia_models PUBLIC relvia_client Qt6::Gui)
+
 # --- GUI executable ----------------------------------------------------------
 qt_add_executable(relvia-gui WIN32
     src/main.cpp
+    src/views/AddFriendDialog.cpp
+    src/views/AddFriendDialog.h
     src/views/ConnectionsDialog.cpp
     src/views/ConnectionsDialog.h
     src/views/DisconnectedPage.cpp
     src/views/DisconnectedPage.h
+    src/views/FriendsPage.cpp
+    src/views/FriendsPage.h
     src/views/MainWindow.cpp
     src/views/MainWindow.h
+    src/views/MyCodeDialog.cpp
+    src/views/MyCodeDialog.h
     src/views/PairDialog.cpp
     src/views/PairDialog.h
     src/views/PlaceholderPage.cpp
@@ -63,7 +82,7 @@ qt_add_executable(relvia-gui WIN32
     src/views/WelcomeDialog.cpp
     src/views/WelcomeDialog.h
 )
-target_link_libraries(relvia-gui PRIVATE relvia_client Qt6::Widgets)
+target_link_libraries(relvia-gui PRIVATE relvia_client relvia_models Qt6::Widgets)
 target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${PROJECT_VERSION}")
 
 # `cmake --build --preset <p> --target run` starts the GUI with the preset's

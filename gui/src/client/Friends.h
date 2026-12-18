@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QDateTime>
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+
+// Mirrors of daemon/internal/api friend and identity types.
+
+// identity.get
+struct Identity
+{
+    QString id;
+    QString fingerprint;
+    QString name;
+    QString friendCode;
+    QStringList addresses;
+    QString listenAddress;
+    QString listenError;
+
+    bool isValid() const { return !id.isEmpty(); }
+    static Identity fromJson(const QJsonObject &o);
+};
+
+// friends.list entry / friend.status event
+struct Friend
+{
+    QString id;
+    QString fingerprint;
+    QString name;     // the name they chose
+    QString nickname; // our local name for them
+    QString state;    // offline, connecting, online
+    QString address;  // live connection
+    QStringList addresses;
+    double latencyMs = -1; // < 0: not measured
+    QDateTime connectedAt;
+    QDateTime lastSeenAt;
+    QDateTime addedAt;
+    bool requestSent = false;
+    QString lastError;
+
+    QString displayName() const { return nickname.isEmpty() ? name : nickname; }
+    bool isOnline() const { return state == QLatin1String("online"); }
+    bool isConnecting() const { return state == QLatin1String("connecting"); }
+    static Friend fromJson(const QJsonObject &o);
+};
+
+// friends.requests entry
+struct FriendRequest
+{
+    QString id;
+    QString fingerprint;
+    QString name;
+    QStringList addresses;
+    QString address;
+    QDateTime receivedAt;
+
+    static FriendRequest fromJson(const QJsonObject &o);
+};
+
+// friends.blocked entry
+struct BlockedPeer
+{
+    QString id;
+    QString fingerprint;
+    QString name;
+    QDateTime blockedAt;
+
+    static BlockedPeer fromJson(const QJsonObject &o);
+};
+
+// friends.parseCode
+struct FriendCodeInfo
+{
+    QString id;
+    QString fingerprint;
+    QString name;
+    QStringList addresses;
+    QDateTime createdAt;
+    bool isSelf = false;
+    bool isFriend = false;
+    bool isBlocked = false;
+    bool hasRequest = false;
+
+    static FriendCodeInfo fromJson(const QJsonObject &o);
+};
+
+namespace FriendCodes {
+// True if the text contains something that looks like a friend code, so the
+// UI can tell "nothing pasted yet" from "damaged code".
+bool looksLikeCode(const QString &text);
+} // namespace FriendCodes

@@ -21,6 +21,9 @@ void fixWrappedLabelWidth(QLabel *label, int width);
 // The system's fixed-width font, preferring the modern ones on Windows
 // (Qt's default there is Courier New).
 QFont monospaceFont();
+// Turns a daemon error message ("friend code is damaged") into a sentence
+// for display ("Friend code is damaged.").
+QString sentence(const QString &message);
 // A small filled circle, used as a status indicator.
 QIcon statusDot(const QColor &color, int size = 10);
 

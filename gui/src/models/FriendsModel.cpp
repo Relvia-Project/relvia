@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "models/FriendsModel.h"
+
+#include "client/FriendsService.h"
+#include "models/StatusIcon.h"
+
+#include <QLocale>
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+FriendsModel::FriendsModel(FriendsService *service, QObject *parent)
+    : QAbstractTableModel(parent)
+    , m_service(service)
+{
+    connect(service, &FriendsService::friendsReset, this, &FriendsModel::sync);
+    connect(service, &FriendsService::friendUpdated, this, &FriendsModel::updateOne);
+    sync();
+}
+
+int FriendsModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_rows.size());
+}
+
+int FriendsModel::columnCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : ColumnCount;
+}
+
+const Friend *FriendsModel::friendAt(int row) const
+{
+    return row >= 0 && row < m_rows.size() ? &m_rows[row] : nullptr;
+}
+
+int FriendsModel::rowOf(const QString &id) const
+{
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows[i].id == id)
+            return i;
+    }
+    return -1;
+}
+
+QString FriendsModel::statusText(const Friend &f)
+{
+    if (f.isOnline())
+        return tr("Online");
+    if (f.requestSent)
+        return tr("Waiting for them to accept");
+    if (f.isConnecting())
+        return tr("Connecting…");
+    if (f.lastSeenAt.isValid()) {
+        // Just the time for today, just the date before that; the tooltip
+        // has both.
+        const QDateTime seen = f.lastSeenAt.toLocalTime();
+        const QString when = seen.date() == QDate::currentDate()
+                                 ? QLocale().toString(seen.time(), QLocale::ShortFormat)
+                                 : QLocale().toString(seen.date(), QLocale::ShortFormat);
+        return tr("Last seen %1").arg(when);
+    }
+    return tr("Never connected");
+}
+
+QString FriendsModel::latencyText(const Friend &f)
+{
+    if (!f.isOnline() || f.latencyMs < 0)
+        return {};
+    if (f.latencyMs < 1)
+        return tr("<1 ms");
+    return tr("%1 ms").arg(qRound(f.latencyMs));
+}
+
+QVariant FriendsModel::data(const QModelIndex &index, int role) const
+{
+    const Friend *f = friendAt(index.row());
+    if (!f || index.column() < 0 || index.column() >= ColumnCount)
+        return {};
+
+    switch (role) {
+    case IdRole:
+        return f->id;
+    case OnlineRole:
+        return f->isOnline();
+    case Qt::DisplayRole:
+        switch (index.column()) {
+        case NameColumn:
+            return f->displayName();
+        case StatusColumn:
+            return statusText(*f);
+        case LatencyColumn:
+            return latencyText(*f);
+        case AddressColumn:
+            return f->address;
+        case FingerprintColumn:
+            return f->fingerprint;
+        }
+        break;
+    case SortRole:
+        switch (index.column()) {
+        case NameColumn:
+            return f->displayName().toLower();
+        case StatusColumn:
+            // Online first, then pending, then by last seen.
+            {
+                const qint64 rank = f->isOnline() ? 0 : (f->isConnecting() || f->requestSent) ? 1 : 2;
+                const qint64 seen = f->lastSeenAt.isValid() ? f->lastSeenAt.toSecsSinceEpoch() : 0;
+                return rank * 100'000'000'000LL + (10'000'000'000LL - seen);
+            }
+        case LatencyColumn:
+            return f->latencyMs < 0 ? 1e12 : f->latencyMs;
+        case AddressColumn:
+            return f->address;
+        case FingerprintColumn:
+            return f->fingerprint;
+        }
+        break;
+    case Qt::DecorationRole:
+        if (index.column() == NameColumn) {
+            const QColor c = f->isOnline()                         ? StatusIcon::online()
+                             : (f->isConnecting() || f->requestSent) ? StatusIcon::pending()
+                                                                     : StatusIcon::offline();
+            return StatusIcon::dot(c);
+        }
+        break;
+    case Qt::ToolTipRole:
+        switch (index.column()) {
+        case NameColumn:
+            if (!f->nickname.isEmpty() && f->nickname != f->name)
+                return tr("Calls themselves \"%1\"").arg(f->name);
+            break;
+        case StatusColumn:
+            if (f->requestSent)
+                return tr("Your friend request reached them. You'll connect once they accept it.");
+            if (!f->isOnline()) {
+                QStringList lines;
+                if (f->lastSeenAt.isValid())
+                    lines << tr("Last seen %1").arg(QLocale().toString(f->lastSeenAt.toLocalTime(),
+                                                                       QLocale::LongFormat));
+                if (!f->lastError.isEmpty())
+                    lines << tr("Last connection attempt: %1").arg(f->lastError);
+                if (!lines.isEmpty())
+                    return lines.join(u'\n');
+            }
+            if (f->isOnline() && f->connectedAt.isValid())
+                return tr("Connected since %1")
+                    .arg(QLocale().toString(f->connectedAt.toLocalTime(), QLocale::ShortFormat));
+            break;
+        case AddressColumn:
+            if (!f->addresses.isEmpty())
+                return tr("Known addresses:\n%1").arg(f->addresses.join(u'\n'));
+            break;
+        }
+        break;
+    }
+    return {};
+}
+
+QVariant FriendsModel::headerData(int section, Qt::Orientation orientation, int role) const
+{
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+        return {};
+    switch (section) {
+    case NameColumn:
+        return tr("Name");
+    case StatusColumn:
+        return tr("Status");
+    case LatencyColumn:
+        return tr("Latency");
+    case AddressColumn:
+        return tr("Address");
+    case FingerprintColumn:
+        return tr("Fingerprint");
+    }
+    return {};
+}
+
+void FriendsModel::sync()
+{
+    const QList<Friend> next = m_service ? m_service->friends() : QList<Friend>();
+
+    // Remove rows that are gone (from the end, so indexes stay valid).
+    for (int i = int(m_rows.size()) - 1; i >= 0; --i) {
+        const QString &id = m_rows[i].id;
+        const bool kept = std::any_of(next.begin(), next.end(), [&](const Friend &f) { return f.id == id; });
+        if (!kept) {
+            beginRemoveRows({}, i, i);
+            m_rows.removeAt(i);
+            endRemoveRows();
+        }
+    }
+    // Update the rest and append new ones.
+    for (const Friend &f : next) {
+        const int row = rowOf(f.id);
+        if (row >= 0) {
+            m_rows[row] = f;
+            Q_EMIT dataChanged(index(row, 0), index(row, ColumnCount - 1));
+        } else {
+            const int at = int(m_rows.size());
+            beginInsertRows({}, at, at);
+            m_rows.append(f);
+            endInsertRows();
+        }
+    }
+}
+
+void FriendsModel::updateOne(int serviceIndex)
+{
+    if (!m_service || serviceIndex < 0 || serviceIndex >= m_service->friends().size())
+        return;
+    const Friend &f = m_service->friends().at(serviceIndex);
+    const int row = rowOf(f.id);
+    if (row < 0) {
+        sync();
+        return;
+    }
+    m_rows[row] = f;
+    Q_EMIT dataChanged(index(row, 0), index(row, ColumnCount - 1));
+}

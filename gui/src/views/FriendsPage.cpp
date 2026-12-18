@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/FriendsPage.h"
+
+#include "client/FriendsService.h"
+#include "models/FriendsModel.h"
+#include "views/AddFriendDialog.h"
+#include "views/MyCodeDialog.h"
+#include "views/UiHelpers.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLocale>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSortFilterProxyModel>
+#include <QStackedWidget>
+#include <QTreeView>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
+    : QWidget(parent)
+    , m_service(service)
+    , m_model(new FriendsModel(service, this))
+    , m_proxy(new QSortFilterProxyModel(this))
+    , m_requestsBox(new QGroupBox(tr("Friend requests"), this))
+    , m_requestsLabel(new QLabel(this))
+    , m_requests(new QTreeWidget(this))
+    , m_accept(new QPushButton(tr("&Accept"), this))
+    , m_reject(new QPushButton(tr("Re&ject"), this))
+    , m_blockRequest(new QPushButton(tr("B&lock"), this))
+    , m_listStack(new QStackedWidget(this))
+    , m_view(new QTreeView(this))
+    , m_empty(new QWidget(this))
+    , m_rename(new QPushButton(tr("Re&name…"), this))
+    , m_remove(new QPushButton(tr("&Remove…"), this))
+    , m_block(new QPushButton(tr("&Block…"), this))
+{
+    // --- Header ---------------------------------------------------------
+    auto *heading = new QLabel(tr("Friends"), this);
+    Ui::makeHeading(heading);
+
+    // --- Requests -------------------------------------------------------
+    m_requestsLabel->setWordWrap(true);
+    m_requests->setHeaderLabels({tr("Name"), tr("Fingerprint"), tr("From"), tr("Received")});
+    m_requests->setRootIsDecorated(false);
+    m_requests->setUniformRowHeights(true);
+    m_requests->setAllColumnsShowFocus(true);
+    m_requests->header()->setStretchLastSection(false);
+    m_requests->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_requests->header()->resizeSection(1, 190);
+    m_requests->header()->resizeSection(2, 160);
+    m_requests->header()->resizeSection(3, 150);
+    m_requests->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_requests->setAccessibleName(tr("Friend requests"));
+    connect(m_requests, &QTreeWidget::itemSelectionChanged, this, &FriendsPage::updateActions);
+    connect(m_accept, &QPushButton::clicked, this, &FriendsPage::acceptRequest);
+    connect(m_reject, &QPushButton::clicked, this, &FriendsPage::rejectRequest);
+    connect(m_blockRequest, &QPushButton::clicked, this, &FriendsPage::blockRequest);
+    m_accept->setToolTip(tr("Add them as a friend and connect"));
+    m_reject->setToolTip(tr("Discard the request. They can ask again later."));
+    m_blockRequest->setToolTip(tr("Discard the request and ignore any future ones from them"));
+
+    auto *requestButtons = new QVBoxLayout;
+    requestButtons->addWidget(m_accept);
+    requestButtons->addWidget(m_reject);
+    requestButtons->addWidget(m_blockRequest);
+    requestButtons->addStretch();
+    auto *requestsRow = new QHBoxLayout;
+    requestsRow->addWidget(m_requests, 1);
+    requestsRow->addLayout(requestButtons);
+    auto *requestsLayout = new QVBoxLayout(m_requestsBox);
+    requestsLayout->addWidget(m_requestsLabel);
+    requestsLayout->addLayout(requestsRow);
+    m_requestsBox->hide();
+
+    // --- Friend list ----------------------------------------------------
+    m_proxy->setSourceModel(m_model);
+    m_proxy->setSortRole(FriendsModel::SortRole);
+    m_view->setModel(m_proxy);
+    m_view->setRootIsDecorated(false);
+    m_view->setUniformRowHeights(true);
+    m_view->setAllColumnsShowFocus(true);
+    m_view->setSortingEnabled(true);
+    m_view->sortByColumn(FriendsModel::NameColumn, Qt::AscendingOrder);
+    m_view->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_view->setAccessibleName(tr("Friends"));
+    QHeaderView *hdr = m_view->header();
+    hdr->setStretchLastSection(false);
+    hdr->setSectionResizeMode(FriendsModel::StatusColumn, QHeaderView::Stretch);
+    hdr->resizeSection(FriendsModel::NameColumn, 170);
+    hdr->resizeSection(FriendsModel::LatencyColumn, 65);
+    hdr->resizeSection(FriendsModel::AddressColumn, 150);
+    hdr->resizeSection(FriendsModel::FingerprintColumn, 170);
+    connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            &FriendsPage::updateActions);
+
+    m_renameAction = new QAction(tr("Re&name…"), this);
+    m_renameAction->setShortcut(Qt::Key_F2);
+    m_renameAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_removeAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditDelete), tr("&Remove…"), this);
+    m_removeAction->setShortcut(QKeySequence::Delete);
+    m_removeAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_blockAction = new QAction(tr("&Block…"), this);
+    m_copyFingerprintAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy),
+                                          tr("&Copy Fingerprint"), this);
+    m_view->addAction(m_renameAction);
+    m_view->addAction(m_removeAction);
+    connect(m_renameAction, &QAction::triggered, this, &FriendsPage::renameSelected);
+    connect(m_removeAction, &QAction::triggered, this, &FriendsPage::removeSelected);
+    connect(m_blockAction, &QAction::triggered, this, &FriendsPage::blockSelected);
+    connect(m_copyFingerprintAction, &QAction::triggered, this, &FriendsPage::copyFingerprint);
+    connect(m_rename, &QPushButton::clicked, this, &FriendsPage::renameSelected);
+    connect(m_remove, &QPushButton::clicked, this, &FriendsPage::removeSelected);
+    connect(m_block, &QPushButton::clicked, this, &FriendsPage::blockSelected);
+    connect(m_view, &QTreeView::customContextMenuRequested, this, [this](const QPoint &pos) {
+        if (!m_view->indexAt(pos).isValid())
+            return;
+        QMenu menu(this);
+        menu.addAction(m_renameAction);
+        menu.addAction(m_copyFingerprintAction);
+        menu.addSeparator();
+        menu.addAction(m_removeAction);
+        menu.addAction(m_blockAction);
+        menu.exec(m_view->viewport()->mapToGlobal(pos));
+    });
+
+    // Empty state.
+    auto *emptyTitle = new QLabel(tr("No friends yet"), m_empty);
+    Ui::makeHeading(emptyTitle, 1.2);
+    auto *emptyText = new QLabel(
+        tr("Relvia shares files only with people you add. Send your friend code to a friend, and "
+           "add theirs when they send it to you."),
+        m_empty);
+    Ui::makeSecondary(emptyText);
+    emptyText->setAlignment(Qt::AlignCenter);
+    Ui::fixWrappedLabelWidth(emptyText, 380);
+    auto *emptyAdd = new QPushButton(tr("Add Friend…"), m_empty);
+    auto *emptyCode = new QPushButton(tr("My Friend Code…"), m_empty);
+    connect(emptyAdd, &QPushButton::clicked, this, &FriendsPage::addFriend);
+    connect(emptyCode, &QPushButton::clicked, this, &FriendsPage::showMyCode);
+    auto *emptyButtons = new QHBoxLayout;
+    emptyButtons->addStretch();
+    emptyButtons->addWidget(emptyAdd);
+    emptyButtons->addWidget(emptyCode);
+    emptyButtons->addStretch();
+    auto *emptyLayout = new QVBoxLayout(m_empty);
+    emptyLayout->addStretch();
+    emptyLayout->addWidget(emptyTitle, 0, Qt::AlignHCenter);
+    emptyLayout->addWidget(emptyText, 0, Qt::AlignHCenter);
+    emptyLayout->addSpacing(8);
+    emptyLayout->addLayout(emptyButtons);
+    emptyLayout->addStretch(2);
+
+    m_listStack->addWidget(m_view);
+    m_listStack->addWidget(m_empty);
+
+    auto *listButtons = new QHBoxLayout;
+    listButtons->addWidget(m_rename);
+    listButtons->addWidget(m_remove);
+    listButtons->addWidget(m_block);
+    listButtons->addStretch();
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(heading);
+    layout->addWidget(m_requestsBox);
+    layout->addWidget(m_listStack, 1);
+    layout->addLayout(listButtons);
+
+    connect(m_service, &FriendsService::requestsChanged, this, &FriendsPage::updateRequests);
+    connect(m_service, &FriendsService::friendsReset, this, &FriendsPage::updateEmptyState);
+    connect(m_service, &FriendsService::loadedChanged, this, &FriendsPage::updateEmptyState);
+    connect(m_model, &QAbstractItemModel::dataChanged, this, &FriendsPage::updateActions);
+    updateRequests();
+    updateEmptyState();
+    updateActions();
+}
+
+void FriendsPage::addFriend()
+{
+    AddFriendDialog dlg(m_service, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    // Select the new friend once the list has it.
+    m_selectAfterReset = dlg.addedId();
+    selectPending();
+}
+
+void FriendsPage::selectPending()
+{
+    if (m_selectAfterReset.isEmpty())
+        return;
+    const int row = m_model->rowOf(m_selectAfterReset);
+    if (row < 0)
+        return;
+    m_view->setCurrentIndex(m_proxy->mapFromSource(m_model->index(row, 0)));
+    m_selectAfterReset.clear();
+}
+
+void FriendsPage::showMyCode()
+{
+    MyCodeDialog dlg(m_service, this);
+    dlg.exec();
+}
+
+void FriendsPage::updateEmptyState()
+{
+    const bool empty = m_service->isLoaded() && m_service->friends().isEmpty();
+    m_listStack->setCurrentWidget(empty ? m_empty : static_cast<QWidget *>(m_view));
+    m_rename->setVisible(!empty);
+    m_remove->setVisible(!empty);
+    m_block->setVisible(!empty);
+    selectPending();
+}
+
+void FriendsPage::updateRequests()
+{
+    const QString selected = selectedRequestId();
+    const QList<FriendRequest> &reqs = m_service->requests();
+    m_requests->clear();
+    for (const FriendRequest &r : reqs) {
+        auto *item = new QTreeWidgetItem(m_requests);
+        item->setData(0, Qt::UserRole, r.id);
+        item->setText(0, r.name.isEmpty() ? tr("(no name)") : r.name);
+        item->setText(1, r.fingerprint);
+        item->setFont(1, Ui::monospaceFont());
+        item->setText(2, r.address);
+        item->setText(3, QLocale().toString(r.receivedAt.toLocalTime(), QLocale::ShortFormat));
+        if (r.id == selected)
+            m_requests->setCurrentItem(item);
+    }
+    if (!m_requests->currentItem() && m_requests->topLevelItemCount() > 0)
+        m_requests->setCurrentItem(m_requests->topLevelItem(0));
+    m_requestsLabel->setText(
+        tr("These people added you and want to connect. Only accept people you know: if a name "
+           "looks familiar but you're not sure, ask them for their fingerprint."));
+    m_requestsBox->setTitle(tr("Friend requests (%1)").arg(reqs.size()));
+    // Show up to four rows without wasting space on one.
+    const int rowH = m_requests->sizeHintForRow(0) > 0 ? m_requests->sizeHintForRow(0)
+                                                       : fontMetrics().height() + 8;
+    const int rows = std::clamp(int(reqs.size()), 1, 4);
+    m_requests->setFixedHeight(m_requests->header()->sizeHint().height() + rows * rowH
+                               + 2 * m_requests->frameWidth() + 2);
+    m_requestsBox->setVisible(!reqs.isEmpty());
+    updateActions();
+}
+
+void FriendsPage::updateActions()
+{
+    const bool hasFriend = !currentId().isEmpty();
+    for (QAction *a : {m_renameAction, m_removeAction, m_blockAction, m_copyFingerprintAction})
+        a->setEnabled(hasFriend);
+    m_rename->setEnabled(hasFriend);
+    m_remove->setEnabled(hasFriend);
+    m_block->setEnabled(hasFriend);
+
+    const bool hasRequest = !selectedRequestId().isEmpty();
+    m_accept->setEnabled(hasRequest);
+    m_reject->setEnabled(hasRequest);
+    m_blockRequest->setEnabled(hasRequest);
+}
+
+QString FriendsPage::currentId() const
+{
+    const QModelIndexList rows = m_view->selectionModel()->selectedRows();
+    if (rows.isEmpty())
+        return {};
+    return rows.first().data(FriendsModel::IdRole).toString();
+}
+
+QString FriendsPage::currentName() const
+{
+    const Friend *f = m_service->findFriend(currentId());
+    return f ? f->displayName() : QString();
+}
+
+void FriendsPage::renameSelected()
+{
+    const Friend *f = m_service->findFriend(currentId());
+    if (!f)
+        return;
+    const QString id = f->id;
+    bool ok = false;
+    const QString nick = QInputDialog::getText(
+        this, tr("Rename Friend"),
+        tr("Your name for this friend (they call themselves \"%1\"). Leave empty to use "
+           "theirs:")
+            .arg(f->name),
+        QLineEdit::Normal, f->nickname, &ok);
+    if (!ok)
+        return;
+    m_service->renameFriend(id, nick, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't rename the friend."), e->message);
+    });
+}
+
+void FriendsPage::removeSelected()
+{
+    const QString id = currentId();
+    if (id.isEmpty())
+        return;
+    QMessageBox box(QMessageBox::Question, tr("Remove Friend"),
+                    tr("Remove %1 from your friends?").arg(currentName()), QMessageBox::Cancel,
+                    this);
+    box.setInformativeText(
+        tr("They are disconnected right away and can no longer see or download what you share. "
+           "If they still have you as a friend, they may send you a friend request; block them "
+           "to prevent that."));
+    QPushButton *remove = box.addButton(tr("&Remove"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != remove)
+        return;
+    m_service->removeFriend(id, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't remove the friend."), e->message);
+    });
+}
+
+void FriendsPage::blockSelected()
+{
+    const QString id = currentId();
+    if (id.isEmpty())
+        return;
+    QMessageBox box(QMessageBox::Warning, tr("Block"), tr("Block %1?").arg(currentName()),
+                    QMessageBox::Cancel, this);
+    box.setInformativeText(tr("They are removed from your friends and disconnected, and their "
+                              "friend requests are ignored from now on. You can unblock them in "
+                              "Settings ▸ Privacy."));
+    QPushButton *block = box.addButton(tr("&Block"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != block)
+        return;
+    m_service->block(id, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't block them."), e->message);
+    });
+}
+
+void FriendsPage::copyFingerprint()
+{
+    if (const Friend *f = m_service->findFriend(currentId()))
+        QApplication::clipboard()->setText(f->fingerprint);
+}
+
+QString FriendsPage::selectedRequestId() const
+{
+    const QTreeWidgetItem *item = m_requests->currentItem();
+    return item && item->isSelected() ? item->data(0, Qt::UserRole).toString() : QString();
+}
+
+void FriendsPage::acceptRequest()
+{
+    const QString id = selectedRequestId();
+    if (id.isEmpty())
+        return;
+    m_service->acceptRequest(id, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't accept the request."), e->message);
+    });
+}
+
+void FriendsPage::rejectRequest()
+{
+    const QString id = selectedRequestId();
+    if (id.isEmpty())
+        return;
+    m_service->rejectRequest(id, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't reject the request."), e->message);
+    });
+}
+
+void FriendsPage::blockRequest()
+{
+    const QString id = selectedRequestId();
+    if (id.isEmpty())
+        return;
+    m_service->block(id, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't block them."), e->message);
+    });
+}
+
+void FriendsPage::showError(const QString &what, const QString &message)
+{
+    QMessageBox box(QMessageBox::Warning, tr("Friends"), what, QMessageBox::Ok, this);
+    box.setInformativeText(Ui::sentence(message));
+    box.exec();
+}
