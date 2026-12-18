@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strconv"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+)
+
+// Share is a shared folder.
+type Share struct {
+	ID         int64
+	Path       string // absolute, in the daemon's OS form
+	Name       string // display name shown to friends
+	AllFriends bool   // visible to every friend; otherwise only to Friends
+	Friends    []identity.PeerID
+	Threads    int // hashing threads for this share; 0 = automatic
+	CreatedAt  time.Time
+}
+
+// IndexedFile is one fully hashed file in a share.
+type IndexedFile struct {
+	ShareID     int64
+	RelPath     string // '/'-separated, relative to the share root
+	Size        int64
+	MtimeNs     int64
+	FileID      string // inode / file index where available, else ""
+	RootHash    []byte
+	ChunkHashes []byte // concatenated 32-byte chunk hashes
+	Rev         int64
+}
+
+// FileStat is the part of an IndexedFile used to decide whether to rehash.
+type FileStat struct {
+	Size    int64
+	MtimeNs int64
+	FileID  string
+}
+
+const revisionKey = "index_revision"
+
+// AddShare stores a new share and returns its ID. ErrExists if the path is
+// already shared.
+func (s *Store) AddShare(ctx context.Context, sh Share) (int64, error) {
+	var id int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM shares WHERE path = ?`, sh.Path).Scan(&one)
+		if err == nil {
+			return ErrExists
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO shares (path, name, all_friends, threads, created_at) VALUES (?, ?, ?, ?, ?)`,
+			sh.Path, sh.Name, sh.AllFriends, sh.Threads, sh.CreatedAt.Unix())
+		if err != nil {
+			return err
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		return setShareFriends(ctx, tx, id, sh.Friends)
+	})
+	return id, err
+}
+
+func setShareFriends(ctx context.Context, tx *sql.Tx, id int64, friends []identity.PeerID) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM share_friends WHERE share_id = ?`, id); err != nil {
+		return err
+	}
+	for _, f := range friends {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO share_friends (share_id, peer_id) VALUES (?, ?)`, id, f[:]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpdateShare changes a share's name, visibility and thread count.
+func (s *Store) UpdateShare(ctx context.Context, sh Share) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE shares SET name = ?, all_friends = ?, threads = ? WHERE id = ?`,
+			sh.Name, sh.AllFriends, sh.Threads, sh.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return setShareFriends(ctx, tx, sh.ID, sh.Friends)
+	})
+}
+
+// Shares returns every share, oldest first.
+func (s *Store) Shares(ctx context.Context) ([]Share, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, path, name, all_friends, threads, created_at FROM shares ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var out []Share
+	for rows.Next() {
+		var sh Share
+		var created int64
+		if err := rows.Scan(&sh.ID, &sh.Path, &sh.Name, &sh.AllFriends, &sh.Threads, &created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sh.CreatedAt = time.Unix(created, 0)
+		sh.Friends = []identity.PeerID{}
+		out = append(out, sh)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	frows, err := s.db.QueryContext(ctx, `SELECT share_id, peer_id FROM share_friends ORDER BY share_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer frows.Close()
+	for frows.Next() {
+		var id int64
+		var p []byte
+		if err := frows.Scan(&id, &p); err != nil {
+			return nil, err
+		}
+		for i := range out {
+			if out[i].ID == id {
+				out[i].Friends = append(out[i].Friends, peerID(p))
+			}
+		}
+	}
+	return out, frows.Err()
+}
+
+// Share returns one share.
+func (s *Store) Share(ctx context.Context, id int64) (Share, error) {
+	all, err := s.Shares(ctx)
+	if err != nil {
+		return Share{}, err
+	}
+	for _, sh := range all {
+		if sh.ID == id {
+			return sh, nil
+		}
+	}
+	return Share{}, ErrNotFound
+}
+
+// DeleteShare removes a share and its files, recording tombstones.
+func (s *Store) DeleteShare(ctx context.Context, id int64) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		rev, err := bumpRevision(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR REPLACE INTO removed_files (share_id, rel_path, rev)
+			 SELECT share_id, rel_path, ? FROM files WHERE share_id = ?`, rev, id); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM shares WHERE id = ?`, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// RemoveFriendFromShares drops a peer from every share's friend list.
+func (s *Store) RemoveFriendFromShares(ctx context.Context, id identity.PeerID) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM share_friends WHERE peer_id = ?`, id[:])
+	return err
+}
+
+// ShareFileStats returns the cached stat of every indexed file in a share,
+// keyed by rel_path.
+func (s *Store) ShareFileStats(ctx context.Context, shareID int64) (map[string]FileStat, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT rel_path, size, mtime_ns, file_id FROM files WHERE share_id = ?`, shareID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]FileStat{}
+	for rows.Next() {
+		var p string
+		var st FileStat
+		if err := rows.Scan(&p, &st.Size, &st.MtimeNs, &st.FileID); err != nil {
+			return nil, err
+		}
+		out[p] = st
+	}
+	return out, rows.Err()
+}
+
+// PutFiles inserts or replaces indexed files in one transaction under a new
+// revision, and returns that revision.
+func (s *Store) PutFiles(ctx context.Context, files []IndexedFile) (int64, error) {
+	var rev int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if rev, err = bumpRevision(ctx, tx); err != nil {
+			return err
+		}
+		for _, f := range files {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO files (share_id, rel_path, size, mtime_ns, file_id, root_hash, chunk_hashes, rev)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(share_id, rel_path) DO UPDATE SET size = excluded.size,
+				   mtime_ns = excluded.mtime_ns, file_id = excluded.file_id, root_hash = excluded.root_hash,
+				   chunk_hashes = excluded.chunk_hashes, rev = excluded.rev`,
+				f.ShareID, f.RelPath, f.Size, f.MtimeNs, f.FileID, f.RootHash, f.ChunkHashes, rev); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM removed_files WHERE share_id = ? AND rel_path = ?`, f.ShareID, f.RelPath); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return rev, err
+}
+
+// RemoveFiles deletes indexed files (by rel_path) from a share under a new
+// revision, leaving tombstones.
+func (s *Store) RemoveFiles(ctx context.Context, shareID int64, relPaths []string) (int64, error) {
+	var rev int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if rev, err = bumpRevision(ctx, tx); err != nil {
+			return err
+		}
+		for _, p := range relPaths {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM files WHERE share_id = ? AND rel_path = ?`, shareID, p); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR REPLACE INTO removed_files (share_id, rel_path, rev) VALUES (?, ?, ?)`,
+				shareID, p, rev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return rev, err
+}
+
+// File returns one indexed file.
+func (s *Store) File(ctx context.Context, shareID int64, relPath string) (IndexedFile, error) {
+	f := IndexedFile{ShareID: shareID, RelPath: relPath}
+	err := s.db.QueryRowContext(ctx,
+		`SELECT size, mtime_ns, file_id, root_hash, chunk_hashes, rev FROM files
+		 WHERE share_id = ? AND rel_path = ?`, shareID, relPath).
+		Scan(&f.Size, &f.MtimeNs, &f.FileID, &f.RootHash, &f.ChunkHashes, &f.Rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, ErrNotFound
+	}
+	return f, err
+}
+
+// ShareTotals is the number of indexed files and their total size.
+type ShareTotals struct {
+	Files int64
+	Bytes int64
+}
+
+// ShareTotals returns per-share totals keyed by share ID.
+func (s *Store) ShareTotals(ctx context.Context) (map[int64]ShareTotals, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT share_id, COUNT(*), COALESCE(SUM(size), 0) FROM files GROUP BY share_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]ShareTotals{}
+	for rows.Next() {
+		var id int64
+		var t ShareTotals
+		if err := rows.Scan(&id, &t.Files, &t.Bytes); err != nil {
+			return nil, err
+		}
+		out[id] = t
+	}
+	return out, rows.Err()
+}
+
+// Revision returns the current index revision (0 if nothing was indexed).
+func (s *Store) Revision(ctx context.Context) (int64, error) {
+	v, ok, err := s.Setting(ctx, revisionKey)
+	if err != nil || !ok {
+		return 0, err
+	}
+	return strconv.ParseInt(v, 10, 64)
+}
+
+func bumpRevision(ctx context.Context, tx *sql.Tx) (int64, error) {
+	var rev int64
+	err := tx.QueryRowContext(ctx,
+		`INSERT INTO settings (key, value) VALUES (?, '1')
+		 ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+		 RETURNING CAST(value AS INTEGER)`, revisionKey).Scan(&rev)
+	return rev, err
+}

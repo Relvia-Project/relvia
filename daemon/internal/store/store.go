@@ -65,6 +65,42 @@ var migrations = []string{
 		name       TEXT NOT NULL,
 		blocked_at INTEGER NOT NULL
 	);`,
+	// 3: shared folders, per-friend visibility and the file index. rel_path
+	// uses '/' separators. rev is the index revision at which the row last
+	// changed; removed_files keeps tombstones so friends can sync deltas.
+	`CREATE TABLE shares (
+		id         INTEGER PRIMARY KEY,
+		path       TEXT NOT NULL UNIQUE,
+		name       TEXT NOT NULL,
+		all_friends INTEGER NOT NULL DEFAULT 1,
+		threads    INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE share_friends (
+		share_id INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		peer_id  BLOB NOT NULL,
+		PRIMARY KEY (share_id, peer_id)
+	);
+	CREATE TABLE files (
+		id           INTEGER PRIMARY KEY,
+		share_id     INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		rel_path     TEXT NOT NULL,
+		size         INTEGER NOT NULL,
+		mtime_ns     INTEGER NOT NULL,
+		file_id      TEXT NOT NULL DEFAULT '',
+		root_hash    BLOB NOT NULL,
+		chunk_hashes BLOB NOT NULL,
+		rev          INTEGER NOT NULL,
+		UNIQUE (share_id, rel_path)
+	);
+	CREATE INDEX files_root ON files (root_hash, size);
+	CREATE INDEX files_rev ON files (rev);
+	CREATE TABLE removed_files (
+		share_id INTEGER NOT NULL,
+		rel_path TEXT NOT NULL,
+		rev      INTEGER NOT NULL,
+		PRIMARY KEY (share_id, rel_path)
+	);`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
