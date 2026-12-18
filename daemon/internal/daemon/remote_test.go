@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,15 @@ import (
 // startDaemon runs a daemon in a temp home and returns a local client.
 func startDaemon(t *testing.T, remoteListen string) *control.Client {
 	t.Helper()
-	paths, err := config.ResolvePaths(t.TempDir())
+	c, _ := startDaemonIn(t, t.TempDir(), remoteListen)
+	return c
+}
+
+// startDaemonIn runs a daemon with its home in dir. stop shuts it down
+// (also done at the end of the test) so another can start on the same data.
+func startDaemonIn(t *testing.T, dir, remoteListen string) (c *control.Client, stop func()) {
+	t.Helper()
+	paths, err := config.ResolvePaths(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +46,7 @@ func startDaemon(t *testing.T, remoteListen string) *control.Client {
 	go func() {
 		done <- Run(ctx, Options{
 			Paths: paths, Config: config.Default(), Endpoint: endpoint,
-			Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Log:          testLog(),
 			RemoteListen: remoteListen,
 			PeerListen:   "127.0.0.1:0",
 			Ready:        func() { close(ready) },
@@ -50,18 +59,31 @@ func startDaemon(t *testing.T, remoteListen string) *control.Client {
 	case <-time.After(10 * time.Second):
 		t.Fatal("daemon did not start")
 	}
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Run: %v", err)
-		}
-	})
-	c, err := control.Dial(ctxT(t), endpoint)
+	var once sync.Once
+	stop = func() {
+		once.Do(func() {
+			if c != nil {
+				c.Close()
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("Run: %v", err)
+			}
+		})
+	}
+	t.Cleanup(stop)
+	c, err = control.Dial(ctxT(t), endpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.Close() })
-	return c
+	return c, stop
+}
+
+func testLog() *slog.Logger {
+	if os.Getenv("RELVIA_TEST_LOG") != "" {
+		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 func ctxT(t *testing.T) context.Context {

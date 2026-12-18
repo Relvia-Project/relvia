@@ -8,6 +8,7 @@ require (
 	github.com/blevesearch/vellum v1.2.1
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gofrs/flock v0.13.2
+	github.com/klauspost/compress v1.21.0
 	github.com/quic-go/quic-go v0.66.0
 	github.com/zeebo/blake3 v0.2.4
 	golang.org/x/sys v0.51.0

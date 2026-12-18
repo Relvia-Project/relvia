@@ -183,6 +183,15 @@ type Friend struct {
 	RequestSent bool `json:"requestSent"`
 	// LastError is why the last connection attempt failed.
 	LastError string `json:"lastError,omitempty"`
+
+	// Our copy of their file list: what they share with us.
+	SharedFiles int64 `json:"sharedFiles"`
+	SharedBytes int64 `json:"sharedBytes"`
+	// ListState: none (not received yet), syncing, synced or error (the
+	// last transfer failed; ListError says why).
+	ListState    string     `json:"listState"`
+	ListError    string     `json:"listError,omitempty"`
+	ListSyncedAt *time.Time `json:"listSyncedAt,omitempty"`
 }
 
 // FriendCodeParams is the request of friends.parseCode and friends.add.
@@ -323,4 +332,92 @@ type IndexStatus struct {
 	CurrentPath string  `json:"currentPath,omitempty"`
 	Errors      int64   `json:"errors"`   // files that couldn't be read
 	Revision    int64   `json:"revision"` // index revision; changes when files do
+}
+
+// BrowseParams is the request of browse.list. ShareID 0 lists the
+// friend's shares; Path is '/'-separated within the share.
+type BrowseParams struct {
+	Friend  string `json:"friend"`
+	ShareID int64  `json:"shareId,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// BrowseFolder is a subfolder in a listing (a share at the top).
+type BrowseFolder struct {
+	ShareID int64  `json:"shareId"`
+	Name    string `json:"name"`
+	Files   int64  `json:"files"` // in it and below
+	Bytes   int64  `json:"bytes"`
+}
+
+// BrowseFile is a file in a listing.
+type BrowseFile struct {
+	Name    string    `json:"name"`
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"modTime"`
+	Hash    string    `json:"hash"` // root hash, hex
+	Kind    string    `json:"kind"` // video, audio, image, archive, document, other
+}
+
+// BrowseListing is the result of browse.list. Lists are kept locally, so
+// browsing works while the friend is offline.
+type BrowseListing struct {
+	Friend    string         `json:"friend"`
+	ShareID   int64          `json:"shareId"`
+	ShareName string         `json:"shareName,omitempty"`
+	Path      string         `json:"path"`
+	Online    bool           `json:"online"`
+	Folders   []BrowseFolder `json:"folders"`
+	Files     []BrowseFile   `json:"files"`
+}
+
+// SearchParams is the request of search.query.
+type SearchParams struct {
+	Text string `json:"text"`
+	// Kinds: video, audio, image, archive, document, other (empty: all).
+	Kinds      []string `json:"kinds,omitempty"`
+	MinSize    int64    `json:"minSize,omitempty"`
+	MaxSize    int64    `json:"maxSize,omitempty"` // 0: no limit
+	Friends    []string `json:"friends,omitempty"` // empty: everyone
+	OnlineOnly bool     `json:"onlineOnly,omitempty"`
+	Limit      int      `json:"limit,omitempty"` // results; default 200, at most 1000
+}
+
+// SearchLocation is one copy of a found file.
+type SearchLocation struct {
+	Friend    string    `json:"friend"`
+	ShareID   int64     `json:"shareId"`
+	ShareName string    `json:"shareName"`
+	Path      string    `json:"path"` // folder within the share
+	Name      string    `json:"name"`
+	ModTime   time.Time `json:"modTime"`
+	Online    bool      `json:"online"`
+}
+
+// SearchResult groups every copy of the same content (hash and size).
+type SearchResult struct {
+	Hash    string  `json:"hash"`
+	Size    int64   `json:"size"`
+	Name    string  `json:"name"` // of the best-matching copy
+	Kind    string  `json:"kind"`
+	Score   float64 `json:"score"`
+	Sources int     `json:"sources"` // friends with a copy
+	Online  int     `json:"online"`  // of those, connected now
+	Copies  int     `json:"copies"`  // matching copies (Locations may list fewer)
+	// Locations lists the copies, best match first.
+	Locations []SearchLocation `json:"locations"`
+}
+
+// SearchResults is the result of search.query.
+type SearchResults struct {
+	Results    []SearchResult `json:"results"`
+	Total      int            `json:"total"`      // results before the limit
+	TotalFiles int            `json:"totalFiles"` // matching files
+	ElapsedMs  float64        `json:"elapsedMs"`
+}
+
+// FileListChanged is the filelist.changed event: a friend's list (or its
+// sync state) changed.
+type FileListChanged struct {
+	Friend string `json:"friend"`
 }

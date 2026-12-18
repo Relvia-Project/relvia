@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package filelist
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/search"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+func change(dir, name string, size int64) store.RemoteChange {
+	h := make([]byte, 32)
+	h[0] = byte(size)
+	return store.RemoteChange{RemoteFile: store.RemoteFile{ShareID: 1, Dir: dir, Name: name, Size: size, RootHash: h}}
+}
+
+func removal(dir, name string) store.RemoteChange {
+	c := change(dir, name, 0)
+	c.Removed = true
+	return c
+}
+
+func listing(t *testing.T, s *Service, p identity.PeerID, path string) (folders, files []string) {
+	t.Helper()
+	l, err := s.Browse(p, 1, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range l.Folders {
+		folders = append(folders, f.Name)
+	}
+	for _, f := range l.Files {
+		files = append(files, f.Name)
+	}
+	return folders, files
+}
+
+// TestApply covers the in-memory tree: totals, replacing and removing files
+// (also twice in one batch), and dropping empty folders.
+func TestApply(t *testing.T) {
+	s := New(context.Background(), Options{})
+	p := identity.PeerID{1}
+	s.mu.Lock()
+	l := s.listLocked(p)
+	s.applyLocked(l, []store.RemoteChange{
+		change("", "top.txt", 1),
+		change("a/b", "deep.mkv", 10),
+		change("a/b", "deep.mkv", 20), // replaced within the batch
+		change("a", "gone.txt", 5),
+		removal("a", "gone.txt"), // removed within the batch
+		change("c", "x", 3),
+	})
+	s.dropSharesLocked(l, []*pb.SharedFolder{{Id: 1, Name: "Share"}})
+	s.mu.Unlock()
+	if l.files != 3 || l.bytes != 24 {
+		t.Fatalf("totals %d files, %d bytes", l.files, l.bytes)
+	}
+	if s.ix.Len() != 3 {
+		t.Fatalf("index has %d docs", s.ix.Len())
+	}
+	top, _ := s.Browse(p, 0, "")
+	if len(top.Folders) != 1 || top.Folders[0].Name != "Share" || top.Folders[0].Files != 3 || top.Folders[0].Bytes != 24 {
+		t.Fatalf("top %+v", top)
+	}
+	if folders, files := listing(t, s, p, ""); !slices.Equal(folders, []string{"a", "c"}) || !slices.Equal(files, []string{"top.txt"}) {
+		t.Fatalf("root %q %q", folders, files)
+	}
+	if folders, files := listing(t, s, p, "a"); !slices.Equal(folders, []string{"b"}) || files != nil {
+		t.Fatalf("a %q %q", folders, files)
+	}
+	l2, _ := s.Browse(p, 1, "a/b")
+	if len(l2.Files) != 1 || l2.Files[0].Size != 20 {
+		t.Fatalf("a/b %+v", l2)
+	}
+
+	// Update, then remove the only file of a nested folder: the empty
+	// folders go, totals follow.
+	s.mu.Lock()
+	s.applyLocked(l, []store.RemoteChange{change("c", "x", 7), removal("a/b", "deep.mkv"), removal("nope", "x")})
+	s.mu.Unlock()
+	if folders, _ := listing(t, s, p, ""); !slices.Equal(folders, []string{"c"}) {
+		t.Fatalf("after removal %q", folders)
+	}
+	if _, err := s.Browse(p, 1, "a"); err != ErrNotFound {
+		t.Fatalf("pruned folder: %v", err)
+	}
+	if l.files != 2 || l.bytes != 8 || s.ix.Len() != 2 {
+		t.Fatalf("totals %d/%d, index %d", l.files, l.bytes, s.ix.Len())
+	}
+
+	if err := s.ix.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Search(Query{Query: search.Query{Text: "top"}})
+	if err != nil || len(res.Results) != 1 || res.Results[0].Locations[0].ShareName != "Share" ||
+		res.Results[0].Locations[0].Peer != p {
+		t.Fatalf("search %+v %v", res, err)
+	}
+
+	// A share the friend no longer lists goes with its files.
+	s.mu.Lock()
+	s.dropSharesLocked(l, nil)
+	s.mu.Unlock()
+	if l.files != 0 || l.bytes != 0 || s.ix.Len() != 0 {
+		t.Fatalf("after dropping the share: %d/%d, index %d", l.files, l.bytes, s.ix.Len())
+	}
+}
+
+func TestValidation(t *testing.T) {
+	for _, n := range []string{"a.txt", "a\\b", "名前", ".hidden"} {
+		if !validName(n) {
+			t.Errorf("%q rejected", n)
+		}
+	}
+	for _, n := range []string{"", ".", "..", "a/b", "a\x00", string([]byte{0xff})} {
+		if validName(n) {
+			t.Errorf("%q accepted", n)
+		}
+	}
+	if !validDir("") || !validDir("a/b c/d") || validDir("a//b") || validDir("../x") || validDir("/a") {
+		t.Error("validDir")
+	}
+	if got := cleanShareName(" Films/2024 "); got != "Films_2024" {
+		t.Errorf("cleanShareName %q", got)
+	}
+	if got := cleanShareName("\x01"); got != "Shared" {
+		t.Errorf("cleanShareName empty %q", got)
+	}
+}

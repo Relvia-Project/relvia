@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package filelist
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/quic-go/quic-go"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+const (
+	applyBatch    = 5000
+	fetchTimeout  = 2 * time.Hour
+	retryAttempts = 3
+	retryDelay    = 10 * time.Second
+)
+
+var errForgotten = errors.New("list was deleted during the transfer")
+
+// HandleMessage handles a control-stream message about file lists.
+func (s *Service) HandleMessage(p identity.PeerID, env *pb.Envelope) {
+	u := env.GetFileListUpdate()
+	if u == nil {
+		return
+	}
+	s.mu.Lock()
+	l := s.lists[p]
+	current := l != nil && bytes.Equal(l.view, u.View) && l.rev == int64(u.Revision)
+	s.mu.Unlock()
+	if !current {
+		s.Sync(p)
+	}
+}
+
+// PeerConnected fetches a newly connected friend's changes.
+func (s *Service) PeerConnected(p identity.PeerID) {
+	if s.opts.Peers.HasFeature(p, Feature) {
+		s.Sync(p)
+	}
+}
+
+// Sync fetches a friend's list (the changes since our copy), unless a
+// fetch is running, in which case another follows it.
+func (s *Service) Sync(p identity.PeerID) {
+	if !s.ready.Load() || s.ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	l := s.listLocked(p)
+	if l.running {
+		l.again = true
+		select {
+		case l.wake <- struct{}{}:
+		default:
+		}
+		s.mu.Unlock()
+		return
+	}
+	l.running = true
+	select {
+	case <-l.wake: // a stale wake-up
+	default:
+	}
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.syncLoop(l)
+	}()
+}
+
+func (s *Service) alive(l *list) bool {
+	return s.lists[l.peer] == l
+}
+
+func (s *Service) syncLoop(l *list) {
+	failures := 0
+	for {
+		err := s.fetch(l)
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.mu.Lock()
+		if err != nil && !errors.Is(err, errForgotten) {
+			s.log.Info("fetching file list failed", "peer", l.peer.Fingerprint(), "err", err)
+			l.err = err.Error()
+			if len(l.view) > 0 {
+				l.state = StateError
+			} else {
+				l.state = StateNone
+			}
+			failures++
+		} else {
+			failures = 0
+		}
+		again := l.again
+		l.again = false
+		retry := err != nil && !errors.Is(err, errForgotten) && !errors.Is(err, peer.ErrOffline) &&
+			failures < retryAttempts
+		if !again && !retry {
+			l.running = false
+			s.mu.Unlock()
+			s.changed(l.peer)
+			return
+		}
+		s.mu.Unlock()
+		s.changed(l.peer)
+		if retry && !again {
+			// A new connection (or update) ends the wait early: the
+			// failure was often a connection lost to a duplicate.
+			t := time.NewTimer(time.Duration(failures) * retryDelay)
+			select {
+			case <-s.ctx.Done():
+				t.Stop()
+				return
+			case <-l.wake:
+			case <-t.C:
+			}
+			t.Stop()
+		}
+	}
+}
+
+// deadlineReader sets a read deadline before each read.
+type deadlineReader struct{ st *quic.Stream }
+
+func (r deadlineReader) Read(b []byte) (int, error) {
+	r.st.SetReadDeadline(time.Now().Add(ioTimeout))
+	return r.st.Read(b)
+}
+
+// validName accepts a file or folder name from a friend: not empty, no
+// path separator or NUL, valid UTF-8 of sane length.
+func validName(n string) bool {
+	return n != "" && n != "." && n != ".." && len(n) <= 1024 && utf8.ValidString(n) &&
+		!strings.ContainsAny(n, "/\x00")
+}
+
+func validDir(d string) bool {
+	if d == "" {
+		return true
+	}
+	if len(d) > 8192 {
+		return false
+	}
+	for _, part := range strings.Split(d, "/") {
+		if !validName(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanShareName makes a friend's share name safe to show.
+func cleanShareName(n string) string {
+	n = identity.CleanName(n)
+	if n == "" || strings.ContainsAny(n, "/\\") {
+		n = strings.NewReplacer("/", "_", "\\", "_").Replace(n)
+	}
+	if n == "" {
+		n = "Shared"
+	}
+	return n
+}
+
+// fetch runs one transfer of a friend's list.
+func (s *Service) fetch(l *list) error {
+	ctx, cancel := context.WithTimeout(s.ctx, fetchTimeout)
+	defer cancel()
+	p := l.peer
+	s.mu.Lock()
+	if !s.alive(l) {
+		s.mu.Unlock()
+		return errForgotten
+	}
+	view, rev := l.view, l.rev
+	l.state = StateSyncing
+	s.mu.Unlock()
+	s.changed(p)
+
+	st, err := s.opts.Peers.OpenStream(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer st.CancelRead(0)
+	stop := context.AfterFunc(ctx, func() { st.CancelRead(0); st.CancelWrite(0) })
+	defer stop()
+	st.SetWriteDeadline(time.Now().Add(ioTimeout))
+	req := &pb.FileListRequest{View: view, SinceRevision: uint64(rev)}
+	if err := peer.WriteFrame(st, &pb.Envelope{Msg: &pb.Envelope_FileListRequest{FileListRequest: req}}); err != nil {
+		return err
+	}
+	st.Close()
+
+	zr, err := zstd.NewReader(deadlineReader{st}, zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderMaxMemory(256<<20), zstd.WithDecoderMaxWindow(8<<20))
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	env, err := peer.ReadFrame(zr)
+	if err != nil {
+		return err
+	}
+	hdr := env.GetFileListHeader()
+	if hdr == nil {
+		return errors.New("expected a file list header")
+	}
+	shares := map[int64]bool{}
+	var shareList []store.RemoteShare
+	for _, sh := range hdr.Shares {
+		if sh.Id == 0 || sh.Id > 1<<62 || shares[int64(sh.Id)] {
+			return fmt.Errorf("bad share ID %d", sh.Id)
+		}
+		sh.Name = cleanShareName(sh.Name)
+		shares[int64(sh.Id)] = true
+		shareList = append(shareList, store.RemoteShare{ID: int64(sh.Id), Name: sh.Name})
+	}
+	if hdr.Full {
+		s.mu.Lock()
+		ok := s.alive(l)
+		if ok {
+			s.clearLocked(l)
+		}
+		s.mu.Unlock()
+		if !ok {
+			return errForgotten
+		}
+		if err := s.opts.Store.ClearRemoteList(ctx, p); err != nil {
+			return err
+		}
+	}
+
+	var batch []store.RemoteChange
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		s.mu.Lock()
+		ok := s.alive(l)
+		too := ok && l.files+int64(len(batch)) > maxFiles
+		s.mu.Unlock()
+		if !ok {
+			return errForgotten
+		}
+		if too {
+			return fmt.Errorf("list has more than %d files", maxFiles)
+		}
+		if err := s.opts.Store.ApplyRemoteChanges(ctx, p, batch); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		if s.alive(l) {
+			s.applyLocked(l, batch)
+		}
+		s.mu.Unlock()
+		batch = batch[:0]
+		return nil
+	}
+	var count uint64
+	for {
+		env, err := peer.ReadFrame(zr)
+		if err != nil {
+			return err
+		}
+		switch m := env.Msg.(type) {
+		case *pb.Envelope_FileListDir:
+			d := m.FileListDir
+			share := int64(d.ShareId)
+			if !shares[share] {
+				return fmt.Errorf("files for unlisted share %d", d.ShareId)
+			}
+			count += uint64(len(d.Files))
+			if !validDir(d.Path) {
+				continue
+			}
+			for _, f := range d.Files {
+				if !validName(f.Name) || len(f.RootHash) != 32 || f.Size > 1<<62 {
+					continue
+				}
+				batch = append(batch, store.RemoteChange{RemoteFile: store.RemoteFile{
+					ShareID: share, Dir: d.Path, Name: f.Name, Size: int64(f.Size), Mtime: f.Mtime, RootHash: f.RootHash,
+				}})
+			}
+			for _, r := range d.Removed {
+				if validName(r) {
+					batch = append(batch, store.RemoteChange{
+						RemoteFile: store.RemoteFile{ShareID: share, Dir: d.Path, Name: r}, Removed: true})
+				}
+			}
+			if len(batch) >= applyBatch {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		case *pb.Envelope_FileListEnd:
+			if m.FileListEnd.Files != count {
+				return fmt.Errorf("file list incomplete: %d of %d entries", count, m.FileListEnd.Files)
+			}
+			if err := flush(); err != nil {
+				return err
+			}
+			return s.finish(ctx, l, hdr, shareList)
+		default:
+			return errors.New("unexpected message in file list")
+		}
+	}
+}
+
+// finish records a completed transfer.
+func (s *Service) finish(ctx context.Context, l *list, hdr *pb.FileListHeader, shares []store.RemoteShare) error {
+	now := time.Now()
+	rl := store.RemoteList{Peer: l.peer, View: hdr.View, Revision: int64(hdr.Revision), SyncedAt: now}
+	if err := s.opts.Store.FinishRemoteList(ctx, rl, shares); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if !s.alive(l) {
+		s.mu.Unlock()
+		// Forget ran meanwhile; make sure nothing of this transfer stays.
+		s.opts.Store.ClearRemoteList(ctx, l.peer)
+		return errForgotten
+	}
+	s.dropSharesLocked(l, hdr.Shares)
+	l.view, l.rev, l.syncedAt = hdr.View, int64(hdr.Revision), now
+	l.state, l.err = StateSynced, ""
+	files := l.files
+	s.mu.Unlock()
+	if err := s.ix.Commit(); err != nil {
+		return err
+	}
+	s.log.Debug("file list synced", "peer", l.peer.Fingerprint(), "full", hdr.Full, "files", files,
+		"revision", hdr.Revision)
+	return nil
+}

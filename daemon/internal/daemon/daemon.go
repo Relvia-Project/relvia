@@ -14,16 +14,23 @@ import (
 	"slices"
 	"time"
 
+	"github.com/quic-go/quic-go"
+
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/filelist"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/remote"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/tlsutil"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
 )
+
+// streamUnknown resets a peer stream of a kind we don't serve.
+const streamUnknown quic.StreamErrorCode = 1
 
 // shutdownDelay gives the daemon.shutdown reply time to reach the client
 // before sessions are closed.
@@ -93,6 +100,8 @@ func Run(ctx context.Context, opts Options) error {
 		listen = opts.Config.Peer.Listen
 	}
 	fr := &friends{id: id, db: db, srv: srv}
+	// fl is set before the peer manager starts, so its callbacks see it.
+	var fl *filelist.Service
 	fr.pm = peer.New(peer.Options{
 		Log:            opts.Log.With("component", "peer"),
 		Identity:       id,
@@ -101,7 +110,23 @@ func Run(ctx context.Context, opts Options) error {
 		Addresses:      opts.Config.Peer.Addresses,
 		Name:           name,
 		AcceptRequests: acceptRequests,
-		OnEvent:        fr.onEvent,
+		Features:       []string{filelist.Feature},
+		OnEvent: func(ev peer.Event) {
+			fr.onEvent(ev)
+			switch ev.Kind {
+			case peer.SessionStarted:
+				fl.PeerConnected(ev.ID)
+			case peer.FriendsChanged:
+				fl.FriendsChanged()
+			}
+		},
+		OnMessage: func(p identity.PeerID, env *pb.Envelope) { fl.HandleMessage(p, env) },
+		OnStream: func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
+			if !fl.HandleStream(p, first, st) {
+				st.CancelRead(streamUnknown)
+				st.CancelWrite(streamUnknown)
+			}
+		},
 	})
 	fr.register(srv)
 	rescan, err := time.ParseDuration(opts.Config.Index.RescanInterval)
@@ -110,6 +135,22 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, opts.Config.Index.MaxWatches, rescan)
 	sh.register(srv)
+	fl = filelist.New(ctx, filelist.Options{
+		Log:     opts.Log.With("component", "filelist"),
+		Store:   db,
+		Peers:   fr.pm,
+		Shares:  sh.all,
+		Friends: fr.friendIDs,
+		OnChange: func(p identity.PeerID) {
+			srv.Broadcast("filelist.changed", api.FileListChanged{Friend: p.String()})
+			if st, ok := fr.pm.Friend(p); ok {
+				srv.Broadcast("friend.status", fr.toAPI(st))
+			}
+		},
+	})
+	fr.fl = fl
+	sh.onListChanged = fl.LocalChanged
+	registerFileLists(srv, fr, fl)
 	rm := remote.New(remote.Options{
 		Log:          opts.Log.With("component", "remote"),
 		Store:        db,
@@ -138,6 +179,12 @@ func Run(ctx context.Context, opts Options) error {
 		l.Close()
 		return fmt.Errorf("shares: %w", err)
 	}
+	if err := fl.Start(); err != nil {
+		fr.pm.Stop()
+		rm.Stop()
+		l.Close()
+		return fmt.Errorf("file lists: %w", err)
+	}
 	opts.Log.Info("relviad started",
 		"version", buildinfo.Version, "pid", os.Getpid(),
 		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir,
@@ -148,6 +195,7 @@ func Run(ctx context.Context, opts Options) error {
 
 	err = srv.Serve(ctx, l, control.ServeOptions{})
 	rm.Stop()
+	fl.Stop()
 	fr.pm.Stop()
 	srv.Wait()
 	if err != nil {

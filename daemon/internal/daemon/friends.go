@@ -13,6 +13,7 @@ import (
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/filelist"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
@@ -29,6 +30,7 @@ type friends struct {
 	id  *identity.Identity
 	db  *store.Store
 	pm  *peer.Manager
+	fl  *filelist.Service
 	srv *control.Server
 }
 
@@ -91,7 +93,7 @@ func (f *friends) onEvent(ev peer.Event) {
 	switch ev.Kind {
 	case peer.FriendChanged:
 		if st, ok := f.pm.Friend(ev.ID); ok {
-			f.srv.Broadcast("friend.status", toAPIFriend(st))
+			f.srv.Broadcast("friend.status", f.toAPI(st))
 		}
 	case peer.FriendsChanged:
 		f.srv.Broadcast("friend.listChanged", struct{}{})
@@ -110,6 +112,20 @@ func timePtr(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// toAPI is a friend for the API, with what we have of their file list.
+func (f *friends) toAPI(st peer.FriendStatus) api.Friend {
+	out := toAPIFriend(st)
+	if f.fl != nil {
+		info := f.fl.Info(st.ID)
+		out.SharedFiles, out.SharedBytes = info.Files, info.Bytes
+		out.ListState, out.ListError = info.State, info.Error
+		out.ListSyncedAt = timePtr(info.SyncedAt)
+	} else {
+		out.ListState = filelist.StateNone
+	}
+	return out
 }
 
 func toAPIFriend(st peer.FriendStatus) api.Friend {
@@ -195,7 +211,7 @@ func (f *friends) friendCode(context.Context, *control.Session, json.RawMessage)
 func (f *friends) list(context.Context, *control.Session, json.RawMessage) (any, error) {
 	out := []api.Friend{}
 	for _, st := range f.pm.Friends() {
-		out = append(out, toAPIFriend(st))
+		out = append(out, f.toAPI(st))
 	}
 	return out, nil
 }
@@ -246,7 +262,7 @@ func (f *friends) add(ctx context.Context, _ *control.Session, p json.RawMessage
 	if err != nil {
 		return nil, peerError(err)
 	}
-	return toAPIFriend(st), nil
+	return f.toAPI(st), nil
 }
 
 // peerError maps manager errors to control errors.
@@ -351,7 +367,7 @@ func (f *friends) rename(ctx context.Context, _ *control.Session, p json.RawMess
 		return nil, peerError(err)
 	}
 	st, _ := f.pm.Friend(id)
-	return toAPIFriend(st), nil
+	return f.toAPI(st), nil
 }
 
 func (f *friends) block(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
@@ -406,7 +422,7 @@ func (f *friends) acceptRequest(ctx context.Context, _ *control.Session, p json.
 	if err != nil {
 		return nil, peerError(err)
 	}
-	return toAPIFriend(st), nil
+	return f.toAPI(st), nil
 }
 
 func (f *friends) rejectRequest(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {

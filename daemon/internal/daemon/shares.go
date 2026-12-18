@@ -34,6 +34,9 @@ type shares struct {
 	ix     *index.Indexer
 	w      *index.Watcher
 	rescan time.Duration
+	// onListChanged is called when what friends see may have changed:
+	// files indexed or removed, or share settings.
+	onListChanged func()
 
 	mu       sync.Mutex
 	cache    map[int64]store.Share
@@ -149,6 +152,23 @@ func (s *shares) watchState(sh store.Share) string {
 	return s.w.State(sh.ID)
 }
 
+func (s *shares) listChanged() {
+	if s.onListChanged != nil {
+		s.onListChanged()
+	}
+}
+
+// all returns every share.
+func (s *shares) all() []store.Share {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]store.Share, 0, len(s.cache))
+	for _, sh := range s.cache {
+		out = append(out, sh)
+	}
+	return out
+}
+
 func (s *shares) share(id int64) (store.Share, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,13 +177,7 @@ func (s *shares) share(id int64) (store.Share, bool) {
 }
 
 func (s *shares) scanAll() {
-	s.mu.Lock()
-	all := make([]store.Share, 0, len(s.cache))
-	for _, sh := range s.cache {
-		all = append(all, sh)
-	}
-	s.mu.Unlock()
-	for _, sh := range all {
+	for _, sh := range s.all() {
 		s.ix.Scan(sh, "")
 	}
 }
@@ -217,6 +231,9 @@ func (s *shares) progressLoop(ctx context.Context) {
 		}
 		if st.Revision != last.Revision || errsChanged {
 			s.srv.Broadcast("share.listChanged", struct{}{})
+		}
+		if st.Revision != last.Revision {
+			s.listChanged()
 		}
 		errs = shareErrs
 		last = st
@@ -353,6 +370,7 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 	}
 	s.ix.Scan(sh, "")
 	s.srv.Broadcast("share.listChanged", struct{}{})
+	s.listChanged()
 	return s.one(ctx, sh.ID)
 }
 
@@ -388,6 +406,7 @@ func (s *shares) remove(ctx context.Context, _ *control.Session, p json.RawMessa
 	s.mu.Unlock()
 	s.log.Info("share removed", "id", req.ID)
 	s.srv.Broadcast("share.listChanged", struct{}{})
+	s.listChanged()
 	return true, nil
 }
 
@@ -442,6 +461,7 @@ func (s *shares) update(ctx context.Context, _ *control.Session, p json.RawMessa
 		s.ix.Scan(sh, "")
 	}
 	s.srv.Broadcast("share.listChanged", struct{}{})
+	s.listChanged()
 	return s.one(ctx, sh.ID)
 }
 
