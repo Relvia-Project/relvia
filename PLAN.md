@@ -549,7 +549,8 @@ remote.status / remote.configure(enabled, listen) / remote.createPairingCode
 controllers.list / controllers.revoke(id) / controllers.rename(id)
 pair.prove / auth.login          (the only methods allowed before a remote session logs in)
 identity.get / identity.setName / identity.friendCode / identity.export / identity.import
-friends.list / friends.add(code) / friends.remove(id) / friends.block(id)
+friends.list / friends.parseCode(code) / friends.add(code) / friends.remove(id) / friends.rename(id)
+friends.block(id) / friends.unblock(id) / friends.blocked / friends.getSettings / friends.setSettings
 friends.requests / friends.acceptRequest / friends.rejectRequest / friends.setLimits
 shares.list / shares.add(path, permissions) / shares.remove / shares.setPermissions / shares.rescan
 index.status / index.pause / index.resume
@@ -561,7 +562,8 @@ uploads.list
 settings.get / settings.set
 fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
 log.tail
-Events: friend.status, friend.request, index.progress, download.progress, download.state,
+Events: friend.status, friend.listChanged, friend.requestsChanged, friend.blockedChanged,
+        friend.settingsChanged, identity.changed, index.progress, download.progress, download.state,
         upload.progress, settings.changed, net.reachability,
         remote.statusChanged, remote.controllersChanged
 ```
@@ -668,6 +670,27 @@ Each phase ends with something runnable and tested.
 - GUI: Friends page, Add Friend dialog, copy my code.
 - **Exit**: two daemons on different machines (or loopback ports) befriend each other, connect,
   show online, and drop immediately when one removes the other.
+- **Status: done (2026-12-17).** Covered by peer tests (mutual add, request flow, requests off,
+  remove, block, simultaneous dials, restart), a daemon test that drives two daemons through the
+  control API, and a GUI end-to-end test through `FriendsService` and `FriendsModel`. The exit
+  test also ran across OSes: a Windows daemon and a Linux daemon in Docker befriended each other
+  through Docker's NAT, showed online with latency, dropped within ~0.1 s of a removal, came
+  back as a request (then blocked), and reconnected after a container restart. Not yet tried:
+  two physical machines on a LAN (the Windows firewall prompt for UDP 47530). Notes:
+  - Control-stream frames are a 4-byte length plus a protobuf `Envelope` (`daemon/proto`,
+    generated with buf through `go generate`, so protoc isn't needed). The friend-code signature
+    covers the body bytes as sent, so re-encoding never matters.
+  - Removing a friend who still has you makes their next attempt a friend request, as §4
+    intends; Block stops that. A requester retries every minute, which is what reconnects them
+    when the accepting side can't dial back through NAT.
+  - The peer port is `[peer] listen` in `config.toml` (default `:47530`), overridable with
+    `--peer-listen` / `RELVIA_PEER_LISTEN`; extra friend-code addresses go in `[peer] addresses`.
+    Editing these in the GUI comes with Settings → Network (Phase 6).
+  - The display name defaults to the OS user name until set (`relvia name`, or My Friend Code →
+    Change). The identity key relies on the per-user data directory's permissions; no extra
+    Windows ACL is set yet.
+  - Friends are addressed by full ID, fingerprint (`RLV-…`) or an unambiguous prefix in the API
+    and CLI.
 
 ### Phase 2 — Indexing
 - Share config and permissions, scanner, worker-pool hashing with per-volume limits, SQLite cache,
