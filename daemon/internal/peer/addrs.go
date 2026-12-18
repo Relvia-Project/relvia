@@ -99,6 +99,16 @@ func dialTargets(lastAddr string, addrs []string) []string {
 	return out
 }
 
+// addrString formats a remote UDP address, showing IPv4 peers on a
+// dual-stack socket as 192.0.2.1:47530 rather than [::ffff:192.0.2.1]:47530.
+func addrString(a net.Addr) string {
+	if u, ok := a.(*net.UDPAddr); ok {
+		ap := u.AddrPort()
+		return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()).String()
+	}
+	return a.String()
+}
+
 // listenAddrPort returns the bound address of a UDP socket.
 func listenAddrPort(c net.PacketConn) netip.AddrPort {
 	return c.LocalAddr().(*net.UDPAddr).AddrPort()

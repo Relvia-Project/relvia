@@ -264,13 +264,20 @@ func TestSimultaneousDialKeepsOneConnection(t *testing.T) {
 		a := newNode(t, "Alice", false)
 		b := newNode(t, "Bob", false)
 		// Add both before either can dial, so both dial at once.
+		codeA, codeB := a.code(), b.code()
+		errs := make(chan error, 2)
 		a.m.mu.Lock()
 		b.m.mu.Lock()
-		go a.add(b)
-		go b.add(a)
+		go func() { _, err := a.m.AddFriend(context.Background(), codeB, ""); errs <- err }()
+		go func() { _, err := b.m.AddFriend(context.Background(), codeA, ""); errs <- err }()
 		time.Sleep(10 * time.Millisecond)
 		b.m.mu.Unlock()
 		a.m.mu.Unlock()
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
 		waitFor(t, "online", 10*time.Second, func() bool {
 			return a.state(b).State == Online && b.state(a).State == Online
 		})
@@ -339,6 +346,10 @@ func TestAdvertisedAddresses(t *testing.T) {
 		if _, err := identity.ParseAddress(a); err != nil {
 			t.Errorf("unparseable address %q", a)
 		}
+	}
+	mapped := &net.UDPAddr{IP: net.ParseIP("::ffff:192.0.2.7"), Port: 47530}
+	if got := addrString(mapped); got != "192.0.2.7:47530" {
+		t.Fatalf("addrString = %q", got)
 	}
 	if got := dialTargets("1.2.3.4:5", []string{"1.2.3.4:5", "x.example:5", "junk"}); len(got) != 2 {
 		t.Fatalf("dialTargets: %v", got)

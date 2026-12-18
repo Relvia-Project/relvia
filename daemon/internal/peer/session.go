@@ -56,7 +56,7 @@ func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.St
 		ctrl:        ctrl,
 		outgoing:    outgoing,
 		connectedAt: time.Now(),
-		remoteAddr:  conn.RemoteAddr().String(),
+		remoteAddr:  addrString(conn.RemoteAddr()),
 		done:        make(chan struct{}),
 	}
 	s.log = m.log.With("peer", peer.Fingerprint(), "addr", s.remoteAddr)

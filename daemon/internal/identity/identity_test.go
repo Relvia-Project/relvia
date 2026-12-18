@@ -82,7 +82,7 @@ func TestPeerKeyFromCertificate(t *testing.T) {
 func TestCleanName(t *testing.T) {
 	cases := map[string]string{
 		"  Alice  ":             "Alice",
-		"Al‮ice":                "Alice", // right-to-left override
+		"Al\u202eice":           "Alice", // right-to-left override
 		"Bob\x00\x07":           "Bob",
 		"a \t\n b":              "a b",
 		strings.Repeat("x", 99): strings.Repeat("x", MaxNameLen),

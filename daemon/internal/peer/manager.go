@@ -40,9 +40,11 @@ const (
 	dialStagger  = 250 * time.Millisecond
 	backoffMin   = 2 * time.Second
 	backoffMax   = 5 * time.Minute
-	// After a friend recorded our connection as a friend request, there is
-	// no point retrying often: they connect to us once they accept.
-	requestRetry = 10 * time.Minute
+	// After a friend recorded our connection as a friend request, retry
+	// now and then: they connect to us once they accept if they can, but
+	// behind NAT only our retry gets through. Each retry just refreshes the
+	// request, and the receiver rate-limits them.
+	requestRetry = time.Minute
 
 	maxPendingRequests = 100
 	requestBurst       = 10
@@ -676,7 +678,7 @@ func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
 		DisplayName:     m.Name(),
 		Addresses:       identity.AddressesToProto(m.Addresses()),
 	}
-	if a, err := identity.ParseAddress(conn.RemoteAddr().String()); err == nil {
+	if a, err := identity.ParseAddress(addrString(conn.RemoteAddr())); err == nil {
 		h.ObservedAddress = a
 	}
 	return &pb.Envelope{Msg: &pb.Envelope_Hello{Hello: h}}
@@ -787,7 +789,7 @@ func (m *Manager) recordRequest(conn *quic.Conn, pub ed25519.PublicKey, h *pb.He
 		Name:       identity.CleanName(h.DisplayName),
 		Addresses:  identity.AddressesFromProto(h.Addresses),
 		ReceivedAt: time.Now().UTC(),
-		LastAddr:   conn.RemoteAddr().String(),
+		LastAddr:   addrString(conn.RemoteAddr()),
 	}
 	if err := m.opts.Store.PutFriendRequest(ctx, r); err != nil {
 		m.log.Error("store friend request", "err", err)
