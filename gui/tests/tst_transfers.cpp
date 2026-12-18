@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "DaemonProcess.h"
+#include "FakeDaemon.h"
+#include "client/FileLists.h"
+#include "client/TransfersService.h"
+#include "models/TransfersModel.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+void writeFile(const QString &path, const QByteArray &data)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(data);
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+QJsonObject statusJson()
+{
+    return QJsonObject{{"version", "9.9.9"},   {"apiVersion", 1},          {"pid", 1},
+                       {"hostname", "nas"},    {"os", "linux"},            {"arch", "amd64"},
+                       {"startedAt", "2026-12-17T10:00:00Z"},              {"uptimeSeconds", 5},
+                       {"dataDir", "/config"}, {"pathSeparator", "/"}};
+}
+
+QString hashOf(qint64 id)
+{
+    return QString(64, QChar(u'a' + int(id)));
+}
+
+QJsonObject download(qint64 id, qint64 group, const QString &name, const QString &state,
+                     qint64 size, qint64 done, qint64 position)
+{
+    QJsonObject o{{"id", id},           {"name", name},       {"hash", hashOf(id)},
+                  {"size", size},       {"dir", "/dl"},       {"friend", "F1"},
+                  {"state", state},     {"doneBytes", done},  {"bytesPerSec", 0},
+                  {"etaSeconds", -1},   {"chunks", 1},        {"chunksDone", 0},
+                  {"position", position}, {"addedAt", "2026-12-17T10:00:00Z"}};
+    if (group)
+        o.insert("groupId", group);
+    return o;
+}
+
+bool wait(TransfersService &s, std::function<bool()> cond)
+{
+    Q_UNUSED(s);
+    return QTest::qWaitFor(cond, 20000);
+}
+
+// Runs an action and waits for its result; returns the error message, or
+// empty on success.
+template <typename Fn>
+QString run(Fn fn)
+{
+    bool done = false;
+    QString error;
+    fn([&](const RpcError *e) {
+        if (e)
+            error = e->message.isEmpty() ? u"error"_s : e->message;
+        done = true;
+    });
+    (void)QTest::qWaitFor([&] { return done; }, 10000);
+    return done ? error : u"timed out"_s;
+}
+
+} // namespace
+
+class TestTransfers : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void formats()
+    {
+        QCOMPARE(TransferFormat::eta(-1), QString());
+        QCOMPARE(TransferFormat::eta(5), u"5 s"_s);
+        QCOMPARE(TransferFormat::eta(61), u"2 min"_s);
+        QCOMPARE(TransferFormat::eta(3600 + 120), u"1 h 2 min"_s);
+        QVERIFY(TransferFormat::rate(1536).endsWith(u"/s"_s));
+    }
+
+    // The service and models against a fake daemon: the list, progress and
+    // state events, folder downloads as tree rows.
+    void modelsFollowEvents()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        QJsonArray list{download(1, 0, "one.mkv", "active", 1000, 250, 1),
+                        download(2, 7, "a.txt", "completed", 10, 10, 2),
+                        download(3, 7, "b.txt", "queued", 30, 0, 3),
+                        download(4, 0, "four.iso", "paused", 100, 0, 4)};
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list},
+                               {"groups", QJsonArray{QJsonObject{{"id", 7}, {"name", "Docs"}, {"dir", "/dl"}}}}};
+        });
+        d.on("uploads.list", [](const QJsonValue &, bool &) {
+            return QJsonObject{{"uploads", QJsonArray{QJsonObject{{"friend", "F2"}, {"name", "up.bin"},
+                                                                  {"hash", "ff"}, {"size", 50},
+                                                                  {"shareName", "Films"}, {"path", "x/up.bin"},
+                                                                  {"bytes", 20}, {"active", true},
+                                                                  {"bytesPerSec", 10}}}},
+                               {"bytesPerSec", 10}};
+        });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) {
+            return QJsonObject{{"dir", "/dl"}, {"shareDownloads", true}, {"maxActive", 3}};
+        });
+        QVERIFY(d.listen());
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        DownloadsModel model(&s);
+        UploadsModel uploads(&s);
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded() && s.hasSettings() && uploads.rowCount() == 1; }));
+        QCOMPARE(s.settings().dir, u"/dl"_s);
+        QVERIFY(s.settings().shareDownloads);
+        QCOMPARE(s.uploadRate(), 10.0);
+        QCOMPARE(uploads.data(uploads.index(0, UploadsModel::ShareColumn)).toString(), u"Films/x/up.bin"_s);
+
+        // one.mkv, the Docs folder (2 files), four.iso.
+        QCOMPARE(model.rowCount(), 3);
+        QCOMPARE(model.data(model.index(0, DownloadsModel::NameColumn)).toString(), u"one.mkv"_s);
+        QCOMPARE(model.data(model.index(0, DownloadsModel::ProgressColumn)).toString(), u"25%"_s);
+        const QModelIndex docs = model.index(1, 0);
+        QVERIFY(model.groupAt(docs));
+        QCOMPARE(model.rowCount(docs), 2);
+        QCOMPARE(model.downloadsAt(docs).size(), 2);
+        QCOMPARE(model.data(docs.siblingAtColumn(DownloadsModel::SizeColumn)).toString(), u"40 bytes"_s);
+        QCOMPARE(model.data(docs, DownloadsModel::StateRole).toString(), u"queued"_s);
+        QCOMPARE(model.data(model.index(1, 0, docs)).toString(), u"b.txt"_s);
+        QCOMPARE(model.indexOfDownload(3), model.index(1, 0, docs));
+        QCOMPARE(model.indexOfGroup(7), docs);
+        QVERIFY(s.unfinished(hashOf(3), 30));
+        QVERIFY(!s.unfinished(hashOf(2), 10)); // completed
+
+        // Progress updates rows in place.
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        d.notifyAll("download.progress",
+                    QJsonObject{{"downloads", QJsonArray{QJsonObject{{"id", 1},
+                                                                     {"doneBytes", 500},
+                                                                     {"bytesPerSec", 100},
+                                                                     {"etaSeconds", 5}}}},
+                                {"bytesPerSec", 100}});
+        QTRY_COMPARE(model.data(model.index(0, DownloadsModel::ProgressColumn)).toString(), u"50%"_s);
+        QCOMPARE(model.data(model.index(0, DownloadsModel::EtaColumn)).toString(), u"5 s"_s);
+        QCOMPARE(s.downloadRate(), 100.0);
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(reset.size(), 0);
+
+        // A state event for a folder file updates the folder's summary.
+        QJsonObject b = download(3, 7, "b.txt", "active", 30, 0, 3);
+        b.insert("status", "downloading");
+        d.notifyAll("download.state", b);
+        QTRY_COMPARE(model.data(docs, DownloadsModel::StateRole).toString(), u"active"_s);
+        QVERIFY(model.data(docs.siblingAtColumn(DownloadsModel::StatusColumn)).toString().contains(u"1 of 2"_s));
+        QJsonObject four = download(4, 0, "four.iso", "paused", 100, 0, 4);
+        four.insert("error", "disk full");
+        d.notifyAll("download.state", four);
+        QTRY_COMPARE(model.data(model.index(2, DownloadsModel::StatusColumn)).toString(),
+                     u"Paused: disk full"_s);
+
+        // listChanged reloads the list.
+        list.removeAt(0);
+        d.notifyAll("download.listChanged", QJsonObject());
+        QTRY_COMPARE(model.rowCount(), 2);
+        QVERIFY(model.groupAt(model.index(0, 0)));
+
+        d.notifyAll("download.settingsChanged", QJsonObject{{"dir", "/new"}, {"maxActive", 5}});
+        QTRY_COMPARE(s.settings().dir, u"/new"_s);
+        QCOMPARE(s.settings().maxActive, 5);
+
+        // Disconnecting empties everything.
+        d.dropClients();
+        QTRY_COMPARE(model.rowCount(), 0);
+        QCOMPARE(uploads.rowCount(), 0);
+        QVERIFY(!s.isLoaded());
+    }
+
+    // Bob downloads Alice's files through the GUI's service: a file, a
+    // folder, pause, resume and cancel; Alice sees the uploads.
+    void endToEnd()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        const auto aId = alice.call(u"identity.get"_s);
+        const auto bId = bob.call(u"identity.get"_s);
+        QVERIFY(aId && bId);
+        const QString aliceId = aId->toObject().value("id"_L1).toString();
+        QVERIFY(alice.call(u"friends.add"_s, QJsonObject{{u"code"_s, bId->toObject().value("friendCode"_L1)}}));
+        QVERIFY(bob.call(u"friends.add"_s, QJsonObject{{u"code"_s, aId->toObject().value("friendCode"_L1)}}));
+
+        QTemporaryDir films;
+        QByteArray big(3 * 1024 * 1024 + 123, Qt::Uninitialized);
+        for (qsizetype i = 0; i < big.size(); ++i)
+            big[i] = char((i * 7919) >> 3);
+        writeFile(films.filePath(u"big.bin"_s), big);
+        writeFile(films.filePath(u"Docs/a.txt"_s), "alpha");
+        writeFile(films.filePath(u"Docs/sub/b.txt"_s), "beta");
+        QVERIFY(alice.call(u"shares.add"_s, QJsonObject{{u"path"_s, QDir::toNativeSeparators(films.path())},
+                                                        {u"name"_s, u"Films"_s}}));
+
+        TransfersService bobT(bob.local.get());
+        TransfersService aliceT(alice.local.get());
+        FileListService lists(bob.local.get());
+        DownloadsModel model(&bobT);
+        QVERIFY(wait(bobT, [&] { return bobT.isLoaded() && bobT.hasSettings() && aliceT.isLoaded(); }));
+
+        // Downloads go to a temporary folder, not ~/Downloads/Relvia.
+        QTemporaryDir dl;
+        const QString dlDir = QDir::toNativeSeparators(dl.path());
+        QCOMPARE(run([&](auto done) { bobT.setSettings(dlDir, false, 2, nullptr, done); }), QString());
+        QCOMPARE(bobT.settings().dir, dlDir);
+        QCOMPARE(bobT.settings().maxActive, 2);
+
+        // Wait for Alice's list, then find big.bin.
+        std::optional<BrowseListing> top;
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                bool done = false;
+                lists.browse(aliceId, 0, {}, nullptr, [&](const BrowseListing &l) {
+                    if (!l.folders.isEmpty())
+                        top = l;
+                    done = true;
+                }, [&](const RpcError &) { done = true; });
+                (void)QTest::qWaitFor([&] { return done; }, 5000);
+                return top.has_value();
+            },
+            30000));
+        const qint64 shareId = top->folders[0].shareId;
+        std::optional<BrowseListing> root;
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                bool done = false;
+                lists.browse(aliceId, shareId, {}, nullptr, [&](const BrowseListing &l) {
+                    if (l.files.size() == 1)
+                        root = l;
+                    done = true;
+                }, [&](const RpcError &) { done = true; });
+                (void)QTest::qWaitFor([&] { return done; }, 5000);
+                return root.has_value();
+            },
+            30000));
+        const BrowseFile file = root->files[0];
+        QCOMPARE(file.name, u"big.bin"_s);
+
+        // A file.
+        std::optional<Download> added;
+        QString err = run([&](auto done) {
+            bobT.addFile(aliceId, file.hash, file.size, file.name, {}, nullptr,
+                         [&, done](const Download *d, const RpcError *e) {
+                             if (d)
+                                 added = *d;
+                             done(e);
+                         });
+        });
+        QCOMPARE(err, QString());
+        QVERIFY(added);
+        QVERIFY(wait(bobT, [&] {
+            const Download *d = bobT.download(added->id);
+            return d && d->isCompleted();
+        }));
+        const Download *done = bobT.download(added->id);
+        QCOMPARE(readFile(done->path), big);
+        QCOMPARE(model.data(model.indexOfDownload(added->id).siblingAtColumn(DownloadsModel::StatusColumn))
+                     .toString(),
+                 u"Completed"_s);
+        QVERIFY(!bobT.unfinished(file.hash, file.size));
+        // Alice sees the upload.
+        QVERIFY(wait(aliceT, [&] {
+            return !aliceT.uploads().isEmpty() && aliceT.uploads().first().name == u"big.bin"_s;
+        }));
+        QCOMPARE(aliceT.uploads().first().friendId, bId->toObject().value("id"_L1).toString());
+
+        // A folder.
+        std::optional<DownloadFolderAdded> folder;
+        err = run([&](auto done) {
+            bobT.addFolder(aliceId, shareId, u"Docs"_s, {}, nullptr,
+                           [&, done](const DownloadFolderAdded *r, const RpcError *e) {
+                               if (r)
+                                   folder = *r;
+                               done(e);
+                           });
+        });
+        QCOMPARE(err, QString());
+        QVERIFY(folder);
+        QCOMPARE(folder->files, 2);
+        QVERIFY(wait(bobT, [&] {
+            const QModelIndex g = model.indexOfGroup(folder->group.id);
+            return g.isValid() && model.data(g, DownloadsModel::StateRole).toString() == u"completed"_s;
+        }));
+        QCOMPARE(readFile(dl.filePath(u"Docs/sub/b.txt"_s)), QByteArray("beta"));
+        QCOMPARE(readFile(dl.filePath(u"Docs/a.txt"_s)), QByteArray("alpha"));
+
+        // Clear finished.
+        QCOMPARE(run([&](auto done) { bobT.clearFinished(nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return model.rowCount() == 0; }));
+        QVERIFY(QFileInfo::exists(dl.filePath(u"Docs/a.txt"_s))); // the files stay
+
+        // Pause and cancel: Alice goes offline so the download waits.
+        alice.local->setDaemonExecutable({}); // no relaunch
+        QVERIFY(alice.call(u"daemon.shutdown"_s));
+        QTemporaryDir other;
+        added.reset();
+        err = run([&](auto done) {
+            bobT.addFile(aliceId, file.hash, file.size, u"again.bin"_s,
+                         QDir::toNativeSeparators(other.path()), nullptr,
+                         [&, done](const Download *d, const RpcError *e) {
+                             if (d)
+                                 added = *d;
+                             done(e);
+                         });
+        });
+        QCOMPARE(err, QString());
+        QVERIFY(added);
+        QVERIFY(wait(bobT, [&] {
+            const Download *d = bobT.download(added->id);
+            return d && d->isQueued() && d->status == u"waiting"_s;
+        }));
+        QVERIFY(bobT.unfinished(file.hash, file.size));
+        QCOMPARE(run([&](auto done) { bobT.pause({added->id}, {}, nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return bobT.download(added->id)->isPaused(); }));
+        QCOMPARE(run([&](auto done) { bobT.resume({added->id}, {}, nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return bobT.download(added->id)->isQueued(); }));
+        QCOMPARE(run([&](auto done) { bobT.cancel({added->id}, {}, false, nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return bobT.downloads().isEmpty(); }));
+        QVERIFY(!run([&](auto done) { bobT.pause({added->id}, {}, nullptr, done); }).isEmpty());
+    }
+};
+
+QTEST_MAIN(TestTransfers)
+#include "tst_transfers.moc"

@@ -38,6 +38,15 @@ LocalCopy LocalCopy::fromJson(const QJsonObject &o)
     return c;
 }
 
+DownloadRef DownloadRef::fromJson(const QJsonObject &o)
+{
+    DownloadRef d;
+    d.id = o.value("id"_L1).toInteger();
+    d.state = o.value("state"_L1).toString();
+    d.doneBytes = o.value("doneBytes"_L1).toInteger();
+    return d;
+}
+
 BrowseFile BrowseFile::fromJson(const QJsonObject &o)
 {
     BrowseFile f;
@@ -47,6 +56,7 @@ BrowseFile BrowseFile::fromJson(const QJsonObject &o)
     f.hash = o.value("hash"_L1).toString();
     f.kind = o.value("kind"_L1).toString(u"other"_s);
     f.have = LocalCopy::fromJson(o.value("have"_L1).toObject());
+    f.downloading = DownloadRef::fromJson(o.value("downloading"_L1).toObject());
     return f;
 }
 
@@ -113,6 +123,7 @@ SearchResult SearchResult::fromJson(const QJsonObject &o)
     for (const QJsonValue &v : o.value("locations"_L1).toArray())
         r.locations.append(SearchLocation::fromJson(v.toObject()));
     r.have = LocalCopy::fromJson(o.value("have"_L1).toObject());
+    r.downloading = DownloadRef::fromJson(o.value("downloading"_L1).toObject());
     return r;
 }
 

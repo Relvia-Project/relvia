@@ -50,6 +50,10 @@ add_library(relvia_client STATIC
     src/client/Shares.h
     src/client/SharesService.cpp
     src/client/SharesService.h
+    src/client/Transfers.cpp
+    src/client/Transfers.h
+    src/client/TransfersService.cpp
+    src/client/TransfersService.h
 )
 target_include_directories(relvia_client PUBLIC src)
 target_link_libraries(relvia_client PUBLIC Qt6::Core Qt6::Network)
@@ -65,6 +69,8 @@ add_library(relvia_models STATIC
     src/models/SearchModel.h
     src/models/StatusIcon.cpp
     src/models/StatusIcon.h
+    src/models/TransfersModel.cpp
+    src/models/TransfersModel.h
 )
 target_link_libraries(relvia_models PUBLIC relvia_client Qt6::Gui)
 

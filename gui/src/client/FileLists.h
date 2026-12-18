@@ -41,6 +41,17 @@ struct LocalCopy
     static LocalCopy fromJson(const QJsonObject &o);
 };
 
+// An unfinished download of a file in a listing.
+struct DownloadRef
+{
+    qint64 id = 0; // 0: not downloading
+    QString state;
+    qint64 doneBytes = 0;
+
+    bool isValid() const { return id != 0; }
+    static DownloadRef fromJson(const QJsonObject &o);
+};
+
 struct BrowseFile
 {
     QString name;
@@ -49,6 +60,7 @@ struct BrowseFile
     QString hash; // hex
     QString kind; // video, audio, image, archive, document, other
     LocalCopy have; // valid if we already have it
+    DownloadRef downloading;
 
     static BrowseFile fromJson(const QJsonObject &o);
 };
@@ -110,6 +122,7 @@ struct SearchResult
     int copies = 0;
     QList<SearchLocation> locations; // best match first
     LocalCopy have;                  // valid if we already have it
+    DownloadRef downloading;
 
     static SearchResult fromJson(const QJsonObject &o);
 };

@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "client/RpcError.h"
+#include "client/Transfers.h"
+
+#include <QHash>
+#include <QList>
+#include <QObject>
+
+#include <functional>
+#include <optional>
+
+class DaemonClient;
+
+// Keeps the connected daemon's downloads, uploads and download settings up
+// to date (by subscribing to its download and upload events), and wraps
+// downloads.* and uploads.list.
+class TransfersService : public QObject
+{
+    Q_OBJECT
+
+public:
+    using Done = std::function<void(const RpcError *error)>;
+
+    explicit TransfersService(DaemonClient *client, QObject *parent = nullptr);
+
+    bool isLoaded() const { return m_loaded; }
+    const QList<Download> &downloads() const { return m_downloads; }
+    const QList<DownloadGroup> &groups() const { return m_groups; }
+    const QList<Upload> &uploads() const { return m_uploads; }
+    const DownloadSettings &settings() const { return m_settings; }
+    bool hasSettings() const { return m_hasSettings; }
+    double downloadRate() const { return m_downloadRate; }
+    double uploadRate() const { return m_uploadRate; }
+
+    // Row of a download in downloads(), or -1.
+    int indexOf(qint64 id) const { return m_rows.value(id, -1); }
+    const Download *download(qint64 id) const;
+    const DownloadGroup *group(qint64 id) const;
+    // An unfinished download of this content, if any.
+    const Download *unfinished(const QString &hash, qint64 size) const;
+
+    // dir: daemon-side folder; empty for the download folder.
+    void addFile(const QString &friendId, const QString &hash, qint64 size, const QString &name,
+                 const QString &dir, QObject *context,
+                 std::function<void(const Download *added, const RpcError *error)> done);
+    // path: folder within the share ('/'-separated); empty for the whole share.
+    void addFolder(const QString &friendId, qint64 shareId, const QString &path,
+                   const QString &dir, QObject *context,
+                   std::function<void(const DownloadFolderAdded *added, const RpcError *error)> done);
+
+    void pause(const QList<qint64> &ids, const QList<qint64> &groups, QObject *context, Done done);
+    void resume(const QList<qint64> &ids, const QList<qint64> &groups, QObject *context, Done done);
+    // keepPartial keeps part files, so adding the same file again resumes it.
+    void cancel(const QList<qint64> &ids, const QList<qint64> &groups, bool keepPartial,
+                QObject *context, Done done);
+    // Removes completed and failed downloads from the list.
+    void clearFinished(QObject *context, Done done);
+    // to: top, up, down or bottom.
+    void move(const QList<qint64> &ids, const QList<qint64> &groups, const QString &to,
+              QObject *context, Done done);
+
+    void setSettings(std::optional<QString> dir, std::optional<bool> shareDownloads,
+                     std::optional<int> maxActive, QObject *context, Done done);
+
+    void refresh();
+
+Q_SIGNALS:
+    void loadedChanged();
+    // The list was reloaded (downloads added, removed, reordered).
+    void downloadsReset();
+    // One download's state changed (row in downloads()).
+    void downloadChanged(int row);
+    // Running downloads' progress (rows in downloads()).
+    void progressChanged(const QList<int> &rows);
+    void uploadsChanged();
+    void settingsChanged();
+    void ratesChanged();
+
+private:
+    void onClientState();
+    void onNotification(const QString &method, const QJsonValue &params);
+    void refreshDownloads();
+    void setUploads(const QJsonObject &o);
+    void reindex();
+    void call(const QString &method, const QJsonValue &params, QObject *context,
+              std::function<void(const QJsonValue &, const RpcError *)> done);
+    void callDone(const QString &method, const QJsonValue &params, QObject *context, Done done);
+
+    DaemonClient *m_client;
+    bool m_connected = false;
+    bool m_loaded = false;
+    bool m_hasSettings = false;
+    quint64 m_generation = 0;
+    quint64 m_listRequest = 0;
+    QList<Download> m_downloads;
+    QList<DownloadGroup> m_groups;
+    QHash<qint64, int> m_rows;
+    QHash<QString, qint64> m_unfinished; // "hash:size" -> id
+    QList<Upload> m_uploads;
+    DownloadSettings m_settings;
+    double m_downloadRate = 0;
+    double m_uploadRate = 0;
+};

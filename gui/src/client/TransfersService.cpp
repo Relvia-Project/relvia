@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/TransfersService.h"
+
+#include "client/DaemonClient.h"
+
+#include <QJsonArray>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QString contentKey(const QString &hash, qint64 size)
+{
+    return hash + u':' + QString::number(size);
+}
+
+QJsonObject idsJson(const QList<qint64> &ids, const QList<qint64> &groups)
+{
+    QJsonObject o;
+    if (!ids.isEmpty()) {
+        QJsonArray a;
+        for (qint64 id : ids)
+            a.append(id);
+        o.insert(u"ids"_s, a);
+    }
+    if (!groups.isEmpty()) {
+        QJsonArray a;
+        for (qint64 id : groups)
+            a.append(id);
+        o.insert(u"groups"_s, a);
+    }
+    return o;
+}
+
+} // namespace
+
+TransfersService::TransfersService(DaemonClient *client, QObject *parent)
+    : QObject(parent)
+    , m_client(client)
+{
+    connect(client, &DaemonClient::stateChanged, this, &TransfersService::onClientState);
+    connect(client->rpc(), &JsonRpcConnection::notificationReceived, this,
+            &TransfersService::onNotification);
+    onClientState();
+}
+
+const Download *TransfersService::download(qint64 id) const
+{
+    const int row = indexOf(id);
+    return row < 0 ? nullptr : &m_downloads.at(row);
+}
+
+const DownloadGroup *TransfersService::group(qint64 id) const
+{
+    for (const DownloadGroup &g : m_groups) {
+        if (g.id == id)
+            return &g;
+    }
+    return nullptr;
+}
+
+const Download *TransfersService::unfinished(const QString &hash, qint64 size) const
+{
+    const auto it = m_unfinished.constFind(contentKey(hash, size));
+    return it == m_unfinished.cend() ? nullptr : download(*it);
+}
+
+void TransfersService::onClientState()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    if (connected == m_connected)
+        return;
+    m_connected = connected;
+    ++m_generation;
+    if (!connected) {
+        const bool wasLoaded = m_loaded;
+        m_loaded = false;
+        m_hasSettings = false;
+        m_downloads.clear();
+        m_groups.clear();
+        m_uploads.clear();
+        m_settings = {};
+        m_downloadRate = m_uploadRate = 0;
+        reindex();
+        Q_EMIT downloadsReset();
+        Q_EMIT uploadsChanged();
+        Q_EMIT settingsChanged();
+        Q_EMIT ratesChanged();
+        if (wasLoaded)
+            Q_EMIT loadedChanged();
+        return;
+    }
+    m_client->rpc()->call(u"daemon.subscribe"_s,
+                          QJsonObject{{u"topics"_s, QJsonArray{u"download"_s, u"upload"_s}}}, this,
+                          [](const QJsonValue &) {});
+    refresh();
+}
+
+void TransfersService::refresh()
+{
+    if (!m_connected)
+        return;
+    refreshDownloads();
+    const quint64 gen = m_generation;
+    m_client->rpc()->call(u"uploads.list"_s, QJsonValue(), this, [this, gen](const QJsonValue &v) {
+        if (gen == m_generation)
+            setUploads(v.toObject());
+    });
+    m_client->rpc()->call(u"downloads.getSettings"_s, QJsonValue(), this,
+                          [this, gen](const QJsonValue &v) {
+                              if (gen != m_generation)
+                                  return;
+                              m_settings = DownloadSettings::fromJson(v.toObject());
+                              m_hasSettings = true;
+                              Q_EMIT settingsChanged();
+                          });
+}
+
+void TransfersService::refreshDownloads()
+{
+    const quint64 gen = m_generation;
+    const quint64 request = ++m_listRequest;
+    m_client->rpc()->call(u"downloads.list"_s, QJsonValue(), this,
+                          [this, gen, request](const QJsonValue &v) {
+                              // Only the latest list counts: an older one may
+                              // miss changes made since.
+                              if (gen != m_generation || request != m_listRequest)
+                                  return;
+                              const QJsonObject o = v.toObject();
+                              m_downloads.clear();
+                              m_groups.clear();
+                              for (const QJsonValue &d : o.value("downloads"_L1).toArray())
+                                  m_downloads.append(Download::fromJson(d.toObject()));
+                              for (const QJsonValue &g : o.value("groups"_L1).toArray())
+                                  m_groups.append(DownloadGroup::fromJson(g.toObject()));
+                              reindex();
+                              Q_EMIT downloadsReset();
+                              if (!m_loaded) {
+                                  m_loaded = true;
+                                  Q_EMIT loadedChanged();
+                              }
+                          });
+}
+
+void TransfersService::reindex()
+{
+    m_rows.clear();
+    m_unfinished.clear();
+    for (int i = 0; i < m_downloads.size(); ++i) {
+        const Download &d = m_downloads.at(i);
+        m_rows.insert(d.id, i);
+        if (!d.isFinished())
+            m_unfinished.insert(contentKey(d.hash, d.size), d.id);
+    }
+}
+
+void TransfersService::setUploads(const QJsonObject &o)
+{
+    m_uploads.clear();
+    for (const QJsonValue &u : o.value("uploads"_L1).toArray())
+        m_uploads.append(Upload::fromJson(u.toObject()));
+    m_uploadRate = o.value("bytesPerSec"_L1).toDouble();
+    Q_EMIT uploadsChanged();
+    Q_EMIT ratesChanged();
+}
+
+void TransfersService::onNotification(const QString &method, const QJsonValue &params)
+{
+    if (!m_connected)
+        return;
+    if (method == "download.progress"_L1) {
+        const QJsonObject o = params.toObject();
+        QList<int> rows;
+        for (const QJsonValue &v : o.value("downloads"_L1).toArray()) {
+            const DownloadProgress p = DownloadProgress::fromJson(v.toObject());
+            const int row = indexOf(p.id);
+            if (row < 0)
+                continue;
+            Download &d = m_downloads[row];
+            if (!p.status.isEmpty())
+                d.status = p.status;
+            d.doneBytes = p.doneBytes;
+            d.chunksDone = p.chunksDone;
+            d.bytesPerSec = p.bytesPerSec;
+            d.etaSeconds = p.etaSeconds;
+            rows.append(row);
+        }
+        m_downloadRate = o.value("bytesPerSec"_L1).toDouble();
+        if (!rows.isEmpty())
+            Q_EMIT progressChanged(rows);
+        Q_EMIT ratesChanged();
+    } else if (method == "download.state"_L1) {
+        const Download d = Download::fromJson(params.toObject());
+        const int row = indexOf(d.id);
+        if (row < 0) {
+            refreshDownloads(); // new to us: listChanged follows anyway
+            return;
+        }
+        const bool wasFinished = m_downloads.at(row).isFinished();
+        m_downloads[row] = d;
+        if (wasFinished != d.isFinished())
+            reindex();
+        Q_EMIT downloadChanged(row);
+    } else if (method == "download.listChanged"_L1) {
+        refreshDownloads();
+    } else if (method == "download.settingsChanged"_L1) {
+        m_settings = DownloadSettings::fromJson(params.toObject());
+        m_hasSettings = true;
+        Q_EMIT settingsChanged();
+    } else if (method == "upload.progress"_L1) {
+        setUploads(params.toObject());
+    }
+}
+
+void TransfersService::call(const QString &method, const QJsonValue &params, QObject *context,
+                            std::function<void(const QJsonValue &, const RpcError *)> done)
+{
+    if (!m_connected) {
+        const RpcError e{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}};
+        if (done)
+            done(QJsonValue(), &e);
+        return;
+    }
+    m_client->rpc()->call(
+        method, params, context,
+        [done](const QJsonValue &v) {
+            if (done)
+                done(v, nullptr);
+        },
+        [done](const RpcError &e) {
+            if (done)
+                done(QJsonValue(), &e);
+        });
+}
+
+void TransfersService::callDone(const QString &method, const QJsonValue &params,
+                                QObject *context, Done done)
+{
+    call(method, params, context, [done](const QJsonValue &, const RpcError *e) {
+        if (done)
+            done(e);
+    });
+}
+
+void TransfersService::addFile(const QString &friendId, const QString &hash, qint64 size,
+                               const QString &name, const QString &dir, QObject *context,
+                               std::function<void(const Download *, const RpcError *)> done)
+{
+    QJsonObject p{{u"friend"_s, friendId}, {u"hash"_s, hash}, {u"size"_s, size}, {u"name"_s, name}};
+    if (!dir.isEmpty())
+        p.insert(u"dir"_s, dir);
+    call(u"downloads.add"_s, p, context, [done](const QJsonValue &v, const RpcError *e) {
+        if (!done)
+            return;
+        if (e) {
+            done(nullptr, e);
+            return;
+        }
+        const Download d = Download::fromJson(v.toObject());
+        done(&d, nullptr);
+    });
+}
+
+void TransfersService::addFolder(
+    const QString &friendId, qint64 shareId, const QString &path, const QString &dir,
+    QObject *context, std::function<void(const DownloadFolderAdded *, const RpcError *)> done)
+{
+    QJsonObject p{{u"friend"_s, friendId}, {u"shareId"_s, shareId}};
+    if (!path.isEmpty())
+        p.insert(u"path"_s, path);
+    if (!dir.isEmpty())
+        p.insert(u"dir"_s, dir);
+    call(u"downloads.addFolder"_s, p, context, [done](const QJsonValue &v, const RpcError *e) {
+        if (!done)
+            return;
+        if (e) {
+            done(nullptr, e);
+            return;
+        }
+        const DownloadFolderAdded r = DownloadFolderAdded::fromJson(v.toObject());
+        done(&r, nullptr);
+    });
+}
+
+void TransfersService::pause(const QList<qint64> &ids, const QList<qint64> &groups,
+                             QObject *context, Done done)
+{
+    callDone(u"downloads.pause"_s, idsJson(ids, groups), context, std::move(done));
+}
+
+void TransfersService::resume(const QList<qint64> &ids, const QList<qint64> &groups,
+                              QObject *context, Done done)
+{
+    callDone(u"downloads.resume"_s, idsJson(ids, groups), context, std::move(done));
+}
+
+void TransfersService::cancel(const QList<qint64> &ids, const QList<qint64> &groups,
+                              bool keepPartial, QObject *context, Done done)
+{
+    QJsonObject p = idsJson(ids, groups);
+    if (keepPartial)
+        p.insert(u"keepPartial"_s, true);
+    callDone(u"downloads.cancel"_s, p, context, std::move(done));
+}
+
+void TransfersService::clearFinished(QObject *context, Done done)
+{
+    callDone(u"downloads.clear"_s, QJsonValue(), context, std::move(done));
+}
+
+void TransfersService::move(const QList<qint64> &ids, const QList<qint64> &groups,
+                            const QString &to, QObject *context, Done done)
+{
+    QJsonObject p = idsJson(ids, groups);
+    p.insert(u"to"_s, to);
+    callDone(u"downloads.move"_s, p, context, std::move(done));
+}
+
+void TransfersService::setSettings(std::optional<QString> dir, std::optional<bool> shareDownloads,
+                                   std::optional<int> maxActive, QObject *context, Done done)
+{
+    QJsonObject p;
+    if (dir)
+        p.insert(u"dir"_s, *dir);
+    if (shareDownloads)
+        p.insert(u"shareDownloads"_s, *shareDownloads);
+    if (maxActive)
+        p.insert(u"maxActive"_s, *maxActive);
+    call(u"downloads.setSettings"_s, p, context,
+         [this, done](const QJsonValue &v, const RpcError *e) {
+             if (!e) {
+                 m_settings = DownloadSettings::fromJson(v.toObject());
+                 m_hasSettings = true;
+                 Q_EMIT settingsChanged();
+             }
+             if (done)
+                 done(e);
+         });
+}
