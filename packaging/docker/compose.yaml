@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Example Docker Compose file for the Relvia daemon on a NAS. Copy it,
+# change the paths and the user, then: docker compose up -d
+# See docs/headless.md.
+services:
+  relvia:
+    image: relvia:latest
+    container_name: relvia
+    restart: unless-stopped
+    # The user that owns your files (find it with `id` on the NAS).
+    user: "1000:1000"
+    # Host networking lets port mapping (UPnP) and finding friends on the
+    # same network work. Without it, publish the ports instead:
+    #   ports: ["47530:47530/udp", "47531:47531/tcp"]
+    network_mode: host
+    environment:
+      TZ: Europe/London # for the speed limit schedule
+    volumes:
+      - /volume1/relvia/config:/config
+      - /volume1/relvia/downloads:/downloads
+      # Folders to share; read-only is fine.
+      - /volume1/music:/shares/music:ro
+      - /volume1/video:/shares/video:ro

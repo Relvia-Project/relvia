@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The user the system-wide relviad.service runs as.
+u relvia - "Relvia daemon" /var/lib/relvia

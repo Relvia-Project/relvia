@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# nfpm definition of the relvia-daemon package (.deb and .rpm). Built by
+# scripts/release/daemon.sh, which sets VERSION and ARCH (Go names) and
+# replaces BIN with the folder holding relviad and relvia for that ARCH.
+name: relvia-daemon
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: DrakiaXYZ <565558+TheDgtl@users.noreply.github.com>
+homepage: https://git.drakia.xyz/Relvia/slop
+license: GPL-3.0-or-later
+description: |
+  Friend-to-friend file sharing: the daemon and command-line tool
+  Relvia shares folders with a small group of friends over encrypted
+  connections. This package has the daemon (relviad), which does the work
+  and can run headless, and the relvia command-line tool. Control it with
+  the Relvia desktop app (relvia-gui), on this computer or another.
+contents:
+  - src: ${BIN}/relviad
+    dst: /usr/bin/relviad
+    file_info: {mode: 0755}
+  - src: ${BIN}/relvia
+    dst: /usr/bin/relvia
+    file_info: {mode: 0755}
+  - src: packaging/systemd/user/relviad.service
+    dst: /usr/lib/systemd/user/relviad.service
+    file_info: {mode: 0644}
+  - src: packaging/systemd/system/relviad.service
+    dst: /usr/lib/systemd/system/relviad.service
+    file_info: {mode: 0644}
+  - src: packaging/systemd/relvia.sysusers
+    dst: /usr/lib/sysusers.d/relvia.conf
+    file_info: {mode: 0644}
+  - src: docs/headless.md
+    dst: /usr/share/doc/relvia-daemon/headless.md
+    file_info: {mode: 0644}
+  - src: LICENSE
+    dst: /usr/share/doc/relvia-daemon/copyright
+    file_info: {mode: 0644}
+scripts:
+  postinstall: packaging/linux/daemon-postinst.sh

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the Relvia daemon as you, while you're signed in (or always, after
+# `loginctl enable-linger $USER`):
+#   systemctl --user enable --now relviad
+[Unit]
+Description=Relvia daemon (friend-to-friend file sharing)
+Documentation=https://git.drakia.xyz/Relvia/slop/src/branch/main/docs/headless.md
+
+[Service]
+ExecStart=/usr/bin/relviad
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

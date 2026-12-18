@@ -28,6 +28,10 @@ const remoteListenEnv = "RELVIA_REMOTE_LISTEN"
 // peerListenEnv overrides the peer (UDP) address from the config file.
 const peerListenEnv = "RELVIA_PEER_LISTEN"
 
+// downloadDirEnv is the download folder used until one is chosen, when the
+// config file doesn't set one (e.g. /downloads in the Docker image).
+const downloadDirEnv = "RELVIA_DOWNLOAD_DIR"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "relviad:", err)
@@ -77,6 +81,9 @@ func run() error {
 	}
 	if *logLevel != "" {
 		cfg.Log.Level = *logLevel
+	}
+	if dir := os.Getenv(downloadDirEnv); dir != "" && cfg.Transfers.DownloadDir == "" {
+		cfg.Transfers.DownloadDir = dir
 	}
 	level, err := config.ParseLevel(cfg.Log.Level)
 	if err != nil {

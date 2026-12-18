@@ -7,6 +7,8 @@ daemon on a NAS).
 
 See [PLAN.md](PLAN.md) for the architecture and roadmap.
 
+To run the daemon on a NAS or server (Docker, systemd), see [docs/headless.md](docs/headless.md).
+
 ## License
 
 Copyright (C) 2026 DrakiaXYZ

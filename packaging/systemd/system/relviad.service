@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the Relvia daemon as the system user "relvia", with its data in
+# /var/lib/relvia:
+#   sudo systemctl enable --now relviad
+# Control it with the CLI as that user, e.g.
+#   sudo -u relvia relvia --home /var/lib/relvia pair
+# and give the relvia user read access to the folders you share.
+[Unit]
+Description=Relvia daemon (friend-to-friend file sharing)
+Documentation=https://git.drakia.xyz/Relvia/slop/src/branch/main/docs/headless.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=relvia
+Group=relvia
+StateDirectory=relvia
+StateDirectoryMode=0750
+Environment=RELVIA_DOWNLOAD_DIR=/var/lib/relvia/downloads
+ExecStart=/usr/bin/relviad --home /var/lib/relvia
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
