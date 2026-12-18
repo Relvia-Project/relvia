@@ -118,7 +118,7 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
      from its friend identity). The GUI opens TLS without CA checks and takes the certificate's
      SHA-256 fingerprint. **Both sides** prove they know the pairing code with
      HMAC-SHA256(code, label ‖ fingerprint), using different labels for each direction
-     (`relvia-pair-v1/controller `, `relvia-pair-v1/daemon `). A man-in-the-middle presents
+     (`relvia-pair-v1/controller\0`, `relvia-pair-v1/daemon\0`). A man-in-the-middle presents
      a different certificate, so the controller's proof doesn't verify at the daemon, and it
      can't forge the daemon's proof for the fingerprint the GUI saw. The code carries 60 bits of
      entropy, is single use, expires after 10 minutes, and is not sent in the clear, so guessing
@@ -865,6 +865,46 @@ Each phase ends with something runnable and tested.
 - **Exit**: on a simulated network (rate-limited loopback peers), download speed with N sources
   approaches the sum of their caps; a corrupting peer is detected and dropped without corrupting
   the output.
+- **Status: done (2026-12-18).** Protocol: `HaveQuery` / `HaveMap` / `HaveUpdate` /
+  `HaveCancel` (types 32–35), `TRANSFER_MISSING_CHUNK`, and the `swarm/1` Hello feature.
+  Daemon: a swarm coordinator per download (`internal/transfer/swarm.go`) with per-source
+  adaptive pipelines (rate × RTT, 2–32 requests, at most 96 per download), rarest-first with a
+  lowest-first fast path when every source is complete, slow-source re-requests, an endgame
+  that duplicates only when it should finish sooner, and three strikes for damaged chunks.
+  Also: availability subscriptions and partial sources (`availability.go`), fair upload slots
+  (round-robin, an equal share per active friend, default 16), overall and per-friend
+  upload/download limits (`limits.go`, token buckets), store migration 8 (friend limits), API
+  `downloads.detail` (chunk map plus per-source state), `friends.setLimits`, settings
+  `uploadLimit` / `downloadLimit` / `uploadSlots`, `sources` / `current` on downloads and
+  progress events, `partial` on uploads. CLI: `relvia downloads show ID` (text chunk map and
+  sources), `downloads settings --up/--down/--slots`, `friends limit ID --up --down`. GUI: a
+  detail pane under the downloads list with a chunk map coloured per friend and a sources
+  table (state, has, speed, requests, received, damaged), "Alice + 1 more" in the From
+  column, Settings ▸ Transfers ▸ Speed, and *Speed Limits…* on the Friends page.
+  Exit test: `TestSwarmSpeed` runs rate-limited loopback peers and requires 75% of the summed
+  caps. It typically reaches 85–91% with 6 sources at 4 MiB/s and 97% with 4 at 8 MiB/s
+  (`RELVIA_SWARM_SOURCES` / `RELVIA_SWARM_CAP` change the setup); the shortfall is
+  start-up time in a 3 s test. `TestDamagedSource` has a peer corrupt its chunks. It is
+  dropped after three strikes and the file ends byte-identical. `TestSwarmEndToEnd` does the
+  same through three real daemons. In the GUI, two friends capped at 9 and 5 MiB/s delivered
+  14.0 MiB/s. Tests pass on Windows and Linux (Debian 13 / Qt 6.8, daemon with `-race`).
+  Notes:
+  - Unfinished downloads are offered to friends as partial sources, but only to friends who can
+    see the share the download is going into. A partial source answers MISSING_CHUNK for
+    chunks it doesn't have yet. Uploads from partials show as "(you're downloading it too)".
+  - Peers learn availability by asking (`HaveQuery`) when a download starts. While they're
+    subscribed, they get `HaveUpdate`s batched every 500 ms. Subscriptions end with
+    `HaveCancel`, the download, or the session.
+  - A source with no measurements yet counts as slow after 2 s, so a source that never
+    delivers doesn't hold chunks hostage.
+  - Limits are charged in 16 KiB pieces with a burst of max(64 KiB, limit/20). Per-friend
+    limits apply on top of the overall ones. Friends' limits persist in the store; overall
+    limits and slots are download settings. Scheduled limits (time-of-day) wait for Phase 7.
+  - `downloads.detail(id, cells)` sums the map into at most 4096 cells, each reporting
+    missing, requested, partly, done, or done from a given peer. The GUI asks for one cell
+    per two pixels and polls once a second while the pane is visible.
+  - Upload slots replace Phase 4's fixed 32. A friend may queue 64 requests and wait up to
+    15 s for a slot before getting BUSY.
 
 ### Phase 6 — Reachability
 - UPnP/NAT-PMP/PCP mapping, observed-address gossip, address updates, LAN discovery,
