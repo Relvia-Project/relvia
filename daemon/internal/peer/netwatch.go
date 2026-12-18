@@ -51,7 +51,7 @@ func (m *Manager) watchNetwork() {
 	}
 }
 
-// NetworkChanged redoes port mapping, LAN announcements and the port test,
+// NetworkChanged redoes port mapping, LAN announcements, STUN and the port test,
 // and makes every friend loop retry at once.
 func (m *Manager) NetworkChanged(reason string) {
 	m.log.Info("network changed", "reason", reason)
@@ -63,8 +63,12 @@ func (m *Manager) NetworkChanged(reason string) {
 		default:
 		}
 	}
-	// The last port test was for the old network.
+	// The last port test and STUN answers were for the old network.
 	m.dialBack = DialBack{State: PortUnknown}
+	if m.stunCtx != nil {
+		m.stun.Results = nil
+		m.pokeSTUNLocked()
+	}
 	m.mu.Unlock()
 	if mp != nil {
 		mp.Refresh()

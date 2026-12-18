@@ -120,6 +120,7 @@ func (m *Manager) Reachability() Reachability {
 	r.Suggestions = slices.Clone(r.Suggestions)
 	r.DialBack = m.dialBack
 	r.Mapping = m.mapping
+	r.STUN = m.stunStatusLocked()
 	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
 	return r
 }
@@ -215,11 +216,23 @@ func (m *Manager) updateReach() {
 	}
 	for id, f := range m.friends {
 		if s := f.sess; s != nil && s.observed.IsValid() {
-			in.obs = append(in.obs, Observation{Friend: id, Addr: s.observed, Outside: m.isPublic(s.observed.Addr())})
+			name := f.rec.Nickname
+			if name == "" {
+				name = f.rec.Name
+			}
+			in.obs = append(in.obs, Observation{Friend: id, Name: name, Addr: s.observed, Outside: m.isPublic(s.observed.Addr())})
 		}
 	}
 	slices.SortFunc(in.obs, func(a, b Observation) int { return a.Friend.Compare(b.Friend) })
+	stunSt := m.stunStatusLocked()
+	for _, res := range stunSt.Results {
+		if res.Mapped.IsValid() {
+			in.obs = append(in.obs, Observation{Server: res.Server, Name: res.Server, Addr: res.Mapped,
+				Outside: m.isPublic(res.Mapped.Addr())})
+		}
+	}
 	r := classify(in)
+	r.STUN = stunSt
 	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
 	manual := slices.Clone(m.manual)
 	udp := m.udp

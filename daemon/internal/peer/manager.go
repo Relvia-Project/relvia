@@ -25,6 +25,7 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/stun"
 	"git.drakia.xyz/Relvia/slop/daemon/proto"
 )
 
@@ -141,6 +142,11 @@ type Options struct {
 	LANPort int
 	// Introductions lets mutual friends introduce us, and us them.
 	Introductions bool
+	// STUN asks public STUN servers where they see the peer socket.
+	// STUNServers are the ones asked (nil: DefaultSTUNServers). From a
+	// loopback listen address only loopback servers are asked.
+	STUN        bool
+	STUNServers []string
 	// PortMap adjusts port mapping (tests); Port and OnChange are set by
 	// the manager.
 	PortMap portmap.Options
@@ -237,6 +243,14 @@ type Manager struct {
 	reachTimer    *time.Timer
 	relays        map[uint64]*introRelay
 	introWaits    map[uint64]chan introResponse
+	// STUN (see stun.go), under mu.
+	stunOn      bool
+	stunServers []string
+	stun        STUNStatus
+	stunCtx     context.Context // of the running query loop
+	stunCancel  context.CancelFunc
+	stunWaits   map[stun.TxID]chan stunAnswer
+	stunWake    chan struct{}
 }
 
 // New creates a manager; call Start to bring it up.
@@ -279,6 +293,10 @@ func New(opts Options) *Manager {
 		probes:         make(map[uint64]*probeWait),
 		relays:         make(map[uint64]*introRelay),
 		introWaits:     make(map[uint64]chan introResponse),
+		stunOn:         opts.STUN,
+		stunServers:    slices.Clone(opts.STUNServers),
+		stunWaits:      make(map[stun.TxID]chan stunAnswer),
+		stunWake:       make(chan struct{}, 1),
 	}
 }
 
@@ -345,6 +363,7 @@ func (m *Manager) startEndpoint() {
 	}
 	m.startMapperLocked()
 	m.startLANLocked()
+	m.startSTUNLocked()
 	m.mu.Unlock()
 	m.reachChanged()
 }
@@ -400,6 +419,7 @@ func (m *Manager) Rebind(listen string) error {
 	}
 	m.stopMapper()
 	m.stopLAN()
+	m.stopSTUN()
 	m.mu.Lock()
 	oldUDP, oldTR, oldLN := m.udp, m.tr, m.ln
 	m.udp, m.tr, m.ln, m.listenErr = udp, tr, ln, nil
@@ -460,6 +480,7 @@ func (m *Manager) Stop() {
 	m.cancel()
 	m.stopMapper()
 	m.stopLAN()
+	m.stopSTUN()
 	m.mu.Lock()
 	if m.reachTimer != nil {
 		m.reachTimer.Stop()

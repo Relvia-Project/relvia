@@ -64,10 +64,16 @@ func portFromProto(p pb.PortStatus) PortState {
 	return PortUnknown
 }
 
-// Observation is where a connected friend sees our connection coming from.
+// Observation is where a connected friend, or a STUN server, sees our
+// socket.
 type Observation struct {
 	Friend identity.PeerID
-	Addr   netip.AddrPort
+	// Server is the STUN server that saw us (Friend is then zero).
+	Server string
+	// Name is who saw us, for explanations: the friend's name or the
+	// server.
+	Name string
+	Addr netip.AddrPort
 	// Outside means the friend reached us over the internet (the address
 	// is public), not from our own network.
 	Outside bool
@@ -99,6 +105,7 @@ type Reachability struct {
 	Observations []Observation
 	Mapping      portmap.Status
 	DialBack     DialBack
+	STUN         STUNStatus
 	ListenPort   uint16
 	// Settings.
 	PortMapping   bool
@@ -258,6 +265,7 @@ func (r *Reachability) explain(lanAddr string) {
 		}
 	}
 	r.Suggestions = nil
+	seen := r.seenBy()
 	switch r.Class {
 	case ClassPublic:
 		switch r.Port {
@@ -273,9 +281,11 @@ func (r *Reachability) explain(lanAddr string) {
 				"your router, or there's no router in the way)."
 		default:
 			r.Summary = "You have a public address."
-			r.Explanation = "Friends see you at your own address. Whether their connections get through a " +
-				"firewall hasn't been tested yet; it will be once a friend outside your network is online."
+			r.Explanation = "You're seen at your own address, so there's no router in the way. Whether " +
+				"friends' connections get through a firewall hasn't been tested yet; it will be once a " +
+				"friend outside your network is online."
 		}
+		r.Explanation += seen
 	case ClassMapped:
 		via := mappingName(r.Mapping.Protocol)
 		if r.Port == PortClosed {
@@ -293,17 +303,17 @@ func (r *Reachability) explain(lanAddr string) {
 	case ClassNAT:
 		r.Summary = "Behind a router (NAT) without an open port."
 		r.Explanation = "Friends whose port is open can connect to you, and you to them. Friends who are " +
-			"behind NAT too can still connect when a friend you both have is online to introduce you."
+			"behind NAT too can still connect when a friend you both have is online to introduce you." + seen
 		if outsideCount == 1 {
-			r.Explanation += " Only one friend outside your network has seen you so far, so the type of NAT isn't certain yet."
+			r.Explanation += " Only one has seen you from outside your network so far, so the type of NAT isn't certain yet."
 		}
 		r.Suggestions = append(r.Suggestions,
 			"To be reachable by everyone, "+enableMapping+", or "+forward+".")
 	case ClassSymmetric:
 		r.Summary = "Behind a symmetric NAT: hole punching rarely works."
-		r.Explanation = "Your router uses a different external port for every friend you connect to, so " +
+		r.Explanation = "Your router uses a different external port for every address you connect to, so " +
 			"introductions through a mutual friend usually fail. Friends whose port is open can still " +
-			"connect to you, and you to them."
+			"connect to you, and you to them." + seen
 		r.Suggestions = append(r.Suggestions,
 			"Make your port reachable: "+enableMapping+", or "+forward+".",
 			"Some routers have a setting for \"endpoint-independent\" or \"full cone\" NAT, which fixes this.")
@@ -320,8 +330,9 @@ func (r *Reachability) explain(lanAddr string) {
 				"your router can't open ports and friends can't connect to you. You can still connect " +
 				"to friends whose port is open."
 			if r.Mapping.RouterExternalIP.IsValid() {
-				r.Explanation += fmt.Sprintf(" (Your router's internet address is %s, not the one friends see.)", r.Mapping.RouterExternalIP)
+				r.Explanation += fmt.Sprintf(" Your router's internet address is %s, not the one you're seen at from outside.", r.Mapping.RouterExternalIP)
 			}
+			r.Explanation += seen
 			r.Suggestions = append(r.Suggestions,
 				"Ask your provider for a public IPv4 address; some offer it free on request.",
 				"If your provider offers IPv6, turn it on: IPv6 addresses aren't shared.")
@@ -330,12 +341,74 @@ func (r *Reachability) explain(lanAddr string) {
 		r.Summary = "Not known yet."
 		r.Explanation = "Reachability is worked out with the help of friends outside your network. " +
 			"None is connected yet."
+		switch {
+		case r.STUN.Running && len(r.STUN.Results) == 0:
+			r.Explanation = "Asking public STUN servers for your internet address…"
+		case r.STUN.State == STUNOK || r.STUN.State == STUNFailed || r.STUN.State == STUNUnavailable:
+			r.Explanation = "Reachability is worked out with the help of friends outside your network and " +
+				"public STUN servers. No friend outside your network is connected, and no STUN server answered."
+		}
 		if r.Mapping.State == portmap.StateMapped {
 			r.Summary = "Your router forwards the port automatically."
 			r.Explanation = fmt.Sprintf("Your router opened UDP port %d for Relvia (%s). A friend outside "+
 				"your network will confirm it works once one is online.", r.Mapping.External.Port(), mappingName(r.Mapping.Protocol))
 		}
 	}
+}
+
+// seenBy says where we were seen from and by whom, grouped by address:
+// " Seen at 203.0.113.5:47530 by Alice and STUN (stun.example.com)."
+func (r *Reachability) seenBy() string {
+	type group struct {
+		addr  netip.AddrPort
+		names []string
+	}
+	var groups []group
+	for _, o := range r.Observations {
+		if !o.Outside {
+			continue
+		}
+		name := o.Name
+		if o.Server != "" {
+			name = "STUN (" + o.Server + ")"
+		} else if name == "" {
+			name = o.Friend.Fingerprint()
+		}
+		i := slices.IndexFunc(groups, func(g group) bool { return g.addr == o.Addr })
+		if i < 0 {
+			groups = append(groups, group{addr: o.Addr})
+			i = len(groups) - 1
+		}
+		groups[i].names = append(groups[i].names, name)
+	}
+	if len(groups) == 0 {
+		return ""
+	}
+	out := " Seen"
+	for i, g := range groups {
+		if i > 0 {
+			out += ";"
+		}
+		out += " at " + g.addr.String() + " by " + andList(g.names)
+	}
+	return out + "."
+}
+
+func andList(s []string) string {
+	switch len(s) {
+	case 0:
+		return ""
+	case 1:
+		return s[0]
+	}
+	out := ""
+	for i, v := range s[:len(s)-1] {
+		if i > 0 {
+			out += ", "
+		}
+		out += v
+	}
+	return out + " and " + s[len(s)-1]
 }
 
 // unreachableReason explains why an offline friend can't be reached, from
