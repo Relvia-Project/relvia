@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package daemon
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+)
+
+func call[T any](t *testing.T, c *control.Client, method string, params any) T {
+	t.Helper()
+	var out T
+	if err := c.Call(ctxT(t), method, params, &out); err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	return out
+}
+
+func friendState(t *testing.T, c *control.Client, id string) (api.Friend, bool) {
+	t.Helper()
+	for _, f := range call[[]api.Friend](t, c, "friends.list", nil) {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return api.Friend{}, false
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// notifications records the methods of received events.
+type notifications struct {
+	mu     sync.Mutex
+	events []string
+	params []json.RawMessage
+}
+
+func (n *notifications) attach(c *control.Client) {
+	c.OnNotification(func(method string, params json.RawMessage) {
+		n.mu.Lock()
+		n.events = append(n.events, method)
+		n.params = append(n.params, params)
+		n.mu.Unlock()
+	})
+}
+
+func (n *notifications) has(pred func(method string, params json.RawMessage) bool) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, m := range n.events {
+		if pred(m, n.params[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestFriendsEndToEnd is the Phase 1 exit test on loopback: two daemons
+// befriend each other (one-way add plus request acceptance), connect, show
+// online, and drop at once when one removes the other.
+func TestFriendsEndToEnd(t *testing.T) {
+	alice := startDaemon(t, "")
+	bob := startDaemon(t, "")
+	var aliceEvents notifications
+	aliceEvents.attach(alice)
+	call[api.SubscribeResult](t, alice, "daemon.subscribe", api.SubscribeParams{Topics: []string{"friend"}})
+
+	call[api.Identity](t, alice, "identity.setName", api.SetNameParams{Name: "Alice"})
+	call[api.Identity](t, bob, "identity.setName", api.SetNameParams{Name: "  Bob \x07"})
+	aID := call[api.Identity](t, alice, "identity.get", nil)
+	bID := call[api.Identity](t, bob, "identity.get", nil)
+	if bID.Name != "Bob" || !strings.HasPrefix(bID.Fingerprint, "RLV-") || bID.ListenAddress == "" ||
+		bID.ListenError != "" || len(bID.Addresses) == 0 {
+		t.Fatalf("identity %+v", bID)
+	}
+	if err := alice.Call(ctxT(t), "identity.setName", api.SetNameParams{Name: " "}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("empty name: %v", err)
+	}
+
+	// Live validation of pasted codes.
+	info := call[api.FriendCodeInfo](t, alice, "friends.parseCode", api.FriendCodeParams{Code: "Add me: " + bID.FriendCode})
+	if info.Name != "Bob" || info.Fingerprint != bID.Fingerprint || info.IsSelf || info.IsFriend {
+		t.Fatalf("parseCode %+v", info)
+	}
+	if self := call[api.FriendCodeInfo](t, alice, "friends.parseCode", api.FriendCodeParams{Code: aID.FriendCode}); !self.IsSelf {
+		t.Fatal("own code not flagged")
+	}
+	if err := alice.Call(ctxT(t), "friends.parseCode", api.FriendCodeParams{Code: "relvia1:zzzz"}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("bad code: %v", err)
+	}
+	if err := alice.Call(ctxT(t), "friends.add", api.FriendCodeParams{Code: aID.FriendCode}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("adding self: %v", err)
+	}
+
+	// Alice adds Bob; Bob gets a request (on by default) and accepts it by
+	// fingerprint.
+	added := call[api.Friend](t, alice, "friends.add", api.FriendCodeParams{Code: bID.FriendCode, Nickname: "Bobby"})
+	if added.ID != bID.ID || added.Nickname != "Bobby" || added.State == api.FriendOnline {
+		t.Fatalf("added %+v", added)
+	}
+	var reqs []api.FriendRequest
+	eventually(t, "Bob's friend request", func() bool {
+		reqs = call[[]api.FriendRequest](t, bob, "friends.requests", nil)
+		return len(reqs) == 1
+	})
+	if reqs[0].ID != aID.ID || reqs[0].Name != "Alice" {
+		t.Fatalf("request %+v", reqs[0])
+	}
+	eventually(t, "Alice sees the request was sent", func() bool {
+		f, _ := friendState(t, alice, bID.ID)
+		return f.RequestSent
+	})
+	call[api.Friend](t, bob, "friends.acceptRequest", api.FriendIDParams{ID: aID.Fingerprint})
+
+	eventually(t, "both online", func() bool {
+		a, _ := friendState(t, alice, bID.ID)
+		b, _ := friendState(t, bob, aID.ID)
+		return a.State == api.FriendOnline && b.State == api.FriendOnline && a.LatencyMs != nil
+	})
+	eventually(t, "online event at Alice", func() bool {
+		return aliceEvents.has(func(m string, p json.RawMessage) bool {
+			var f api.Friend
+			return m == "friend.status" && json.Unmarshal(p, &f) == nil && f.ID == bID.ID && f.State == api.FriendOnline
+		})
+	})
+
+	// Renaming ourselves reaches the friend; nicknames are local.
+	call[api.Identity](t, alice, "identity.setName", api.SetNameParams{Name: "Alice L"})
+	eventually(t, "new name at Bob", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.Name == "Alice L"
+	})
+	r := call[api.Friend](t, bob, "friends.rename", api.FriendRenameParams{ID: aID.ID[:6], Nickname: "Ally"})
+	if r.Nickname != "Ally" || r.Name != "Alice L" {
+		t.Fatalf("rename %+v", r)
+	}
+
+	// Alice removes Bob: his side drops at once.
+	removedAt := time.Now()
+	call[bool](t, alice, "friends.remove", api.FriendIDParams{ID: bID.ID})
+	eventually(t, "Bob sees Alice offline", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.State != api.FriendOnline
+	})
+	if d := time.Since(removedAt); d > 2*time.Second {
+		t.Errorf("drop took %v", d)
+	}
+	if _, ok := friendState(t, alice, bID.ID); ok {
+		t.Fatal("Bob still listed at Alice")
+	}
+	if err := alice.Call(ctxT(t), "friends.remove", api.FriendIDParams{ID: bID.ID}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("second remove: %v", err)
+	}
+
+	// Bob keeps trying and shows up as a request at Alice; she blocks him.
+	eventually(t, "Bob's request at Alice", func() bool {
+		return len(call[[]api.FriendRequest](t, alice, "friends.requests", nil)) == 1
+	})
+	call[bool](t, alice, "friends.block", api.FriendIDParams{ID: bID.Fingerprint})
+	if n := len(call[[]api.FriendRequest](t, alice, "friends.requests", nil)); n != 0 {
+		t.Fatalf("%d requests after block", n)
+	}
+	blocked := call[[]api.BlockedPeer](t, alice, "friends.blocked", nil)
+	if len(blocked) != 1 || blocked[0].ID != bID.ID {
+		t.Fatalf("blocked %+v", blocked)
+	}
+	if info := call[api.FriendCodeInfo](t, alice, "friends.parseCode", api.FriendCodeParams{Code: bID.FriendCode}); !info.IsBlocked {
+		t.Fatal("parseCode doesn't report the block")
+	}
+	call[bool](t, alice, "friends.unblock", api.FriendIDParams{ID: bID.ID})
+
+	// Settings.
+	if s := call[api.FriendSettings](t, alice, "friends.getSettings", nil); !s.AcceptRequests {
+		t.Fatal("friend requests should be on by default")
+	}
+	call[api.FriendSettings](t, alice, "friends.setSettings", api.FriendSettings{AcceptRequests: false})
+	if s := call[api.FriendSettings](t, alice, "friends.getSettings", nil); s.AcceptRequests {
+		t.Fatal("setting not saved")
+	}
+}
+
+func TestResolveAmbiguity(t *testing.T) {
+	c := startDaemon(t, "")
+	if err := c.Call(ctxT(t), "friends.remove", api.FriendIDParams{ID: "ab"}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("short ID: %v", err)
+	}
+	if err := c.Call(ctxT(t), "friends.remove", api.FriendIDParams{ID: "RLV-0000-0000"}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("unknown ID: %v", err)
+	}
+}

@@ -31,11 +31,12 @@ func TestStatusAndShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(context.Background(), Options{
-			Paths:    paths,
-			Config:   config.Default(),
-			Endpoint: endpoint,
-			Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Ready:    func() { close(ready) },
+			Paths:      paths,
+			Config:     config.Default(),
+			Endpoint:   endpoint,
+			PeerListen: "127.0.0.1:0",
+			Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Ready:      func() { close(ready) },
 		})
 	}()
 	select {

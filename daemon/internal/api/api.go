@@ -132,3 +132,117 @@ type FSListing struct {
 	Entries   []FSEntry `json:"entries"`
 	Truncated bool      `json:"truncated"` // more than the listing limit
 }
+
+// Identity is the result of identity.get.
+type Identity struct {
+	ID          string   `json:"id"`          // full peer ID (base32)
+	Fingerprint string   `json:"fingerprint"` // RLV-XXXX-XXXX-XXXX
+	Name        string   `json:"name"`        // display name sent to friends
+	FriendCode  string   `json:"friendCode"`
+	Addresses   []string `json:"addresses"` // what the friend code advertises
+	// ListenAddress is the bound peer (UDP) address; ListenError says why
+	// the port couldn't be opened.
+	ListenAddress string `json:"listenAddress,omitempty"`
+	ListenError   string `json:"listenError,omitempty"`
+}
+
+// SetNameParams is the request of identity.setName.
+type SetNameParams struct {
+	Name string `json:"name"`
+}
+
+// FriendCode is the result of identity.friendCode.
+type FriendCode struct {
+	Code        string `json:"code"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// Friend states.
+const (
+	FriendOffline    = "offline"
+	FriendConnecting = "connecting"
+	FriendOnline     = "online"
+)
+
+// Friend is one entry of friends.list (and the friend.status event).
+type Friend struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+	Name        string `json:"name"`     // the name they chose
+	Nickname    string `json:"nickname"` // our local name for them ("" if none)
+	State       string `json:"state"`    // offline, connecting, online
+	// Address is the remote address of the live connection.
+	Address     string     `json:"address,omitempty"`
+	Addresses   []string   `json:"addresses"` // known addresses to dial
+	LatencyMs   *float64   `json:"latencyMs,omitempty"`
+	ConnectedAt *time.Time `json:"connectedAt,omitempty"`
+	LastSeenAt  *time.Time `json:"lastSeenAt,omitempty"`
+	AddedAt     time.Time  `json:"addedAt"`
+	// RequestSent: we reached them, but they haven't added us yet, so our
+	// connection was recorded as a friend request.
+	RequestSent bool `json:"requestSent"`
+	// LastError is why the last connection attempt failed.
+	LastError string `json:"lastError,omitempty"`
+}
+
+// FriendCodeParams is the request of friends.parseCode and friends.add.
+type FriendCodeParams struct {
+	Code     string `json:"code"`
+	Nickname string `json:"nickname,omitempty"` // friends.add only
+}
+
+// FriendCodeInfo is the result of friends.parseCode: what a pasted code
+// contains, for the Add Friend dialog's live validation.
+type FriendCodeInfo struct {
+	ID          string    `json:"id"`
+	Fingerprint string    `json:"fingerprint"`
+	Name        string    `json:"name"`
+	Addresses   []string  `json:"addresses"`
+	CreatedAt   time.Time `json:"createdAt"`
+	IsSelf      bool      `json:"isSelf"`
+	IsFriend    bool      `json:"isFriend"`
+	IsBlocked   bool      `json:"isBlocked"`  // adding them lifts the block
+	HasRequest  bool      `json:"hasRequest"` // they already sent us a request
+}
+
+// FriendIDParams identifies a friend, request or blocked peer. The ID may
+// be the full ID, a fingerprint, or an unambiguous prefix of either.
+type FriendIDParams struct {
+	ID string `json:"id"`
+}
+
+// FriendRenameParams is the request of friends.rename.
+type FriendRenameParams struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"` // "" clears it
+}
+
+// FriendRequest is a pending request (friends.requests).
+type FriendRequest struct {
+	ID          string    `json:"id"`
+	Fingerprint string    `json:"fingerprint"`
+	Name        string    `json:"name"`
+	Addresses   []string  `json:"addresses"`
+	Address     string    `json:"address"` // where the request came from
+	ReceivedAt  time.Time `json:"receivedAt"`
+}
+
+// BlockedPeer is an entry of friends.blocked.
+type BlockedPeer struct {
+	ID          string    `json:"id"`
+	Fingerprint string    `json:"fingerprint"`
+	Name        string    `json:"name"`
+	BlockedAt   time.Time `json:"blockedAt"`
+}
+
+// FriendSettings is the result of friends.getSettings and the request of
+// friends.setSettings.
+type FriendSettings struct {
+	// AcceptRequests lets people who added us ask to be added back.
+	AcceptRequests bool `json:"acceptRequests"`
+}
+
+// RequestsChanged is the friend.requestsChanged event.
+type RequestsChanged struct {
+	Count int `json:"count"`
+}

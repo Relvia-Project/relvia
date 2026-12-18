@@ -18,6 +18,8 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/remote"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/tlsutil"
@@ -37,6 +39,10 @@ type Options struct {
 	// RemoteListen, if set, forces remote control on at this address
 	// (--remote-listen / RELVIA_REMOTE_LISTEN, e.g. for Docker).
 	RemoteListen string
+
+	// PeerListen, if set, overrides the config's peer address
+	// (--peer-listen / RELVIA_PEER_LISTEN; tests use 127.0.0.1:0).
+	PeerListen string
 
 	// Ready, if set, is called once the control endpoint is listening.
 	Ready func()
@@ -68,10 +74,36 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("control certificate: %w", err)
 	}
 
+	id, err := identity.LoadOrCreate(filepath.Join(opts.Paths.DataDir, "identity-key.pem"))
+	if err != nil {
+		return fmt.Errorf("identity: %w", err)
+	}
+
 	d := &daemon{opts: opts, started: time.Now(), stop: cancel}
 	srv := control.NewServer(opts.Log.With("component", "control"))
 	d.register(srv)
 	registerFS(srv)
+
+	name, acceptRequests, err := loadFriendSettings(ctx, db)
+	if err != nil {
+		return err
+	}
+	listen := opts.PeerListen
+	if listen == "" {
+		listen = opts.Config.Peer.Listen
+	}
+	fr := &friends{id: id, db: db, srv: srv}
+	fr.pm = peer.New(peer.Options{
+		Log:            opts.Log.With("component", "peer"),
+		Identity:       id,
+		Store:          db,
+		Listen:         listen,
+		Addresses:      opts.Config.Peer.Addresses,
+		Name:           name,
+		AcceptRequests: acceptRequests,
+		OnEvent:        fr.onEvent,
+	})
+	fr.register(srv)
 	rm := remote.New(remote.Options{
 		Log:          opts.Log.With("component", "remote"),
 		Store:        db,
@@ -89,15 +121,22 @@ func Run(ctx context.Context, opts Options) error {
 		l.Close()
 		return err
 	}
+	if err := fr.pm.Start(ctx); err != nil {
+		rm.Stop()
+		l.Close()
+		return fmt.Errorf("peer network: %w", err)
+	}
 	opts.Log.Info("relviad started",
 		"version", buildinfo.Version, "pid", os.Getpid(),
-		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir)
+		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir,
+		"peerId", id.ID.Fingerprint())
 	if opts.Ready != nil {
 		opts.Ready()
 	}
 
 	err = srv.Serve(ctx, l, control.ServeOptions{})
 	rm.Stop()
+	fr.pm.Stop()
 	srv.Wait()
 	if err != nil {
 		return fmt.Errorf("control server: %w", err)

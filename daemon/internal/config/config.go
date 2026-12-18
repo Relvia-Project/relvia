@@ -20,6 +20,7 @@ import (
 type Config struct {
 	Log     LogConfig     `toml:"log"`
 	Control ControlConfig `toml:"control"`
+	Peer    PeerConfig    `toml:"peer"`
 }
 
 // LogConfig controls daemon logging.
@@ -35,9 +36,21 @@ type ControlConfig struct {
 	Endpoint string `toml:"endpoint"`
 }
 
+// PeerConfig controls the friend-to-friend network endpoint.
+type PeerConfig struct {
+	// Listen is the UDP address friends connect to, e.g. ":47530".
+	Listen string `toml:"listen"`
+	// Addresses are put in the friend code before the detected ones: a
+	// DDNS host name or a forwarded public address, as "host:port".
+	Addresses []string `toml:"addresses"`
+}
+
+// DefaultPeerListen is the default peer address (UDP, all interfaces).
+const DefaultPeerListen = ":47530"
+
 // Default returns the built-in defaults.
 func Default() Config {
-	return Config{Log: LogConfig{Level: "info"}}
+	return Config{Log: LogConfig{Level: "info"}, Peer: PeerConfig{Listen: DefaultPeerListen}}
 }
 
 const defaultFile = `# Relvia daemon configuration.
@@ -53,6 +66,14 @@ level = "info"
 # (named pipe \\.\pipe\relvia-<user> on Windows,
 #  $XDG_RUNTIME_DIR/relvia/daemon.sock on Linux).
 endpoint = ""
+
+[peer]
+# UDP address friends connect to. Forward this port on your router if
+# friends outside your network can't reach you.
+listen = ":47530"
+# Extra addresses to put in your friend code, before the detected ones,
+# e.g. a dynamic DNS name or your router's public address:
+# addresses = ["myhost.ddns.net:47530"]
 `
 
 // Load reads the config file at path. If it does not exist, a commented

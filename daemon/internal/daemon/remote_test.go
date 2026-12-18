@@ -39,6 +39,7 @@ func startDaemon(t *testing.T, remoteListen string) *control.Client {
 			Paths: paths, Config: config.Default(), Endpoint: endpoint,
 			Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 			RemoteListen: remoteListen,
+			PeerListen:   "127.0.0.1:0",
 			Ready:        func() { close(ready) },
 		})
 	}()

@@ -22,6 +22,7 @@ const (
 	CodeInternalError  = -32603
 
 	CodeConnectionLost = -32000 // client side: the connection closed mid-call
+	CodeNotFound       = -32011 // the friend, request or other object doesn't exist
 )
 
 // Error is a JSON-RPC error object. Handlers return it to control the code
