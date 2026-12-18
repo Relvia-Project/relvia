@@ -28,7 +28,7 @@ var classNames = map[string]string{
 var portNames = map[string]string{
 	"unknown": "not tested",
 	"open":    "open",
-	"mapped":  "open (mapped by the router)",
+	"mapped":  "open, mapped by the router",
 	"closed":  "closed",
 }
 
