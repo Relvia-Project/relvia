@@ -330,6 +330,14 @@ void TransfersService::move(const QList<qint64> &ids, const QList<qint64> &group
     callDone(u"downloads.move"_s, p, context, std::move(done));
 }
 
+void TransfersService::setSequential(const QList<qint64> &ids, const QList<qint64> &groups,
+                                     bool sequential, QObject *context, Done done)
+{
+    QJsonObject p = idsJson(ids, groups);
+    p.insert(u"sequential"_s, sequential);
+    callDone(u"downloads.setSequential"_s, p, context, std::move(done));
+}
+
 void TransfersService::detail(qint64 id, int cells, QObject *context,
                               std::function<void(const DownloadDetail *, const RpcError *)> done)
 {

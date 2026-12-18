@@ -34,6 +34,7 @@ struct Download
     qint64 chunks = 0;
     qint64 chunksDone = 0;
     qint64 position = 0; // in the queue, from 1
+    bool sequential = false; // fetched in order, for previewing media
     QDateTime addedAt;
     QDateTime completedAt;
 

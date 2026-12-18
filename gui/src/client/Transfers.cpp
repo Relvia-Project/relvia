@@ -45,6 +45,7 @@ Download Download::fromJson(const QJsonObject &o)
     d.chunks = o.value("chunks"_L1).toInteger();
     d.chunksDone = o.value("chunksDone"_L1).toInteger();
     d.position = o.value("position"_L1).toInteger();
+    d.sequential = o.value("sequential"_L1).toBool();
     d.addedAt = time(o, "addedAt"_L1);
     d.completedAt = time(o, "completedAt"_L1);
     return d;

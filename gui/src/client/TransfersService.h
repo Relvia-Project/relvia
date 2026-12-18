@@ -63,6 +63,11 @@ public:
     void move(const QList<qint64> &ids, const QList<qint64> &groups, const QString &to,
               QObject *context, Done done);
 
+    // Fetch in order (to preview media while it downloads) or in the usual
+    // swarming order.
+    void setSequential(const QList<qint64> &ids, const QList<qint64> &groups, bool sequential,
+                       QObject *context, Done done);
+
     void setSettings(const DownloadSettingsChange &change, QObject *context, Done done);
 
     // Fetches a download's sources and chunk map, of at most cells cells.

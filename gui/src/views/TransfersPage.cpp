@@ -668,6 +668,23 @@ void TransfersPage::downloadContextMenu(const QPoint &pos)
     if (m_move->isEnabled()) {
         QMenu *move = menu.addMenu(m_move->text());
         move->addActions(m_move->menu()->actions());
+        // Checked when every unfinished download selected is in order.
+        bool allInOrder = true;
+        for (const Download *d : selection().downloads) {
+            if (!d->isFinished() && !d->sequential)
+                allInOrder = false;
+        }
+        QAction *order = menu.addAction(tr("Download in &Order"), this, [this, allInOrder] {
+            const Selection s = selection();
+            m_transfers->setSequential(s.ids, s.groups, !allInOrder, this, [this](const RpcError *e) {
+                if (e)
+                    report(tr("Download in Order"), e->message);
+            });
+        });
+        order->setCheckable(true);
+        order->setChecked(allInOrder);
+        order->setToolTip(tr("Fetch the file from start to end, so videos and music can be "
+                             "played while they download. Usually a little slower."));
     }
     menu.addSeparator();
     QAction *cancel = menu.addAction(m_cancel->text(), this, &TransfersPage::cancelSelected);

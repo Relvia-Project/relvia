@@ -390,10 +390,15 @@ QVariant DownloadsModel::downloadData(const Download &d, int column, int role) c
         case SizeColumn:
         case ProgressColumn:
             return tr("%1 of %2 bytes").arg(QLocale().toString(done), QLocale().toString(d.size));
-        case StatusColumn:
-            if (!d.isFinished() && d.status == "waiting"_L1)
-                return tr("Waiting for a friend with the file to come online");
-            return statusText(d);
+        case StatusColumn: {
+            QString tip = !d.isFinished() && d.status == "waiting"_L1
+                              ? tr("Waiting for a friend with the file to come online")
+                              : statusText(d);
+            if (d.sequential && !d.isFinished())
+                tip += u'\n' + tr("Downloading in order, so the start of the file can be "
+                                   "opened before it finishes");
+            return tip;
+        }
         case FromColumn: {
             QStringList lines;
             if (d.isActive() && d.sources > 1)

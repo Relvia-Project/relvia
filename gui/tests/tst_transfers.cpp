@@ -397,6 +397,10 @@ private Q_SLOTS:
         QVERIFY(wait(bobT, [&] { return bobT.download(added->id)->isPaused(); }));
         QCOMPARE(run([&](auto done) { bobT.resume({added->id}, {}, nullptr, done); }), QString());
         QVERIFY(wait(bobT, [&] { return bobT.download(added->id)->isQueued(); }));
+        QVERIFY(!bobT.download(added->id)->sequential);
+        QCOMPARE(run([&](auto done) { bobT.setSequential({added->id}, {}, true, nullptr, done); }),
+                 QString());
+        QVERIFY(wait(bobT, [&] { return bobT.download(added->id)->sequential; }));
         QCOMPARE(run([&](auto done) { bobT.cancel({added->id}, {}, false, nullptr, done); }), QString());
         QVERIFY(wait(bobT, [&] { return bobT.downloads().isEmpty(); }));
         QVERIFY(!run([&](auto done) { bobT.pause({added->id}, {}, nullptr, done); }).isEmpty());
