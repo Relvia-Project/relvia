@@ -70,6 +70,7 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     , m_check(new QPushButton(tr("&Test Again"), this))
     , m_mapping(wrapping(this))
     , m_observed(wrapping(this))
+    , m_stunStatus(wrapping(this))
     , m_addresses(wrapping(this))
     , m_unreachable(wrapping(this))
     , m_port(new QSpinBox(this))
@@ -79,6 +80,8 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     , m_portMapping(new QCheckBox(tr("Open the port on my &router automatically (UPnP, NAT-PMP, PCP)"), this))
     , m_lan(new QCheckBox(tr("Find friends on my &local network"), this))
     , m_intros(new QCheckBox(tr("Let friends we both have &introduce us when we can't connect directly"), this))
+    , m_stun(new QCheckBox(tr("Ask public &STUN servers for my internet address"), this))
+    , m_stunNote(wrapping(this))
 {
     // --- Diagnosis ----------------------------------------------------
     auto *reachBox = new QGroupBox(tr("How friends reach you"), this);
@@ -103,10 +106,14 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     auto *details = new QFormLayout;
     details->addRow(tr("Port test:"), testRow);
     details->addRow(tr("Port mapping:"), m_mapping);
-    details->addRow(tr("Friends see you at:"), m_observed);
+    details->addRow(tr("Seen at:"), m_observed);
+    details->addRow(tr("STUN:"), m_stunStatus);
     details->addRow(tr("Your friend code lists:"), m_addresses);
     details->addRow(QString(), m_unreachable);
     m_addresses->setFont(Ui::monospaceFont());
+    // One line per entry: QFormLayout cuts multi-line wrapping labels short.
+    m_observed->setWordWrap(false);
+    m_stunStatus->setWordWrap(false);
 
     auto *reachLayout = new QVBoxLayout(reachBox);
     reachLayout->addLayout(headRow);
@@ -156,6 +163,9 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     setLayout->addWidget(m_lan);
     setLayout->addWidget(m_intros);
     setLayout->addWidget(introHelp);
+    setLayout->addWidget(m_stun);
+    Ui::makeSecondary(m_stunNote);
+    setLayout->addWidget(m_stunNote);
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(reachBox);
@@ -177,6 +187,7 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
             [this](bool on) { setFlag(u"portMapping"_s, on); });
     connect(m_lan, &QCheckBox::toggled, this, [this](bool on) { setFlag(u"lanDiscovery"_s, on); });
     connect(m_intros, &QCheckBox::toggled, this, [this](bool on) { setFlag(u"introductions"_s, on); });
+    connect(m_stun, &QCheckBox::toggled, this, [this](bool on) { setFlag(u"stun"_s, on); });
 
     connect(m_client, &DaemonClient::stateChanged, this, &NetworkSettingsPage::onClientState);
     connect(m_client->rpc(), &JsonRpcConnection::notificationReceived, this,
@@ -290,16 +301,47 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
         pmText += u' ' + tr("(The router's internet address is %1.)").arg(routerIp);
     m_mapping->setText(pmText);
 
-    // What friends see.
+    // What friends and STUN servers see.
     QStringList seen;
     for (const QJsonValue &v : s.value("observations"_L1).toArray()) {
         const QJsonObject o = v.toObject();
-        seen << (o.value("outside"_L1).toBool()
-                     ? tr("%1 (%2, over the internet)")
-                     : tr("%1 (%2, on your network)"))
-                    .arg(o.value("address"_L1).toString(), o.value("name"_L1).toString());
+        const QString by = o.value("source"_L1).toString() == "stun"_L1
+                               ? tr("STUN server %1").arg(o.value("server"_L1).toString())
+                               : o.value("name"_L1).toString();
+        seen << (o.value("outside"_L1).toBool() ? tr("%1, seen by %2")
+                                                : tr("%1, seen by %2 on your network"))
+                    .arg(o.value("address"_L1).toString(), by);
     }
-    m_observed->setText(seen.isEmpty() ? tr("No friend is connected.") : seen.join(u'\n'));
+    m_observed->setText(seen.isEmpty() ? tr("Nobody yet: no friend is connected and no STUN server answered.")
+                                       : seen.join(u'\n'));
+
+    // STUN.
+    const QJsonObject stun = s.value("stun"_L1).toObject();
+    const QString stunState = stun.value("state"_L1).toString();
+    QString stunText;
+    if (stunState == "off"_L1) {
+        stunText = tr("Off");
+    } else if (stunState == "pending"_L1 || (stun.value("running"_L1).toBool() && stunState != "ok"_L1)) {
+        stunText = tr("Asking…");
+    } else if (stunState == "unavailable"_L1) {
+        stunText = tr("Not asked: %1").arg(Ui::sentence(stun.value("error"_L1).toString()));
+    } else {
+        int answered = 0;
+        QStringList failed;
+        for (const QJsonValue &v : stun.value("answers"_L1).toArray()) {
+            const QJsonObject a = v.toObject();
+            if (!a.value("mapped"_L1).toString().isEmpty())
+                ++answered;
+            else
+                failed << tr("%1: %2").arg(a.value("server"_L1).toString(), a.value("error"_L1).toString());
+        }
+        stunText = stunState == "ok"_L1
+                       ? tr("%n server(s) answered at %1.", nullptr, answered).arg(shortTime(stun.value("at"_L1)))
+                       : tr("No server answered (%1).").arg(shortTime(stun.value("at"_L1)));
+        if (!failed.isEmpty())
+            stunText += u'\n' + failed.join(u'\n');
+    }
+    m_stunStatus->setText(stunText);
     m_addresses->setText(stringList(s.value("addresses"_L1)).join(u'\n'));
     const int unreachable = s.value("unreachableFriends"_L1).toInt();
     m_unreachable->setText(unreachable == 0 ? QString()
@@ -330,6 +372,12 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
     m_portMapping->setChecked(set.value("portMapping"_L1).toBool());
     m_lan->setChecked(set.value("lanDiscovery"_L1).toBool());
     m_intros->setChecked(set.value("introductions"_L1).toBool());
+    m_stun->setChecked(set.value("stun"_L1).toBool());
+    m_stunNote->setText(
+        tr("Tells you your internet address and the type of router you're behind before any "
+           "friend is online, and puts that address in your friend code. The servers (%1) learn "
+           "your IP address, nothing else.")
+            .arg(stringList(set.value("stunServers"_L1)).join(u", "_s)));
 }
 
 void NetworkSettingsPage::applyEdits()

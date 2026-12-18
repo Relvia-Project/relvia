@@ -142,6 +142,7 @@ private:
     QPushButton *m_check;
     QLabel *m_mapping;
     QLabel *m_observed;
+    QLabel *m_stunStatus;
     QLabel *m_addresses;
     QLabel *m_unreachable;
 
@@ -152,6 +153,8 @@ private:
     QCheckBox *m_portMapping;
     QCheckBox *m_lan;
     QCheckBox *m_intros;
+    QCheckBox *m_stun;
+    QLabel *m_stunNote;
 
     bool m_subscribed = false;
     bool m_updating = false;
