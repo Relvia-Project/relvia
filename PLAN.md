@@ -260,6 +260,8 @@ of preference:
 4. **(added) Address gossip**: connected friends tell each other "this is the address I see you
    at" (a cheap STUN equivalent) and push `AddressUpdate`s when their IP changes. A friend code
    only needs to work once; after that, addresses update automatically.
+   **(added, Phase 6b) STUN**: public STUN servers are asked the same question from the peer
+   socket, so the external address and NAT type are known before any friend is online.
 5. **(added) Introductions through a mutual friend**: if A can't reach C but both are connected to
    B, A asks B to introduce. B forwards A's addresses to C. C (which must already trust A)
    decides whether to reply, and both sides send simultaneous QUIC handshakes to each other (UDP
@@ -563,7 +565,7 @@ downloads.list / downloads.add(rootHash, size, name, targetDir) / downloads.addF
 downloads.pause / resume / cancel / setPriority / detail(id)
 uploads.list
 settings.get / settings.set
-net.status / net.check / net.getSettings / net.setSettings(listenPort | listenAddress, addresses, portMapping, lanDiscovery, introductions)
+net.status / net.check / net.getSettings / net.setSettings(listenPort | listenAddress, addresses, portMapping, lanDiscovery, introductions, stun, stunServers)
 fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
 log.tail
 Events: friend.status, friend.listChanged, friend.requestsChanged, friend.blockedChanged,
@@ -1041,6 +1043,41 @@ from the peer socket itself therefore gives the mapping friends would see.
 - **Exit**: on first run, with no friends online, a node behind NAT shows its class, and a node
   with a hand-forwarded port has its public address in its friend code. Switching STUN off
   stops all STUN traffic and keeps it stopped after a restart.
+- **Status: done (2026-12-18).** `internal/stun` is a hand-written Binding codec (no
+  attributes are sent; checked against the RFC 5769 sample) with a test server, and
+  `tools/stunserver` runs one for the Docker test and screenshots. `internal/peer/stun.go`
+  asks every server at once, through `quic.Transport.WriteTo`, and reads the answers through
+  `ReadNonQUICPacket`. It asks at startup, after a network change or `Rebind`, and every 12 min
+  (3 min after a round nobody answered). Each request is sent again after 1.5 s and given up
+  after 4 s. Each answer counts as soon as it arrives, and a server's last answer stands until
+  it answers again. STUN answers are observations next to friends' (`Observation.Server`), so
+  the existing rules apply to them: our own address means public, a different router address
+  means CGNAT, and the address is advertised unless the NAT is symmetric. Config `[peer] stun`
+  and `stun_servers`, settings `net.stun` / `net.stunServers` (an empty list restores the
+  defaults, at most 8), `net.status.stun` (state `off` / `pending` / `ok` / `failed` /
+  `unavailable`, each server's answer), and `source` / `server` on observations. CLI:
+  `relvia net set --stun on|off --stun-server H:P… --default-stun-servers`, and a STUN line
+  and "Seen at … by …" in `relvia net status`. GUI: the checkbox with a note naming the
+  servers, a STUN row, and "Seen at" naming a friend or a STUN server. The explanation ends
+  with who saw us where.
+  Exit test: `scripts/nat/nat-test.sh` starts a STUN server at 5.5.5.20 (ports 3478 and 3479)
+  and checks A's class before any friend is added: *NAT*, *symmetric* with `--random`, and
+  *mapped* with `UPNP=1` (`STUNONLY=1` stops there). With `FORWARD=1` (UDP 47530 forwarded
+  by hand on A's router, introductions off), A's friend code carries 5.5.5.11:47530 from
+  STUN, and C connects to it directly. The introduction and UPnP runs still pass. Peer tests
+  cover switching STUN off (no request reaches the server afterwards, not even after a network
+  change or rebind) and persistence across a restart.
+  Notes:
+  - Ports are compared only among observations made together: the answers of one STUN round,
+    and live friends. In the Docker test, comparing STUN's port with friends' marked both
+    NATed friends as symmetric. A dialed C's STUN address, the packet was dropped at C's
+    router but left an UNREPLIED conntrack entry, and Linux then moved C's own mapping to
+    another port. A NAT whose idle mappings expire between rounds would do the same.
+  - From a loopback socket (tests, the GUI tests' daemons) only loopback servers are asked,
+    and other host names aren't even looked up. From a dual-stack socket IPv4 is preferred,
+    since that's where the NAT is.
+  - Windows reports ICMP port-unreachable from a dead server as a read error on the shared
+    socket. quic-go treats it as temporary and keeps reading; a peer test covers it.
 
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
