@@ -101,6 +101,12 @@ var migrations = []string{
 		rev      INTEGER NOT NULL,
 		PRIMARY KEY (share_id, rel_path)
 	);`,
+	// 4: each file's parent folder ('/'-separated, "" for the share root),
+	// so scans compare one folder at a time instead of loading a whole
+	// share. rtrim(p, <p without '/'>) keeps p up to its last '/'.
+	`ALTER TABLE files ADD COLUMN dir TEXT NOT NULL DEFAULT '';
+	UPDATE files SET dir = rtrim(rtrim(rel_path, replace(rel_path, '/', '')), '/');
+	CREATE INDEX files_dir ON files (share_id, dir);`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

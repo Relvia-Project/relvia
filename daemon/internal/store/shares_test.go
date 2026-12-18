@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,5 +66,59 @@ func TestShares(t *testing.T) {
 	}
 	if stats, _ := s.ShareFileStats(ctx, id); len(stats) != 0 {
 		t.Fatalf("files survive share deletion: %v", stats)
+	}
+}
+
+// TestParentDirSQL checks that migration 4's SQL expression agrees with
+// ParentDir.
+func TestParentDirSQL(t *testing.T) {
+	s, _ := open(t)
+	for _, p := range []string{"a.txt", "d/a.txt", "d/e/f.mkv", "x y/z.w/q", "ü/ö.txt"} {
+		var got string
+		err := s.db.QueryRowContext(context.Background(),
+			`SELECT rtrim(rtrim(?1, replace(?1, '/', '')), '/')`, p).Scan(&got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != ParentDir(p) {
+			t.Errorf("%q: SQL gives %q, ParentDir %q", p, got, ParentDir(p))
+		}
+	}
+}
+
+func TestDirQueries(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	id, _ := s.AddShare(ctx, Share{Path: "/s", Name: "s", AllFriends: true, CreatedAt: time.Now()})
+	var files []IndexedFile
+	for _, p := range []string{"r.txt", "a/1", "a/2", "a/b/3", "a0/4", "ab/5"} {
+		files = append(files, IndexedFile{ShareID: id, RelPath: p, RootHash: []byte{1}, ChunkHashes: []byte{}})
+	}
+	if _, err := s.PutFiles(ctx, files); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.DirFileStats(ctx, id, "a")
+	if err != nil || len(st) != 2 {
+		t.Fatalf("DirFileStats(a): %v %v", st, err)
+	}
+	dirs, err := s.IndexedDirs(ctx, id, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(dirs)
+	if !slices.Equal(dirs, []string{"a", "a/b"}) {
+		t.Fatalf("IndexedDirs(a) = %v (must not include a0 or ab)", dirs)
+	}
+	if all, _ := s.IndexedDirs(ctx, id, ""); len(all) != 5 {
+		t.Fatalf("IndexedDirs(\"\") = %v", all)
+	}
+	if _, err := s.RemoveDirs(ctx, id, []string{"a/b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.File(ctx, id, "a/b/3"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("file in removed dir: %v", err)
+	}
+	if _, err := s.File(ctx, id, "a/1"); err != nil {
+		t.Fatalf("file outside removed dir: %v", err)
 	}
 }

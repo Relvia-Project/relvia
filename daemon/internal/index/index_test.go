@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -223,5 +224,46 @@ func TestPause(t *testing.T) {
 	e.scan("")
 	if len(e.files()) != 1 {
 		t.Fatal("file not indexed after resume")
+	}
+}
+
+func TestScanRemovesVanishedFolders(t *testing.T) {
+	e := newEnv(t)
+	e.write("keep.txt", "k")
+	e.write("gone/a.txt", "a")
+	e.write("gone/deeper/b.txt", "b")
+	e.write("sub/inner/c.txt", "c")
+	e.write("sub/x.txt", "x")
+	e.write("later-ignored/d.txt", "d")
+	e.scan("")
+	if n := len(e.files()); n != 6 {
+		t.Fatalf("indexed %d files", n)
+	}
+
+	// A whole subtree deleted, seen by a full scan.
+	os.RemoveAll(filepath.Join(e.sh.Path, "gone"))
+	e.scan("")
+	for rel := range e.files() {
+		if strings.HasPrefix(rel, "gone/") {
+			t.Fatalf("%s survived its folder's deletion", rel)
+		}
+	}
+
+	// A subfolder deleted, seen by a scan of its parent only.
+	os.RemoveAll(filepath.Join(e.sh.Path, "sub", "inner"))
+	e.scan("sub")
+	if _, ok := e.files()["sub/inner/c.txt"]; ok {
+		t.Fatal("subfolder scan kept a deleted subfolder's file")
+	}
+	if _, ok := e.files()["sub/x.txt"]; !ok {
+		t.Fatal("subfolder scan removed a file that still exists")
+	}
+
+	// A folder that becomes ignored drops out of the index.
+	os.Rename(filepath.Join(e.sh.Path, "later-ignored"), filepath.Join(e.sh.Path, ".later-ignored"))
+	e.scan("")
+	got := e.files()
+	if len(got) != 2 || got["keep.txt"].Size != 1 {
+		t.Fatalf("after renames and deletes: %v", got)
 	}
 }

@@ -34,7 +34,9 @@ const DefaultThreads = 2
 
 // Store is the part of *store.Store the indexer uses.
 type Store interface {
-	ShareFileStats(ctx context.Context, shareID int64) (map[string]store.FileStat, error)
+	DirFileStats(ctx context.Context, shareID int64, dir string) (map[string]store.FileStat, error)
+	IndexedDirs(ctx context.Context, shareID int64, under string) ([]string, error)
+	RemoveDirs(ctx context.Context, shareID int64, dirs []string) (int64, error)
 	PutFiles(ctx context.Context, files []store.IndexedFile) (int64, error)
 	RemoveFiles(ctx context.Context, shareID int64, relPaths []string) (int64, error)
 }
@@ -248,7 +250,10 @@ func statOf(info fs.FileInfo) store.FileStat {
 	return store.FileStat{Size: info.Size(), MtimeNs: info.ModTime().UnixNano(), FileID: fileID(info)}
 }
 
-// scan brings the index for one subdirectory of a share up to date.
+// scan brings the index for one subdirectory of a share up to date. It
+// works one folder at a time: each folder's entries are compared with that
+// folder's cached rows, and changed files stream into the hashing pipeline,
+// so memory doesn't grow with the size of the share.
 func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) error {
 	rootInfo, err := os.Stat(sh.Path)
 	if err != nil || !rootInfo.IsDir() {
@@ -263,113 +268,158 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 	}
 	ix.setShareError(sh.ID, "")
 
-	found := map[string]walked{}
-	var failedDirs []string
-	walkRoot := filepath.Join(sh.Path, filepath.FromSlash(subdir))
-	err = filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		rel, rerr := filepath.Rel(sh.Path, p)
-		if rerr != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // the subdir (or an entry) vanished: its files are removed
-			}
-			ix.opts.Log.Debug("walk error", "path", p, "err", err)
-			failedDirs = append(failedDirs, rel)
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if p == walkRoot {
-			if ix.opts.OnDir != nil && d.IsDir() {
-				ix.opts.OnDir(sh.ID, p)
-			}
-			return nil
-		}
-		if d.Type()&fs.ModeSymlink != 0 || ix.ignored(d.Name()) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			return nil
-		}
-		if systemHidden(info) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			if ix.opts.OnDir != nil {
-				ix.opts.OnDir(sh.ID, p)
-			}
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		found[rel] = walked{rel: rel, abs: p, stat: statOf(info)}
-		return nil
-	})
-	if err != nil {
-		return err
+	w := &walker{
+		ix:      ix,
+		sh:      sh,
+		visited: map[string]bool{},
+		hash:    ix.startHashing(ctx, sh, rootInfo),
 	}
+	werr := w.walk(ctx, subdir, filepath.Join(sh.Path, filepath.FromSlash(subdir)))
+	if werr == nil {
+		werr = w.flushRemovals(ctx, true)
+	}
+	if werr == nil {
+		werr = w.removeVanishedDirs(ctx, subdir)
+	}
+	herr := w.hash.finish()
+	if werr != nil {
+		return werr
+	}
+	if herr != nil {
+		return herr
+	}
+	return ctx.Err()
+}
 
-	cached, err := ix.opts.Store.ShareFileStats(ctx, sh.ID)
+// walker holds the state of one scan.
+type walker struct {
+	ix       *Indexer
+	sh       store.Share
+	hash     *hashPipeline
+	visited  map[string]bool // folders listed successfully
+	failed   []string        // folders that couldn't be listed: keep their entries
+	removals []string        // rel paths of deleted files, not yet committed
+}
+
+const removalBatch = 1000
+
+func joinRel(dir, name string) string {
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+func (w *walker) walk(ctx context.Context, rel, abs string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // gone: removeVanishedDirs drops its files
+		}
+		w.ix.opts.Log.Debug("can't list folder", "path", abs, "err", err)
+		w.failed = append(w.failed, rel)
+		return nil
+	}
+	w.visited[rel] = true
+	if w.ix.opts.OnDir != nil {
+		w.ix.opts.OnDir(w.sh.ID, abs)
+	}
+	cached, err := w.ix.opts.Store.DirFileStats(ctx, w.sh.ID, rel)
 	if err != nil {
 		return err
 	}
-	under := func(rel, dir string) bool {
-		return dir == "" || rel == dir || strings.HasPrefix(rel, dir+"/")
-	}
-	var removed []string
-	for rel := range cached {
-		if !under(rel, subdir) {
+	var subdirs []string
+	present := make(map[string]bool, len(cached))
+	for _, e := range entries {
+		name := e.Name()
+		if e.Type()&fs.ModeSymlink != 0 || w.ix.ignored(name) {
 			continue
 		}
-		if _, ok := found[rel]; ok {
+		info, err := e.Info()
+		if err != nil || systemHidden(info) {
+			continue
+		}
+		if e.IsDir() {
+			subdirs = append(subdirs, name)
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		st := statOf(info)
+		present[name] = true
+		if c, ok := cached[name]; !ok || c != st {
+			if !w.hash.feed(ctx, walked{rel: joinRel(rel, name), abs: filepath.Join(abs, name), stat: st}) {
+				return ctx.Err()
+			}
+		}
+	}
+	for name := range cached {
+		if !present[name] {
+			w.removals = append(w.removals, joinRel(rel, name))
+		}
+	}
+	if err := w.flushRemovals(ctx, false); err != nil {
+		return err
+	}
+	cached, present, entries = nil, nil, nil
+	for _, name := range subdirs {
+		if err := w.walk(ctx, joinRel(rel, name), filepath.Join(abs, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *walker) flushRemovals(ctx context.Context, force bool) error {
+	if len(w.removals) == 0 || (!force && len(w.removals) < removalBatch) {
+		return nil
+	}
+	rev, err := w.ix.opts.Store.RemoveFiles(ctx, w.sh.ID, w.removals)
+	w.removals = w.removals[:0]
+	if err != nil {
+		return err
+	}
+	w.ix.publish(rev)
+	return nil
+}
+
+// removeVanishedDirs drops indexed files in folders under subdir that the
+// walk didn't reach: deleted, renamed away, or now hidden or ignored.
+// Folders that couldn't be listed (and everything below them) are kept.
+func (w *walker) removeVanishedDirs(ctx context.Context, subdir string) error {
+	dirs, err := w.ix.opts.Store.IndexedDirs(ctx, w.sh.ID, subdir)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for _, d := range dirs {
+		if w.visited[d] {
 			continue
 		}
 		keep := false
-		for _, fd := range failedDirs {
-			if under(rel, fd) {
+		for _, f := range w.failed {
+			if d == f || strings.HasPrefix(d, f+"/") || f == "" {
 				keep = true
 				break
 			}
 		}
 		if !keep {
-			removed = append(removed, rel)
+			gone = append(gone, d)
 		}
 	}
-	if len(removed) > 0 {
-		rev, err := ix.opts.Store.RemoveFiles(ctx, sh.ID, removed)
-		if err != nil {
-			return err
-		}
-		ix.publish(rev)
-	}
-
-	var todo []walked
-	for rel, w := range found {
-		if c, ok := cached[rel]; !ok || c != w.stat {
-			todo = append(todo, w)
-			ix.filesTotal.Add(1)
-			ix.bytesTotal.Add(w.stat.Size)
-		}
-	}
-	if len(todo) == 0 {
+	if len(gone) == 0 {
 		return nil
 	}
-	return ix.hashAll(ctx, sh, rootInfo, todo)
+	rev, err := w.ix.opts.Store.RemoveDirs(ctx, w.sh.ID, gone)
+	if err != nil {
+		return err
+	}
+	w.ix.publish(rev)
+	return nil
 }
 
 func (ix *Indexer) setShareError(id int64, msg string) {
@@ -411,13 +461,21 @@ const (
 	maxRetries = 3
 )
 
-func (ix *Indexer) hashAll(ctx context.Context, sh store.Share, rootInfo fs.FileInfo, todo []walked) error {
+// hashPipeline hashes files fed to it on a per-volume worker pool and
+// commits them to the store in batches.
+type hashPipeline struct {
+	ix   *Indexer
+	in   chan walked
+	errc chan error
+}
+
+func (ix *Indexer) startHashing(ctx context.Context, sh store.Share, rootInfo fs.FileInfo) *hashPipeline {
 	sem := ix.volume(sh, rootInfo)
 	threads := cap(sem)
 	cpu := max(1, runtime.NumCPU()/threads)
 	h := newHasher(cpu, ix.gate, func(n int64) { ix.bytesDone.Add(n) })
+	p := &hashPipeline{ix: ix, in: make(chan walked, threads), errc: make(chan error, 1)}
 
-	in := make(chan walked)
 	out := make(chan store.IndexedFile)
 	var wg sync.WaitGroup
 	for range threads {
@@ -427,7 +485,7 @@ func (ix *Indexer) hashAll(ctx context.Context, sh store.Share, rootInfo fs.File
 			if !ix.opts.NoLowPriority {
 				lowerThreadPriority()
 			}
-			for w := range in {
+			for w := range p.in {
 				if f, ok := ix.hashOne(ctx, h, sem, sh, w); ok {
 					select {
 					case out <- f:
@@ -437,18 +495,31 @@ func (ix *Indexer) hashAll(ctx context.Context, sh store.Share, rootInfo fs.File
 			}
 		}()
 	}
-	go func() {
-		defer close(in)
-		for _, w := range todo {
-			select {
-			case in <- w:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 	go func() { wg.Wait(); close(out) }()
+	go func() { p.errc <- ix.commit(ctx, out) }()
+	return p
+}
 
+// feed queues a file; false if ctx was cancelled.
+func (p *hashPipeline) feed(ctx context.Context, w walked) bool {
+	p.ix.filesTotal.Add(1)
+	p.ix.bytesTotal.Add(w.stat.Size)
+	select {
+	case p.in <- w:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// finish waits for queued files to be hashed and committed.
+func (p *hashPipeline) finish() error {
+	close(p.in)
+	return <-p.errc
+}
+
+// commit writes hashed files in batches until out is closed.
+func (ix *Indexer) commit(ctx context.Context, out <-chan store.IndexedFile) error {
 	var batch []store.IndexedFile
 	flush := func() error {
 		if len(batch) == 0 {
@@ -469,13 +540,10 @@ func (ix *Indexer) hashAll(ctx context.Context, sh store.Share, rootInfo fs.File
 		select {
 		case f, ok := <-out:
 			if !ok {
-				if err := flush(); err != nil {
-					return err
+				if err := flush(); err != nil && ferr == nil {
+					ferr = err
 				}
-				if ferr != nil {
-					return ferr
-				}
-				return ctx.Err()
+				return ferr
 			}
 			batch = append(batch, f)
 			if len(batch) >= batchFiles {

@@ -725,8 +725,14 @@ Each phase ends with something runnable and tested.
     across cores); SSD/HDD detection isn't done, `threads` per share overrides. Hashing threads
     run at background priority (Windows thread background mode; Linux idle ioprio + nice 10).
   - On Windows the file ID isn't recorded (size + mtime only); on Unix it's `dev:inode`.
+  - Scans work one folder at a time (`files.dir` column, migration 4): each folder's entries
+    are compared with that folder's rows, changed files stream into the hashing pipeline, and
+    folders the walk didn't reach are dropped afterwards. Memory no longer grows with share
+    size (only the set of folder names visited is kept).
   - The watcher adds a watch per directory as scans walk them; if watches run out it logs once
-    and the periodic rescan (`[index] rescan_interval`, default 6h) covers the rest.
+    and the periodic rescan (`[index] rescan_interval`, default 6h) covers the rest. Planned
+    for multi-TB shares (in order): a recursive `ReadDirectoryChangesW` watcher per share on
+    Windows, an inotify watch budget on Linux, and a per-share "watch for changes" setting.
   - Removed friends stay in shares' friend lists for now; Phase 3's per-friend list filtering
     must only consider current friends.
   - Path mappings are stored as JSON in the profile's `pathMappings` setting. *Test mapping*

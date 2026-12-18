@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path"
 	"strconv"
 	"time"
 
@@ -218,12 +219,12 @@ func (s *Store) PutFiles(ctx context.Context, files []IndexedFile) (int64, error
 		}
 		for _, f := range files {
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO files (share_id, rel_path, size, mtime_ns, file_id, root_hash, chunk_hashes, rev)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO files (share_id, rel_path, dir, size, mtime_ns, file_id, root_hash, chunk_hashes, rev)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(share_id, rel_path) DO UPDATE SET size = excluded.size,
 				   mtime_ns = excluded.mtime_ns, file_id = excluded.file_id, root_hash = excluded.root_hash,
 				   chunk_hashes = excluded.chunk_hashes, rev = excluded.rev`,
-				f.ShareID, f.RelPath, f.Size, f.MtimeNs, f.FileID, f.RootHash, f.ChunkHashes, rev); err != nil {
+				f.ShareID, f.RelPath, ParentDir(f.RelPath), f.Size, f.MtimeNs, f.FileID, f.RootHash, f.ChunkHashes, rev); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx,
@@ -253,6 +254,89 @@ func (s *Store) RemoveFiles(ctx context.Context, shareID int64, relPaths []strin
 			if _, err := tx.ExecContext(ctx,
 				`INSERT OR REPLACE INTO removed_files (share_id, rel_path, rev) VALUES (?, ?, ?)`,
 				shareID, p, rev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return rev, err
+}
+
+// ParentDir returns the folder part of a '/'-separated relative path ("" at
+// the share root).
+func ParentDir(relPath string) string {
+	d := path.Dir(relPath)
+	if d == "." || d == "/" {
+		return ""
+	}
+	return d
+}
+
+// DirFileStats returns the cached stat of the indexed files directly in one
+// folder of a share, keyed by file name.
+func (s *Store) DirFileStats(ctx context.Context, shareID int64, dir string) (map[string]FileStat, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT rel_path, size, mtime_ns, file_id FROM files WHERE share_id = ? AND dir = ?`, shareID, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]FileStat{}
+	for rows.Next() {
+		var p string
+		var st FileStat
+		if err := rows.Scan(&p, &st.Size, &st.MtimeNs, &st.FileID); err != nil {
+			return nil, err
+		}
+		out[path.Base(p)] = st
+	}
+	return out, rows.Err()
+}
+
+// IndexedDirs returns the folders that directly contain indexed files, at or
+// below under ("" for the whole share).
+func (s *Store) IndexedDirs(ctx context.Context, shareID int64, under string) ([]string, error) {
+	var rows *sql.Rows
+	var err error
+	if under == "" {
+		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT dir FROM files WHERE share_id = ?`, shareID)
+	} else {
+		// '0' sorts right after '/', so [under/, under0) is the subtree.
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT DISTINCT dir FROM files WHERE share_id = ? AND (dir = ? OR (dir >= ? AND dir < ?))`,
+			shareID, under, under+"/", under+"0")
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// RemoveDirs deletes every indexed file directly in the given folders under
+// a new revision, leaving tombstones.
+func (s *Store) RemoveDirs(ctx context.Context, shareID int64, dirs []string) (int64, error) {
+	var rev int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if rev, err = bumpRevision(ctx, tx); err != nil {
+			return err
+		}
+		for _, d := range dirs {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR REPLACE INTO removed_files (share_id, rel_path, rev)
+				 SELECT share_id, rel_path, ? FROM files WHERE share_id = ? AND dir = ?`, rev, shareID, d); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM files WHERE share_id = ? AND dir = ?`, shareID, d); err != nil {
 				return err
 			}
 		}
