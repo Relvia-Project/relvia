@@ -143,16 +143,8 @@ func LoadOrCreate(path string) (*Identity, error) {
 		if err != nil {
 			return nil, err
 		}
-		der, err := x509.MarshalPKCS8PrivateKey(id.Private)
-		if err != nil {
+		if err := SaveKey(path, id.Private); err != nil {
 			return nil, err
-		}
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-			return nil, fmt.Errorf("save identity key: %w", err)
-		}
-		if err := os.Rename(tmp, path); err != nil {
-			return nil, fmt.Errorf("save identity key: %w", err)
 		}
 		return id, nil
 	}
@@ -172,6 +164,23 @@ func LoadOrCreate(path string) (*Identity, error) {
 		return nil, fmt.Errorf("identity key %s: not an Ed25519 key", path)
 	}
 	return New(priv), nil
+}
+
+// SaveKey writes an identity key file (PKCS#8 PEM, owner-only), replacing
+// any file there.
+func SaveKey(path string, priv ed25519.PrivateKey) error {
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		return fmt.Errorf("save identity key: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("save identity key: %w", err)
+	}
+	return nil
 }
 
 // TLSCertificate makes a self-signed certificate for the identity key.

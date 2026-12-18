@@ -36,6 +36,11 @@ Commands:
   id                            show your name, fingerprint and friend code
   code                          print just your friend code
   name [NAME]                   show or set the name your friends see
+  identity export [--no-passphrase] FILE  back up your identity key, name,
+                                friends and blocked keys (asks for a
+                                passphrase, or reads $RELVIA_PASSPHRASE)
+  identity import [--yes] FILE  restore a backup: this daemon becomes that
+                                identity and restarts
   friends [list]                list friends and whether they're online
   friends add [--nickname N] CODE  add a friend from their friend code
   friends remove ID             remove a friend and disconnect them
@@ -145,6 +150,8 @@ func run(args []string, out io.Writer) error {
 		return cmdCode(g, out)
 	case "name":
 		return cmdName(g, rest, out)
+	case "identity":
+		return cmdIdentity(g, rest, out)
 	case "friends":
 		return cmdFriends(g, rest, out)
 	case "shares":

@@ -146,6 +146,49 @@ type Identity struct {
 	ListenError   string `json:"listenError,omitempty"`
 }
 
+// IdentityExportParams is the request of identity.export.
+type IdentityExportParams struct {
+	// Passphrase encrypts the backup (none: stored in the clear).
+	Passphrase string `json:"passphrase,omitempty"`
+}
+
+// IdentityExport is the result of identity.export: a backup file of the
+// identity key, display name, friends and blocked keys.
+type IdentityExport struct {
+	Data        string `json:"data"` // the file's content (text)
+	Fingerprint string `json:"fingerprint"`
+	Encrypted   bool   `json:"encrypted"`
+	Friends     int    `json:"friends"`
+}
+
+// IdentityImportParams is the request of identity.import.
+type IdentityImportParams struct {
+	Data       string `json:"data"`
+	Passphrase string `json:"passphrase,omitempty"`
+	// DryRun only reads the backup and says what importing would do.
+	DryRun bool `json:"dryRun,omitempty"`
+}
+
+// IdentityImport is the result of identity.import. Unless it was a dry
+// run, the daemon then restarts with the imported identity: clients lose
+// the connection for a moment.
+type IdentityImport struct {
+	// NeedsPassphrase: the backup is encrypted and no passphrase was
+	// given (dry runs only; otherwise that's an error).
+	NeedsPassphrase bool      `json:"needsPassphrase,omitempty"`
+	ID              string    `json:"id,omitempty"`
+	Fingerprint     string    `json:"fingerprint"`
+	Name            string    `json:"name,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	Friends         int       `json:"friends"`    // in the backup
+	NewFriends      int       `json:"newFriends"` // not friends here yet
+	Blocked         int       `json:"blocked"`
+	// Same: the backup is of the identity the daemon has now (importing
+	// only adds missing friends).
+	Same       bool `json:"same"`
+	Restarting bool `json:"restarting"`
+}
+
 // SetNameParams is the request of identity.setName.
 type SetNameParams struct {
 	Name string `json:"name"`

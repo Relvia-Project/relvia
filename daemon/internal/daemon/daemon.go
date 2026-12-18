@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -60,17 +61,41 @@ type daemon struct {
 	opts    Options
 	started time.Time
 	stop    context.CancelFunc
+	// restarting makes Run start over once this run has stopped (after an
+	// identity import).
+	restarting atomic.Bool
 }
+
+// identityKeyFile is the identity key's file name in the data directory.
+const identityKeyFile = "identity-key.pem"
 
 // Run starts the daemon and blocks until ctx is cancelled or a client calls
 // daemon.shutdown.
 func Run(ctx context.Context, opts Options) error {
+	for {
+		restart, err := run(ctx, opts)
+		if err != nil || !restart || ctx.Err() != nil {
+			return err
+		}
+		opts.Log.Info("restarting")
+		opts.Ready = nil // only the first run is waited for
+	}
+}
+
+// restart stops this run after a moment (so replies reach clients) and
+// starts another.
+func (d *daemon) restart() {
+	d.restarting.Store(true)
+	time.AfterFunc(shutdownDelay, d.stop)
+}
+
+func run(ctx context.Context, opts Options) (restart bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	db, err := store.Open(ctx, filepath.Join(opts.Paths.DataDir, "relvia.db"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer db.Close()
 
@@ -79,12 +104,12 @@ func Run(ctx context.Context, opts Options) error {
 		filepath.Join(opts.Paths.DataDir, "control-key.pem"),
 		"relvia-daemon")
 	if err != nil {
-		return fmt.Errorf("control certificate: %w", err)
+		return false, fmt.Errorf("control certificate: %w", err)
 	}
 
-	id, err := identity.LoadOrCreate(filepath.Join(opts.Paths.DataDir, "identity-key.pem"))
+	id, err := identity.LoadOrCreate(filepath.Join(opts.Paths.DataDir, identityKeyFile))
 	if err != nil {
-		return fmt.Errorf("identity: %w", err)
+		return false, fmt.Errorf("identity: %w", err)
 	}
 
 	d := &daemon{opts: opts, started: time.Now(), stop: cancel}
@@ -94,11 +119,11 @@ func Run(ctx context.Context, opts Options) error {
 
 	name, acceptRequests, err := loadFriendSettings(ctx, db)
 	if err != nil {
-		return err
+		return false, err
 	}
 	ns, err := loadNetSettings(ctx, db, opts.Config.Peer, opts.PeerListen)
 	if err != nil {
-		return err
+		return false, err
 	}
 	fr := &friends{id: id, db: db, srv: srv}
 	nsvc := &netsvc{db: db, srv: srv, fr: fr, settings: ns}
@@ -148,10 +173,11 @@ func Run(ctx context.Context, opts Options) error {
 		},
 	})
 	fr.register(srv)
+	(&backups{fr: fr, dataDir: opts.Paths.DataDir, restart: d.restart}).register(srv)
 	nsvc.register(srv)
 	rescan, err := time.ParseDuration(opts.Config.Index.RescanInterval)
 	if err != nil {
-		return fmt.Errorf("config: index.rescan_interval: %w", err)
+		return false, fmt.Errorf("config: index.rescan_interval: %w", err)
 	}
 	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, opts.Config.Index.MaxWatches, rescan)
 	sh.register(srv)
@@ -174,7 +200,7 @@ func Run(ctx context.Context, opts Options) error {
 
 	ts, err := loadDownloadSettings(ctx, db, opts.Config.Transfers)
 	if err != nil {
-		return err
+		return false, err
 	}
 	dl.sh, dl.fl = sh, fl
 	dl.transferSettings = ts
@@ -219,36 +245,36 @@ func Run(ctx context.Context, opts Options) error {
 
 	l, err := control.ListenLocal(opts.Endpoint)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := rm.Start(ctx); err != nil {
 		l.Close()
-		return err
+		return false, err
 	}
 	if err := fr.pm.Start(ctx); err != nil {
 		rm.Stop()
 		l.Close()
-		return fmt.Errorf("peer network: %w", err)
+		return false, fmt.Errorf("peer network: %w", err)
 	}
 	dl.applyFriendLimits()
 	if err := sh.start(ctx); err != nil {
 		fr.pm.Stop()
 		rm.Stop()
 		l.Close()
-		return fmt.Errorf("shares: %w", err)
+		return false, fmt.Errorf("shares: %w", err)
 	}
 	if err := fl.Start(); err != nil {
 		fr.pm.Stop()
 		rm.Stop()
 		l.Close()
-		return fmt.Errorf("file lists: %w", err)
+		return false, fmt.Errorf("file lists: %w", err)
 	}
 	if err := dl.m.Start(); err != nil {
 		fl.Stop()
 		fr.pm.Stop()
 		rm.Stop()
 		l.Close()
-		return fmt.Errorf("downloads: %w", err)
+		return false, fmt.Errorf("downloads: %w", err)
 	}
 	go dl.progressLoop(ctx)
 	go dl.scheduleLoop(ctx)
@@ -268,10 +294,10 @@ func Run(ctx context.Context, opts Options) error {
 	fr.pm.Stop()
 	srv.Wait()
 	if err != nil {
-		return fmt.Errorf("control server: %w", err)
+		return false, fmt.Errorf("control server: %w", err)
 	}
 	opts.Log.Info("relviad stopped")
-	return nil
+	return d.restarting.Load(), nil
 }
 
 func (d *daemon) register(srv *control.Server) {
