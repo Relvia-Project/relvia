@@ -50,13 +50,20 @@ func TestFriendsCRUD(t *testing.T) {
 	if err := s.TouchFriend(ctx, p.ID, "192.0.2.9:5", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetFriendReach(ctx, p.ID, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFriendFails(ctx, p.ID, 4); err != nil {
+		t.Fatal(err)
+	}
 	list, err := s.Friends(ctx)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("Friends: %v %v", list, err)
 	}
 	got = list[0]
 	if got.Nickname != "Ally" || got.Name != "Alice B" || got.Addresses[0] != "[2001:db8::1]:1" ||
-		got.LastAddr != "192.0.2.9:5" || !got.LastSeenAt.Equal(now.Add(time.Hour)) {
+		got.LastAddr != "192.0.2.9:5" || !got.LastSeenAt.Equal(now.Add(time.Hour)) ||
+		got.ReachClass != 3 || got.ReachPort != 2 || got.ReachFails != 4 {
 		t.Fatalf("updated %+v", got)
 	}
 

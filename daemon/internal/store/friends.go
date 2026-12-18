@@ -28,6 +28,13 @@ type Friend struct {
 	// Speed limits for this friend, bytes per second (0: none).
 	UploadLimit   int64
 	DownloadLimit int64
+	// What they last told us about their reachability (peer protocol
+	// ReachClass and PortStatus values; 0: unknown).
+	ReachClass int
+	ReachPort  int
+	// ReachFails counts connection attempts in a row that failed every
+	// method (direct, LAN, introductions).
+	ReachFails int
 }
 
 // FriendRequest is an unknown peer that connected and asked to be added.
@@ -98,7 +105,7 @@ func (s *Store) AddFriend(ctx context.Context, f Friend) error {
 }
 
 const friendCols = `peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr,
-	upload_limit, download_limit`
+	upload_limit, download_limit, reach_class, reach_port, reach_fails`
 
 func scanFriend(sc interface{ Scan(...any) error }) (Friend, error) {
 	var f Friend
@@ -106,7 +113,7 @@ func scanFriend(sc interface{ Scan(...any) error }) (Friend, error) {
 	var addrs string
 	var added, seen int64
 	if err := sc.Scan(&id, &f.PublicKey, &f.Name, &f.Nickname, &addrs, &added, &seen, &f.LastAddr,
-		&f.UploadLimit, &f.DownloadLimit); err != nil {
+		&f.UploadLimit, &f.DownloadLimit, &f.ReachClass, &f.ReachPort, &f.ReachFails); err != nil {
 		return f, err
 	}
 	f.ID = peerID(id)
@@ -156,6 +163,18 @@ func (s *Store) SetFriendNickname(ctx context.Context, id identity.PeerID, nickn
 func (s *Store) SetFriendLimits(ctx context.Context, id identity.PeerID, upload, download int64) error {
 	return s.expectOne(s.db.ExecContext(ctx,
 		`UPDATE friends SET upload_limit = ?, download_limit = ? WHERE peer_id = ?`, upload, download, id[:]))
+}
+
+// SetFriendReach records a friend's reachability as they reported it.
+func (s *Store) SetFriendReach(ctx context.Context, id identity.PeerID, class, port int) error {
+	return s.expectOne(s.db.ExecContext(ctx,
+		`UPDATE friends SET reach_class = ?, reach_port = ? WHERE peer_id = ?`, class, port, id[:]))
+}
+
+// SetFriendFails records how many attempts in a row failed every method.
+func (s *Store) SetFriendFails(ctx context.Context, id identity.PeerID, fails int) error {
+	return s.expectOne(s.db.ExecContext(ctx,
+		`UPDATE friends SET reach_fails = ? WHERE peer_id = ?`, fails, id[:]))
 }
 
 // UpdateFriendProfile records what a friend told us about themselves.

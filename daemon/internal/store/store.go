@@ -171,6 +171,13 @@ var migrations = []string{
 	// 8: per-friend speed limits (bytes per second, 0 for none).
 	`ALTER TABLE friends ADD COLUMN upload_limit INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE friends ADD COLUMN download_limit INTEGER NOT NULL DEFAULT 0;`,
+
+	// 9: what a friend last told us about their reachability (class and
+	// port status, as the peer protocol numbers them), and how many
+	// connection attempts in a row failed every method.
+	`ALTER TABLE friends ADD COLUMN reach_class INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE friends ADD COLUMN reach_port INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE friends ADD COLUMN reach_fails INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

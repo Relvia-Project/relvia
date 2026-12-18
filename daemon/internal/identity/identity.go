@@ -84,6 +84,16 @@ func ParsePeerID(s string) (PeerID, error) {
 	return p, nil
 }
 
+// PeerIDFromBytes converts a raw ID, as sent on the wire.
+func PeerIDFromBytes(b []byte) (PeerID, error) {
+	var p PeerID
+	if len(b) != len(p) {
+		return p, errors.New("invalid peer ID")
+	}
+	copy(p[:], b)
+	return p, nil
+}
+
 // NormalizeFingerprint reduces a full ID, a fingerprint or a prefix of
 // either to bare lowercase base32 for prefix matching ("RLV-7QK4-M2" ->
 // "7qk4m2"). It returns "" if s can't be part of an ID.
