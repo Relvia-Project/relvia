@@ -16,9 +16,16 @@
 #   BNETEM=50ms  latency on B's side (default NETEM)
 #   UPNP=1       miniupnpd on A's router, introductions off everywhere
 #   NOUPNP=1     with UPNP=1: only NAT-PMP and PCP
+#   FORWARD=1    UDP 47530 forwarded by hand on A's router (no UPnP),
+#                introductions off: A's friend code must carry the public
+#                address STUN reports, and C connects to it
+#   STUNONLY=1   stop after checking what STUN told A (with --random: a
+#                symmetric NAT)
 #   WAIT=120     seconds to wait for A and C to connect
 #   KEEP=1       leave the containers running afterwards
-# Exits 0 when A and C connected.
+# A STUN server on the internet (two ports) is configured everywhere, so A
+# must know its class before any friend connects.
+# Exits 0 when A and C connected and STUN worked.
 set -u
 export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -29,15 +36,15 @@ BIN="${1:-}"; RANDOM_NAT="${2:-}"
 if [ -z "$BIN" ]; then
   BIN="$(native "$(mktemp -d)")"
   [ -n "$BIN" ] || exit 1
-  (cd "$HERE/../../daemon" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$BIN/" ./cmd/...) || exit 1
+  (cd "$HERE/../../daemon" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$BIN/" ./cmd/... ./tools/stunserver) || exit 1
   BUILT="$BIN"
-  trap 'rm -f "$BUILT/relviad" "$BUILT/relvia"; rmdir "$BUILT"' EXIT
+  trap 'rm -f "$BUILT/relviad" "$BUILT/relvia" "$BUILT/stunserver"; rmdir "$BUILT"' EXIT
 fi
 BIN="$(native "$BIN")"
 IMG=relvia-nat
 docker build -q -t $IMG "$(native "$HERE")" >/dev/null || exit 1
 cleanup() {
-  docker rm -f rlv-a rlv-b rlv-c rlv-r1 rlv-r2 >/dev/null 2>&1
+  docker rm -f rlv-a rlv-b rlv-c rlv-r1 rlv-r2 rlv-stun >/dev/null 2>&1
   docker network rm rlv-wan rlv-lan1 rlv-lan2 >/dev/null 2>&1
 }
 cleanup
@@ -60,17 +67,28 @@ router() { # name wanip lan lanip lansubnet
       miniupnpd -f /etc/miniupnpd/test.conf
     fi
     ip route del default 2>/dev/null; iptables -t nat -A POSTROUTING -s $5 -o \$WAN -j MASQUERADE $RANDOM_NAT
+    if [ '${7:-}' ]; then
+      iptables -t nat -A PREROUTING -i \$WAN -p udp --dport 47530 -j DNAT --to-destination ${7:-}:47530
+      iptables -A FORWARD -i \$WAN -p udp -d ${7:-} --dport 47530 -j ACCEPT
+    fi
     iptables -A FORWARD -i \$WAN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A FORWARD -i \$WAN -j DROP
     ${NETEM:+tc qdisc add dev \$WAN root netem delay $NETEM}"
 }
-router rlv-r1 5.5.5.11 rlv-lan1 10.1.0.254 10.1.0.0/24 ${UPNP:+upnp}
+router rlv-r1 5.5.5.11 rlv-lan1 10.1.0.254 10.1.0.0/24 "${UPNP:+upnp}" ${FORWARD:+10.1.0.10}
 router rlv-r2 5.5.5.12 rlv-lan2 10.2.0.254 10.2.0.0/24
+
+# A STUN server on the internet, answering on two ports: a NAT that picks a
+# new port per destination shows each a different one.
+docker run -d --name rlv-stun --hostname stun -v "$BIN:/opt/relvia:ro" --network rlv-wan --ip 5.5.5.20 \
+  $IMG /opt/relvia/stunserver :3478 :3479 >/dev/null
 
 peer() { # name net ip gateway
   docker run -d --name $1 --hostname $1 --cap-add NET_ADMIN -e RELVIA_HOME=/data \
     -v "$BIN:/opt/relvia:ro" --network $2 --ip $3 $IMG \
-    sh -c "${4:+ip route replace default via $4;} exec /opt/relvia/relviad" >/dev/null
+    sh -c "${4:+ip route replace default via $4;}
+      mkdir -p /data && printf '[peer]\nstun_servers = [\"5.5.5.20:3478\", \"5.5.5.20:3479\"]\n' > /data/config.toml
+      exec /opt/relvia/relviad" >/dev/null
 }
 peer rlv-a rlv-lan1 10.1.0.10 10.1.0.254
 peer rlv-b rlv-wan 5.5.5.10 ""
@@ -82,9 +100,31 @@ for n in a b c; do
   for i in $(seq 1 50); do r rlv-$n status >/dev/null 2>&1 && break; sleep 0.2; done
 done
 r rlv-a name Alice >/dev/null; r rlv-b name Bob >/dev/null; r rlv-c name Carol >/dev/null
-if [ "${UPNP:-}" ]; then
-  # Only the router's port mapping may help: no introductions.
+
+# Before any friend: STUN alone tells A its class (and, with a forwarded
+# port, puts the public address in its friend code).
+want=nat; [ -n "$RANDOM_NAT" ] && want=symmetric; [ "${UPNP:-}" ] && want=mapped
+stun_ok=1
+for i in $(seq 1 30); do
+  r rlv-a net status --json | grep -q "\"class\": \"$want\"" && stun_ok=0 && break
+  sleep 0.5
+done
+if [ "${FORWARD:-}" ] && ! r rlv-a net status | grep "^Friend code addresses:" | grep -q '5\.5\.5\.11:47530'; then
+  stun_ok=1
+fi
+echo "== A before any friend (STUN only, want $want): $([ $stun_ok = 0 ] && echo ok || echo WRONG)"
+r rlv-a net status | grep -E "^(Reachability|Seen at|STUN|Friend code)|^ +[0-9].* by "
+if [ "${STUNONLY:-}" ]; then
+  [ "${KEEP:-}" ] || cleanup
+  [ $stun_ok = 0 ] && echo "PASS: STUN" || echo "FAIL: STUN"
+  exit $stun_ok
+fi
+
+if [ "${UPNP:-}${FORWARD:-}" ]; then
+  # Only the router's port mapping or forwarding may help: no introductions.
   for n in a b c; do r rlv-$n net set --intros off >/dev/null; done
+fi
+if [ "${UPNP:-}" ]; then
   for i in $(seq 1 30); do r rlv-a net status | grep -q "^Port mapping: *mapped" && break; sleep 1; done
   echo "== A's port mapping after ${i}s"; r rlv-a net status | grep -A1 "Port mapping\|Friend code"
 fi
@@ -114,4 +154,5 @@ ok=1
 r rlv-a friends 2>/dev/null | grep Carol | grep -qw online && ok=0
 [ "${KEEP:-}" ] || cleanup
 [ $ok = 0 ] && echo "PASS: A and C connected" || echo "FAIL: A and C didn't connect"
+[ $stun_ok = 0 ] || { echo "FAIL: STUN didn't give A's class before any friend"; ok=1; }
 exit $ok
