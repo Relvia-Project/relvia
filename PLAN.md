@@ -702,6 +702,25 @@ Each phase ends with something runnable and tested.
 - **Exit**: indexes a large test tree (e.g. 100k files / 500 GB); restart rescans in seconds;
   edits are picked up live. With a remote daemon, shares can be added by picking a mapped
   folder on the desktop.
+- **Status: in progress.** Done: daemon side (store schema, `internal/index` scanner, hasher,
+  watcher; `shares.*`/`index.*` API; `relvia shares` / `relvia index`), tested on Windows and
+  Linux (`-race`), smoke-tested on 5k files + 1 GiB. To do: GUI (My Shares page, status-bar
+  progress, path mapping editor and engine, remote folder picker), the large-tree exit test.
+  Notes:
+  - API is `shares.update` (name, visibility, friends, threads) rather than
+    `shares.setPermissions`. Events: `index.progress` (every 500 ms while busy, once when idle)
+    and `share.listChanged` (config changes, and whenever the index revision moves).
+  - Nested or overlapping shares are refused. A missing share root (unmounted drive) keeps its
+    index and reports an error on the share instead of deleting entries; unreadable subfolders
+    likewise keep their entries.
+  - Per-volume limit defaults to 2 files at a time (sequential reads, chunks hashed in parallel
+    across cores); SSD/HDD detection isn't done, `threads` per share overrides. Hashing threads
+    run at background priority (Windows thread background mode; Linux idle ioprio + nice 10).
+  - On Windows the file ID isn't recorded (size + mtime only); on Unix it's `dev:inode`.
+  - The watcher adds a watch per directory as scans walk them; if watches run out it logs once
+    and the periodic rescan (`[index] rescan_interval`, default 6h) covers the rest.
+  - Removed friends stay in shares' friend lists for now; Phase 3's per-friend list filtering
+    must only consider current friends.
 
 ### Phase 3 — File lists, browse, search
 - File-list snapshot and delta sync with revisions, filtered by permission.
