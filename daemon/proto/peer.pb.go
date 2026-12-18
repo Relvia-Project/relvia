@@ -33,6 +33,8 @@ const (
 	TransferStatus_TRANSFER_BUSY TransferStatus = 2
 	// The file changed or can't be read; it is being indexed again.
 	TransferStatus_TRANSFER_UNAVAILABLE TransferStatus = 3
+	// The sender has part of the file, but not this chunk (yet).
+	TransferStatus_TRANSFER_MISSING_CHUNK TransferStatus = 4
 )
 
 // Enum value maps for TransferStatus.
@@ -42,12 +44,14 @@ var (
 		1: "TRANSFER_NOT_FOUND",
 		2: "TRANSFER_BUSY",
 		3: "TRANSFER_UNAVAILABLE",
+		4: "TRANSFER_MISSING_CHUNK",
 	}
 	TransferStatus_value = map[string]int32{
-		"TRANSFER_OK":          0,
-		"TRANSFER_NOT_FOUND":   1,
-		"TRANSFER_BUSY":        2,
-		"TRANSFER_UNAVAILABLE": 3,
+		"TRANSFER_OK":            0,
+		"TRANSFER_NOT_FOUND":     1,
+		"TRANSFER_BUSY":          2,
+		"TRANSFER_UNAVAILABLE":   3,
+		"TRANSFER_MISSING_CHUNK": 4,
 	}
 )
 
@@ -93,6 +97,10 @@ type Envelope struct {
 	//	*Envelope_FileListHeader
 	//	*Envelope_FileListDir
 	//	*Envelope_FileListEnd
+	//	*Envelope_HaveQuery
+	//	*Envelope_HaveMap
+	//	*Envelope_HaveUpdate
+	//	*Envelope_HaveCancel
 	//	*Envelope_HashListRequest
 	//	*Envelope_HashListReply
 	//	*Envelope_ChunkRequest
@@ -220,6 +228,42 @@ func (x *Envelope) GetFileListEnd() *FileListEnd {
 	return nil
 }
 
+func (x *Envelope) GetHaveQuery() *HaveQuery {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_HaveQuery); ok {
+			return x.HaveQuery
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHaveMap() *HaveMap {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_HaveMap); ok {
+			return x.HaveMap
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHaveUpdate() *HaveUpdate {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_HaveUpdate); ok {
+			return x.HaveUpdate
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHaveCancel() *HaveCancel {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_HaveCancel); ok {
+			return x.HaveCancel
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetHashListRequest() *HashListRequest {
 	if x != nil {
 		if x, ok := x.Msg.(*Envelope_HashListRequest); ok {
@@ -297,6 +341,23 @@ type Envelope_FileListEnd struct {
 	FileListEnd *FileListEnd `protobuf:"bytes,20,opt,name=file_list_end,json=fileListEnd,proto3,oneof"`
 }
 
+type Envelope_HaveQuery struct {
+	// 32-47: availability.
+	HaveQuery *HaveQuery `protobuf:"bytes,32,opt,name=have_query,json=haveQuery,proto3,oneof"`
+}
+
+type Envelope_HaveMap struct {
+	HaveMap *HaveMap `protobuf:"bytes,33,opt,name=have_map,json=haveMap,proto3,oneof"`
+}
+
+type Envelope_HaveUpdate struct {
+	HaveUpdate *HaveUpdate `protobuf:"bytes,34,opt,name=have_update,json=haveUpdate,proto3,oneof"`
+}
+
+type Envelope_HaveCancel struct {
+	HaveCancel *HaveCancel `protobuf:"bytes,35,opt,name=have_cancel,json=haveCancel,proto3,oneof"`
+}
+
 type Envelope_HashListRequest struct {
 	// 64-79: transfers.
 	HashListRequest *HashListRequest `protobuf:"bytes,64,opt,name=hash_list_request,json=hashListRequest,proto3,oneof"`
@@ -331,6 +392,14 @@ func (*Envelope_FileListHeader) isEnvelope_Msg() {}
 func (*Envelope_FileListDir) isEnvelope_Msg() {}
 
 func (*Envelope_FileListEnd) isEnvelope_Msg() {}
+
+func (*Envelope_HaveQuery) isEnvelope_Msg() {}
+
+func (*Envelope_HaveMap) isEnvelope_Msg() {}
+
+func (*Envelope_HaveUpdate) isEnvelope_Msg() {}
+
+func (*Envelope_HaveCancel) isEnvelope_Msg() {}
 
 func (*Envelope_HashListRequest) isEnvelope_Msg() {}
 
@@ -1187,12 +1256,260 @@ func (x *ChunkReply) GetStatus() TransferStatus {
 	return TransferStatus_TRANSFER_OK
 }
 
+// HaveQuery asks which chunks of a file the receiver has. The receiver
+// answers with a HaveMap and then sends HaveUpdates as it gets more
+// chunks, until a HaveCancel or the end of the connection.
+type HaveQuery struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RootHash      []byte                 `protobuf:"bytes,1,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HaveQuery) Reset() {
+	*x = HaveQuery{}
+	mi := &file_peer_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HaveQuery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HaveQuery) ProtoMessage() {}
+
+func (x *HaveQuery) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HaveQuery.ProtoReflect.Descriptor instead.
+func (*HaveQuery) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *HaveQuery) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+func (x *HaveQuery) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+// HaveMap is what the sender has of a file: all of it, or the chunks in
+// the bitfield (chunk i at bit i%8 of byte i/8; empty for none). It answers
+// a HaveQuery, and is sent again when the sender loses its copy.
+type HaveMap struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RootHash      []byte                 `protobuf:"bytes,1,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Complete      bool                   `protobuf:"varint,3,opt,name=complete,proto3" json:"complete,omitempty"`
+	Bitfield      []byte                 `protobuf:"bytes,4,opt,name=bitfield,proto3" json:"bitfield,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HaveMap) Reset() {
+	*x = HaveMap{}
+	mi := &file_peer_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HaveMap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HaveMap) ProtoMessage() {}
+
+func (x *HaveMap) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HaveMap.ProtoReflect.Descriptor instead.
+func (*HaveMap) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *HaveMap) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+func (x *HaveMap) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *HaveMap) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+func (x *HaveMap) GetBitfield() []byte {
+	if x != nil {
+		return x.Bitfield
+	}
+	return nil
+}
+
+// HaveUpdate adds chunks to the sender's HaveMap.
+type HaveUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RootHash      []byte                 `protobuf:"bytes,1,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Chunks        []uint64               `protobuf:"varint,3,rep,packed,name=chunks,proto3" json:"chunks,omitempty"`
+	Complete      bool                   `protobuf:"varint,4,opt,name=complete,proto3" json:"complete,omitempty"` // the sender has the whole file now
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HaveUpdate) Reset() {
+	*x = HaveUpdate{}
+	mi := &file_peer_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HaveUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HaveUpdate) ProtoMessage() {}
+
+func (x *HaveUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HaveUpdate.ProtoReflect.Descriptor instead.
+func (*HaveUpdate) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *HaveUpdate) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+func (x *HaveUpdate) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *HaveUpdate) GetChunks() []uint64 {
+	if x != nil {
+		return x.Chunks
+	}
+	return nil
+}
+
+func (x *HaveUpdate) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+// HaveCancel ends a HaveQuery's updates.
+type HaveCancel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RootHash      []byte                 `protobuf:"bytes,1,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HaveCancel) Reset() {
+	*x = HaveCancel{}
+	mi := &file_peer_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HaveCancel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HaveCancel) ProtoMessage() {}
+
+func (x *HaveCancel) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HaveCancel.ProtoReflect.Descriptor instead.
+func (*HaveCancel) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *HaveCancel) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+func (x *HaveCancel) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
 var File_peer_proto protoreflect.FileDescriptor
 
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xae\x06\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\x90\b\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
@@ -1202,13 +1519,20 @@ const file_peer_proto_rawDesc = "" +
 	"\x11file_list_request\x18\x11 \x01(\v2\x1a.relvia.v1.FileListRequestH\x00R\x0ffileListRequest\x12E\n" +
 	"\x10file_list_header\x18\x12 \x01(\v2\x19.relvia.v1.FileListHeaderH\x00R\x0efileListHeader\x12<\n" +
 	"\rfile_list_dir\x18\x13 \x01(\v2\x16.relvia.v1.FileListDirH\x00R\vfileListDir\x12<\n" +
-	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEnd\x12H\n" +
+	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEnd\x125\n" +
+	"\n" +
+	"have_query\x18  \x01(\v2\x14.relvia.v1.HaveQueryH\x00R\thaveQuery\x12/\n" +
+	"\bhave_map\x18! \x01(\v2\x12.relvia.v1.HaveMapH\x00R\ahaveMap\x128\n" +
+	"\vhave_update\x18\" \x01(\v2\x15.relvia.v1.HaveUpdateH\x00R\n" +
+	"haveUpdate\x128\n" +
+	"\vhave_cancel\x18# \x01(\v2\x15.relvia.v1.HaveCancelH\x00R\n" +
+	"haveCancel\x12H\n" +
 	"\x11hash_list_request\x18@ \x01(\v2\x1a.relvia.v1.HashListRequestH\x00R\x0fhashListRequest\x12B\n" +
 	"\x0fhash_list_reply\x18A \x01(\v2\x18.relvia.v1.HashListReplyH\x00R\rhashListReply\x12>\n" +
 	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
 	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
 	"chunkReplyB\x05\n" +
-	"\x03msgJ\x04\b\x15\x10@\"\xe2\x01\n" +
+	"\x03msgJ\x04\b\x15\x10 J\x04\b$\x10@\"\xe2\x01\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
@@ -1261,12 +1585,31 @@ const file_peer_proto_rawDesc = "" +
 	"\x05index\x18\x03 \x01(\x04R\x05index\"?\n" +
 	"\n" +
 	"ChunkReply\x121\n" +
-	"\x06status\x18\x01 \x01(\x0e2\x19.relvia.v1.TransferStatusR\x06status*f\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x19.relvia.v1.TransferStatusR\x06status\"<\n" +
+	"\tHaveQuery\x12\x1b\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\"r\n" +
+	"\aHaveMap\x12\x1b\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x1a\n" +
+	"\bcomplete\x18\x03 \x01(\bR\bcomplete\x12\x1a\n" +
+	"\bbitfield\x18\x04 \x01(\fR\bbitfield\"q\n" +
+	"\n" +
+	"HaveUpdate\x12\x1b\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x16\n" +
+	"\x06chunks\x18\x03 \x03(\x04R\x06chunks\x12\x1a\n" +
+	"\bcomplete\x18\x04 \x01(\bR\bcomplete\"=\n" +
+	"\n" +
+	"HaveCancel\x12\x1b\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size*\x82\x01\n" +
 	"\x0eTransferStatus\x12\x0f\n" +
 	"\vTRANSFER_OK\x10\x00\x12\x16\n" +
 	"\x12TRANSFER_NOT_FOUND\x10\x01\x12\x11\n" +
 	"\rTRANSFER_BUSY\x10\x02\x12\x18\n" +
-	"\x14TRANSFER_UNAVAILABLE\x10\x03B,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
+	"\x14TRANSFER_UNAVAILABLE\x10\x03\x12\x1a\n" +
+	"\x16TRANSFER_MISSING_CHUNK\x10\x04B,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
 
 var (
 	file_peer_proto_rawDescOnce sync.Once
@@ -1281,7 +1624,7 @@ func file_peer_proto_rawDescGZIP() []byte {
 }
 
 var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_peer_proto_goTypes = []any{
 	(TransferStatus)(0),     // 0: relvia.v1.TransferStatus
 	(*Envelope)(nil),        // 1: relvia.v1.Envelope
@@ -1300,7 +1643,11 @@ var file_peer_proto_goTypes = []any{
 	(*HashListReply)(nil),   // 14: relvia.v1.HashListReply
 	(*ChunkRequest)(nil),    // 15: relvia.v1.ChunkRequest
 	(*ChunkReply)(nil),      // 16: relvia.v1.ChunkReply
-	(*Address)(nil),         // 17: relvia.v1.Address
+	(*HaveQuery)(nil),       // 17: relvia.v1.HaveQuery
+	(*HaveMap)(nil),         // 18: relvia.v1.HaveMap
+	(*HaveUpdate)(nil),      // 19: relvia.v1.HaveUpdate
+	(*HaveCancel)(nil),      // 20: relvia.v1.HaveCancel
+	(*Address)(nil),         // 21: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
 	2,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
@@ -1312,22 +1659,26 @@ var file_peer_proto_depIdxs = []int32{
 	8,  // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
 	10, // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
 	12, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
-	13, // 9: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
-	14, // 10: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
-	15, // 11: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
-	16, // 12: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
-	17, // 13: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	17, // 14: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	17, // 15: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	9,  // 16: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
-	11, // 17: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
-	0,  // 18: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
-	0,  // 19: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	17, // 9: relvia.v1.Envelope.have_query:type_name -> relvia.v1.HaveQuery
+	18, // 10: relvia.v1.Envelope.have_map:type_name -> relvia.v1.HaveMap
+	19, // 11: relvia.v1.Envelope.have_update:type_name -> relvia.v1.HaveUpdate
+	20, // 12: relvia.v1.Envelope.have_cancel:type_name -> relvia.v1.HaveCancel
+	13, // 13: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
+	14, // 14: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
+	15, // 15: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
+	16, // 16: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
+	21, // 17: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	21, // 18: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	21, // 19: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	9,  // 20: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	11, // 21: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	0,  // 22: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
+	0,  // 23: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -1346,6 +1697,10 @@ func file_peer_proto_init() {
 		(*Envelope_FileListHeader)(nil),
 		(*Envelope_FileListDir)(nil),
 		(*Envelope_FileListEnd)(nil),
+		(*Envelope_HaveQuery)(nil),
+		(*Envelope_HaveMap)(nil),
+		(*Envelope_HaveUpdate)(nil),
+		(*Envelope_HaveCancel)(nil),
 		(*Envelope_HashListRequest)(nil),
 		(*Envelope_HashListReply)(nil),
 		(*Envelope_ChunkRequest)(nil),
@@ -1357,7 +1712,7 @@ func file_peer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   16,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
