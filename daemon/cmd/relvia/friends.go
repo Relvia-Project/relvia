@@ -109,13 +109,14 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 			fmt.Fprintln(out, "Your own code is shown by: relvia id")
 		} else {
 			tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tADDRESS")
+			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tSHARED\tADDRESS")
 			for _, f := range list {
 				addr := f.Address
 				if addr == "" && f.LastError != "" && f.State != api.FriendOnline && !f.RequestSent {
 					addr = "(" + f.LastError + ")"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), friendStateText(f), addr)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), friendStateText(f),
+					sharedText(f), addr)
 			}
 			if err := tw.Flush(); err != nil {
 				return err
@@ -270,4 +271,19 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 		return nil
 	}
 	return fmt.Errorf("unknown friends command %q (see relvia help)", args[0])
+}
+
+// sharedText summarizes what a friend shares with us.
+func sharedText(f api.Friend) string {
+	switch {
+	case f.ListState == "syncing" && f.SharedFiles == 0:
+		return "receiving list…"
+	case f.ListState == "none":
+		return "-"
+	}
+	s := fmt.Sprintf("%d files, %s", f.SharedFiles, formatBytes(f.SharedBytes))
+	if f.ListState == "error" {
+		s += " (update failed)"
+	}
+	return s
 }

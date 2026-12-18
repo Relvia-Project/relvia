@@ -54,6 +54,9 @@ Commands:
   shares rescan [ID]            rescan one share, or all of them
   index [status]                show indexing progress
   index pause|resume            pause or resume hashing
+  browse FRIEND [SHARE[/PATH]]  list a friend's shares or one of their folders
+  search [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
+         [--limit N] [--all] TEXT  search your friends' files
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
@@ -120,6 +123,10 @@ func run(args []string, out io.Writer) error {
 		return cmdShares(g, rest, out)
 	case "index":
 		return cmdIndex(g, rest, out)
+	case "browse":
+		return cmdBrowse(g, rest, out)
+	case "search":
+		return cmdSearch(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil
