@@ -7,6 +7,7 @@
 #include "views/ShareDialog.h"
 #include "views/UiHelpers.h"
 
+#include <QDesktopServices>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -16,6 +17,7 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTreeWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -61,6 +63,8 @@ SharesPage::SharesPage(DaemonClient *client, SharesService *shares, FriendsServi
     , m_edit(new QPushButton(tr("&Edit…"), this))
     , m_remove(new QPushButton(tr("&Remove…"), this))
     , m_rescan(new QPushButton(tr("Re&scan"), this))
+    , m_browseLocal(new QPushButton(tr("&Browse Locally"), this))
+    , m_setupMapping(new QPushButton(tr("Set Up Path &Mapping…"), this))
 {
     auto *heading = new QLabel(tr("My Shares"), this);
     Ui::makeHeading(heading);
@@ -114,9 +118,17 @@ SharesPage::SharesPage(DaemonClient *client, SharesService *shares, FriendsServi
     connect(m_edit, &QPushButton::clicked, this, &SharesPage::editShare);
     connect(m_remove, &QPushButton::clicked, this, &SharesPage::removeShare);
     connect(m_rescan, &QPushButton::clicked, this, &SharesPage::rescan);
+    connect(m_browseLocal, &QPushButton::clicked, this, &SharesPage::browseLocally);
+    connect(m_setupMapping, &QPushButton::clicked, this,
+            [this] { Q_EMIT pathMappingRequested(selectedPath()); });
+    m_setupMapping->setToolTip(tr("Tell Relvia where this daemon folder is mounted on this computer"));
+    connect(m_client, &DaemonClient::pathMappingsChanged, this, &SharesPage::updateActions);
+    connect(m_client, &DaemonClient::statusChanged, this, &SharesPage::updateActions);
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(m_add);
     buttons->addStretch();
+    buttons->addWidget(m_setupMapping);
+    buttons->addWidget(m_browseLocal);
     buttons->addWidget(m_rescan);
     buttons->addWidget(m_edit);
     buttons->addWidget(m_remove);
@@ -201,6 +213,38 @@ void SharesPage::updateActions()
     m_edit->setEnabled(connected && sel);
     m_remove->setEnabled(connected && sel);
     m_rescan->setEnabled(connected && !m_shares->shares().isEmpty());
+
+    const QString path = selectedPath();
+    const bool mapped = !path.isEmpty() && m_client->pathMapper().toLocal(path).has_value();
+    m_browseLocal->setEnabled(mapped);
+    if (path.isEmpty())
+        m_browseLocal->setToolTip(tr("Open the selected share in your file manager"));
+    else if (mapped)
+        m_browseLocal->setToolTip(tr("Open %1 in your file manager").arg(*m_client->pathMapper().toLocal(path)));
+    else
+        m_browseLocal->setToolTip(tr("No path mapping covers %1").arg(path));
+    m_setupMapping->setVisible(!path.isEmpty() && !mapped && !m_client->profile().isLocal());
+}
+
+QString SharesPage::selectedPath() const
+{
+    const qint64 id = selectedId();
+    for (const Share &s : m_shares->shares()) {
+        if (s.id == id)
+            return s.path;
+    }
+    return {};
+}
+
+void SharesPage::browseLocally()
+{
+    const std::optional<QString> local = m_client->pathMapper().toLocal(selectedPath());
+    if (!local)
+        return;
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(*local))) {
+        QMessageBox::warning(this, tr("Browse Locally"),
+                             tr("Couldn't open %1. Is the drive or share available?").arg(*local));
+    }
 }
 
 void SharesPage::addShare()

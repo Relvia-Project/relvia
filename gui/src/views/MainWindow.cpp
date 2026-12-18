@@ -113,6 +113,8 @@ void MainWindow::createPages()
             new PlaceholderPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
                                 tr("Browse a friend's shared folders.")));
     m_sharesPage = new SharesPage(m_client, m_shares, m_friends, this);
+    connect(m_sharesPage, &SharesPage::pathMappingRequested, this,
+            [this](const QString &path) { editPathMappings({}, path); });
     addPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"), m_sharesPage);
     m_nav->setCurrentRow(0);
 }

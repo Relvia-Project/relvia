@@ -26,6 +26,10 @@ public:
 
     void addShare();
 
+Q_SIGNALS:
+    // The user wants a path mapping covering this daemon path.
+    void pathMappingRequested(const QString &daemonPath);
+
 private:
     void reload();
     void updateProgress();
@@ -34,6 +38,8 @@ private:
     void editShare();
     void removeShare();
     void rescan();
+    void browseLocally();
+    QString selectedPath() const;
 
     DaemonClient *m_client;
     SharesService *m_shares;
@@ -47,6 +53,8 @@ private:
     QPushButton *m_edit;
     QPushButton *m_remove;
     QPushButton *m_rescan;
+    QPushButton *m_browseLocal;
+    QPushButton *m_setupMapping;
 };
 
 // Formats a byte count as "1.5 GiB".

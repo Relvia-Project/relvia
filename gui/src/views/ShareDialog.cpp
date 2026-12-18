@@ -15,6 +15,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QVBoxLayout>
@@ -118,16 +120,52 @@ void ShareDialog::setPath(const QString &path) { m_path->setText(path); }
 
 void ShareDialog::browse()
 {
+    const QString title = tr("Choose a Folder to Share");
     QString dir;
     if (m_client->profile().isLocal()) {
-        dir = QFileDialog::getExistingDirectory(this, tr("Choose a Folder to Share"), m_path->text());
-        dir = QDir::toNativeSeparators(dir);
-    } else {
-        dir = RemoteFolderDialog::getFolder(m_client, this, tr("Choose a Folder to Share"),
-                                            m_path->text());
+        dir = QDir::toNativeSeparators(
+            QFileDialog::getExistingDirectory(this, title, m_path->text()));
+        if (!dir.isEmpty())
+            m_path->setText(dir);
+        return;
     }
-    if (!dir.isEmpty())
-        m_path->setText(dir);
+    // Remote daemon: browse its folders, or pick a mapped folder here.
+    QMenu menu(this);
+    QAction *onDaemon = menu.addAction(tr("On %1…").arg(m_client->profile().name));
+    QAction *onLocal = menu.addAction(tr("On This Computer (Mapped Folders)…"));
+    onLocal->setEnabled(!m_client->profile().mappings.isEmpty());
+    if (!onLocal->isEnabled())
+        onLocal->setToolTip(tr("Set up path mappings first (File → Path Mappings…)"));
+    menu.setToolTipsVisible(true);
+    QAction *chosen = menu.exec(m_browse->mapToGlobal(QPoint(0, m_browse->height())));
+    if (chosen == onLocal) {
+        QString start;
+        if (const auto local = m_client->pathMapper().toLocal(m_path->text()))
+            start = *local;
+        else
+            start = m_client->profile().mappings.first().localPath;
+        const QString picked = QDir::toNativeSeparators(
+            QFileDialog::getExistingDirectory(this, title, start));
+        if (picked.isEmpty())
+            return;
+        if (const auto daemon = m_client->pathMapper().toDaemon(picked)) {
+            m_path->setText(*daemon);
+            return;
+        }
+        const auto answer = QMessageBox::question(
+            this, title,
+            tr("%1 isn't under any path mapping, so the daemon can't see it. Browse the daemon's "
+               "folders instead?").arg(picked),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+        if (answer != QMessageBox::Yes)
+            return;
+        chosen = onDaemon;
+    }
+    if (chosen == onDaemon) {
+        dir = RemoteFolderDialog::getFolder(m_client, this, title, m_path->text());
+        if (!dir.isEmpty())
+            m_path->setText(dir);
+    }
 }
 
 QStringList ShareDialog::checkedFriends() const

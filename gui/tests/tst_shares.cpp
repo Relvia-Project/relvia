@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DaemonProcess.h"
+#include "client/MappingTester.h"
 #include "client/Shares.h"
 #include "client/SharesService.h"
 
@@ -98,6 +99,21 @@ private Q_SLOTS:
         QVERIFY(wait([&](auto done) { service.setPaused(true, this, done); }));
         QVERIFY(QTest::qWaitFor([&] { return service.indexStatus().isPaused(); }, 5000));
         QVERIFY(wait([&](auto done) { service.setPaused(false, this, done); }));
+
+        // Test mapping: the same folder on both sides matches; a missing
+        // local folder doesn't, nor does a different one.
+        auto check = [&](const QString &daemonPath, const QString &localPath) {
+            std::optional<MappingCheck> result;
+            testPathMapping(d.local.get(), {daemonPath, localPath, true}, this,
+                            [&](MappingCheck c, const QString &) { result = c; });
+            (void)QTest::qWaitFor([&] { return result.has_value(); }, 10000);
+            return result.value_or(MappingCheck::Error);
+        };
+        QCOMPARE(check(root, root), MappingCheck::Ok);
+        QCOMPARE(check(root, QDir::toNativeSeparators(dir.filePath(u"missing"_s))),
+                 MappingCheck::NotFound);
+        QCOMPARE(check(root, QDir::toNativeSeparators(dir.filePath(u"sub"_s))), MappingCheck::Mismatch);
+        QCOMPARE(check(QDir::toNativeSeparators(dir.filePath(u"nope"_s)), root), MappingCheck::Error);
 
         QVERIFY(wait([&](auto done) { service.removeShare(id, this, done); }));
         QVERIFY(QTest::qWaitFor([&] { return service.shares().isEmpty(); }, 5000));
