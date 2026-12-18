@@ -755,5 +755,4 @@ Each phase ends with something runnable and tested.
    notice and third-party licenses bundled in installers (generated with `go-licenses`).
 6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/slop.git`
    (self-hosted Forgejo). One commit per logical step, attributed solely to the repo owner (no
-   co-author trailers). Initial commit on `main`; phase work on a branch per phase
-   (`phase-0-foundations`, …), merged into `main` after review.
+   co-author trailers). All work is committed directly on `main`; no phase branches.
