@@ -636,6 +636,7 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
 
     auto *tabs = new QTabWidget(this);
     tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Transfers"));
+    tabs->addTab(new NetworkSettingsPage(client, tabs), tr("Network"));
     tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
     tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));
 
@@ -645,5 +646,5 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(tabs);
     layout->addWidget(buttons);
-    resize(680, 620);
+    resize(720, 680);
 }

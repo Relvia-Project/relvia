@@ -99,6 +99,7 @@ qt_add_executable(relvia-gui WIN32
     src/views/MainWindow.h
     src/views/MyCodeDialog.cpp
     src/views/MyCodeDialog.h
+    src/views/NetworkSettingsPage.cpp
     src/views/PairDialog.cpp
     src/views/PairDialog.h
     src/views/PathMappingsDialog.cpp

@@ -113,6 +113,51 @@ private:
     bool m_updating = false;
 };
 
+// Settings ▸ Network: the peer port, port mapping, LAN discovery,
+// introductions and extra addresses, with the reachability diagnosis.
+class NetworkSettingsPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit NetworkSettingsPage(DaemonClient *client, QWidget *parent = nullptr);
+    ~NetworkSettingsPage() override;
+
+private:
+    void onClientState();
+    void refresh();
+    void applyStatus(const QJsonObject &status);
+    void applyEdits();
+    void setFlag(const QString &key, bool on);
+    void check();
+    void showError(const QString &what, const QString &message);
+
+    DaemonClient *m_client;
+
+    QLabel *m_icon;
+    QLabel *m_summary;
+    QLabel *m_explanation;
+    QLabel *m_suggestions;
+    QLabel *m_portTest;
+    QPushButton *m_check;
+    QLabel *m_mapping;
+    QLabel *m_observed;
+    QLabel *m_addresses;
+    QLabel *m_unreachable;
+
+    QSpinBox *m_port;
+    QLabel *m_portNote;
+    QLineEdit *m_extra;
+    QPushButton *m_apply;
+    QCheckBox *m_portMapping;
+    QCheckBox *m_lan;
+    QCheckBox *m_intros;
+
+    bool m_subscribed = false;
+    bool m_updating = false;
+    bool m_edited = false;
+};
+
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
