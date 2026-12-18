@@ -34,6 +34,7 @@ type session struct {
 	conn        *quic.Conn
 	ctrl        *quic.Stream // the control stream
 	outgoing    bool         // we dialed it
+	features    []string     // from their Hello
 	connectedAt time.Time
 	remoteAddr  string
 
@@ -48,13 +49,14 @@ type session struct {
 	lastPong atomic.Int64
 }
 
-func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.Stream, outgoing bool) *session {
+func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.Stream, outgoing bool, features []string) *session {
 	s := &session{
 		m:           m,
 		peer:        peer,
 		conn:        conn,
 		ctrl:        ctrl,
 		outgoing:    outgoing,
+		features:    features,
 		connectedAt: time.Now(),
 		remoteAddr:  addrString(conn.RemoteAddr()),
 		done:        make(chan struct{}),
@@ -95,6 +97,7 @@ func (s *session) run() {
 	defer close(s.done)
 	defer s.close(codeNormal, "")
 	go s.pinger()
+	go s.acceptStreams()
 	for {
 		env, err := readFrame(s.ctrl)
 		if err != nil {
@@ -124,8 +127,35 @@ func (s *session) run() {
 		case *pb.Envelope_Hello:
 			// Only valid as the first message; ignore repeats.
 		default:
-			// Unknown message from a newer version: ignore.
+			// Messages for other components (file lists, ...); unknown
+			// ones from a newer version are ignored there.
+			if h := s.m.opts.OnMessage; h != nil {
+				h(s.peer, env)
+			}
 		}
+	}
+}
+
+// acceptStreams hands each stream the friend opens to OnStream, with its
+// first frame.
+func (s *session) acceptStreams() {
+	for {
+		st, err := s.conn.AcceptStream(s.conn.Context())
+		if err != nil {
+			return
+		}
+		go func() {
+			st.SetReadDeadline(time.Now().Add(helloTimeout))
+			env, err := readFrame(st)
+			st.SetReadDeadline(time.Time{})
+			h := s.m.opts.OnStream
+			if err != nil || h == nil {
+				st.CancelRead(streamRefused)
+				st.CancelWrite(streamRefused)
+				return
+			}
+			h(s.peer, env, st)
+		}()
 	}
 }
 

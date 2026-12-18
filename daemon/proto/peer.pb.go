@@ -33,6 +33,11 @@ type Envelope struct {
 	//	*Envelope_Ping
 	//	*Envelope_Pong
 	//	*Envelope_ProfileUpdate
+	//	*Envelope_FileListUpdate
+	//	*Envelope_FileListRequest
+	//	*Envelope_FileListHeader
+	//	*Envelope_FileListDir
+	//	*Envelope_FileListEnd
 	Msg           isEnvelope_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -111,6 +116,51 @@ func (x *Envelope) GetProfileUpdate() *ProfileUpdate {
 	return nil
 }
 
+func (x *Envelope) GetFileListUpdate() *FileListUpdate {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FileListUpdate); ok {
+			return x.FileListUpdate
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFileListRequest() *FileListRequest {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FileListRequest); ok {
+			return x.FileListRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFileListHeader() *FileListHeader {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FileListHeader); ok {
+			return x.FileListHeader
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFileListDir() *FileListDir {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FileListDir); ok {
+			return x.FileListDir
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFileListEnd() *FileListEnd {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FileListEnd); ok {
+			return x.FileListEnd
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Msg interface {
 	isEnvelope_Msg()
 }
@@ -131,6 +181,27 @@ type Envelope_ProfileUpdate struct {
 	ProfileUpdate *ProfileUpdate `protobuf:"bytes,4,opt,name=profile_update,json=profileUpdate,proto3,oneof"`
 }
 
+type Envelope_FileListUpdate struct {
+	// 16-31: file lists.
+	FileListUpdate *FileListUpdate `protobuf:"bytes,16,opt,name=file_list_update,json=fileListUpdate,proto3,oneof"`
+}
+
+type Envelope_FileListRequest struct {
+	FileListRequest *FileListRequest `protobuf:"bytes,17,opt,name=file_list_request,json=fileListRequest,proto3,oneof"`
+}
+
+type Envelope_FileListHeader struct {
+	FileListHeader *FileListHeader `protobuf:"bytes,18,opt,name=file_list_header,json=fileListHeader,proto3,oneof"`
+}
+
+type Envelope_FileListDir struct {
+	FileListDir *FileListDir `protobuf:"bytes,19,opt,name=file_list_dir,json=fileListDir,proto3,oneof"`
+}
+
+type Envelope_FileListEnd struct {
+	FileListEnd *FileListEnd `protobuf:"bytes,20,opt,name=file_list_end,json=fileListEnd,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Msg() {}
 
 func (*Envelope_Ping) isEnvelope_Msg() {}
@@ -138,6 +209,16 @@ func (*Envelope_Ping) isEnvelope_Msg() {}
 func (*Envelope_Pong) isEnvelope_Msg() {}
 
 func (*Envelope_ProfileUpdate) isEnvelope_Msg() {}
+
+func (*Envelope_FileListUpdate) isEnvelope_Msg() {}
+
+func (*Envelope_FileListRequest) isEnvelope_Msg() {}
+
+func (*Envelope_FileListHeader) isEnvelope_Msg() {}
+
+func (*Envelope_FileListDir) isEnvelope_Msg() {}
+
+func (*Envelope_FileListEnd) isEnvelope_Msg() {}
 
 // Hello is the first message each side sends on the control stream.
 type Hello struct {
@@ -361,18 +442,435 @@ func (x *ProfileUpdate) GetAddresses() []*Address {
 	return nil
 }
 
+// FileListUpdate, on the control stream, says the sender's list for the
+// receiver changed. The receiver fetches the changes when it likes.
+type FileListUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	View          []byte                 `protobuf:"bytes,1,opt,name=view,proto3" json:"view,omitempty"`
+	Revision      uint64                 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileListUpdate) Reset() {
+	*x = FileListUpdate{}
+	mi := &file_peer_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileListUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileListUpdate) ProtoMessage() {}
+
+func (x *FileListUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileListUpdate.ProtoReflect.Descriptor instead.
+func (*FileListUpdate) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *FileListUpdate) GetView() []byte {
+	if x != nil {
+		return x.View
+	}
+	return nil
+}
+
+func (x *FileListUpdate) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+// FileListRequest opens a file-list stream.
+type FileListRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The view and revision of the copy the requester has (empty: none).
+	View          []byte `protobuf:"bytes,1,opt,name=view,proto3" json:"view,omitempty"`
+	SinceRevision uint64 `protobuf:"varint,2,opt,name=since_revision,json=sinceRevision,proto3" json:"since_revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileListRequest) Reset() {
+	*x = FileListRequest{}
+	mi := &file_peer_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileListRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileListRequest) ProtoMessage() {}
+
+func (x *FileListRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileListRequest.ProtoReflect.Descriptor instead.
+func (*FileListRequest) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *FileListRequest) GetView() []byte {
+	if x != nil {
+		return x.View
+	}
+	return nil
+}
+
+func (x *FileListRequest) GetSinceRevision() uint64 {
+	if x != nil {
+		return x.SinceRevision
+	}
+	return 0
+}
+
+type FileListHeader struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// full: replace the whole list; otherwise apply the changes that follow.
+	Full     bool   `protobuf:"varint,1,opt,name=full,proto3" json:"full,omitempty"`
+	View     []byte `protobuf:"bytes,2,opt,name=view,proto3" json:"view,omitempty"`
+	Revision uint64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	// The folders the receiver can see (always all of them).
+	Shares        []*SharedFolder `protobuf:"bytes,4,rep,name=shares,proto3" json:"shares,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileListHeader) Reset() {
+	*x = FileListHeader{}
+	mi := &file_peer_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileListHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileListHeader) ProtoMessage() {}
+
+func (x *FileListHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileListHeader.ProtoReflect.Descriptor instead.
+func (*FileListHeader) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *FileListHeader) GetFull() bool {
+	if x != nil {
+		return x.Full
+	}
+	return false
+}
+
+func (x *FileListHeader) GetView() []byte {
+	if x != nil {
+		return x.View
+	}
+	return nil
+}
+
+func (x *FileListHeader) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *FileListHeader) GetShares() []*SharedFolder {
+	if x != nil {
+		return x.Shares
+	}
+	return nil
+}
+
+type SharedFolder struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SharedFolder) Reset() {
+	*x = SharedFolder{}
+	mi := &file_peer_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SharedFolder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SharedFolder) ProtoMessage() {}
+
+func (x *SharedFolder) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SharedFolder.ProtoReflect.Descriptor instead.
+func (*SharedFolder) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SharedFolder) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *SharedFolder) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+// FileListDir lists one folder's files (a snapshot) or what changed in it
+// (a delta). A folder may come in several frames.
+type FileListDir struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ShareId       uint64                 `protobuf:"varint,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`       // '/'-separated within the share, "" at its root
+	Files         []*FileEntry           `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`     // added or changed
+	Removed       []string               `protobuf:"bytes,4,rep,name=removed,proto3" json:"removed,omitempty"` // file names gone (deltas only)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileListDir) Reset() {
+	*x = FileListDir{}
+	mi := &file_peer_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileListDir) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileListDir) ProtoMessage() {}
+
+func (x *FileListDir) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileListDir.ProtoReflect.Descriptor instead.
+func (*FileListDir) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *FileListDir) GetShareId() uint64 {
+	if x != nil {
+		return x.ShareId
+	}
+	return 0
+}
+
+func (x *FileListDir) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileListDir) GetFiles() []*FileEntry {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *FileListDir) GetRemoved() []string {
+	if x != nil {
+		return x.Removed
+	}
+	return nil
+}
+
+type FileEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Mtime         int64                  `protobuf:"varint,3,opt,name=mtime,proto3" json:"mtime,omitempty"` // Unix seconds
+	RootHash      []byte                 `protobuf:"bytes,4,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileEntry) Reset() {
+	*x = FileEntry{}
+	mi := &file_peer_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileEntry) ProtoMessage() {}
+
+func (x *FileEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileEntry.ProtoReflect.Descriptor instead.
+func (*FileEntry) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *FileEntry) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FileEntry) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *FileEntry) GetMtime() int64 {
+	if x != nil {
+		return x.Mtime
+	}
+	return 0
+}
+
+func (x *FileEntry) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+type FileListEnd struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Files         uint64                 `protobuf:"varint,1,opt,name=files,proto3" json:"files,omitempty"` // FileEntry count sent, as a check
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileListEnd) Reset() {
+	*x = FileListEnd{}
+	mi := &file_peer_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileListEnd) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileListEnd) ProtoMessage() {}
+
+func (x *FileListEnd) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileListEnd.ProtoReflect.Descriptor instead.
+func (*FileListEnd) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *FileListEnd) GetFiles() uint64 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
 var File_peer_proto protoreflect.FileDescriptor
 
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xd2\x01\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xa6\x04\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
 	"\x04pong\x18\x03 \x01(\v2\x0f.relvia.v1.PongH\x00R\x04pong\x12A\n" +
-	"\x0eprofile_update\x18\x04 \x01(\v2\x18.relvia.v1.ProfileUpdateH\x00R\rprofileUpdateB\x05\n" +
-	"\x03msgJ\x04\b\x10\x10@\"\xe2\x01\n" +
+	"\x0eprofile_update\x18\x04 \x01(\v2\x18.relvia.v1.ProfileUpdateH\x00R\rprofileUpdate\x12E\n" +
+	"\x10file_list_update\x18\x10 \x01(\v2\x19.relvia.v1.FileListUpdateH\x00R\x0efileListUpdate\x12H\n" +
+	"\x11file_list_request\x18\x11 \x01(\v2\x1a.relvia.v1.FileListRequestH\x00R\x0ffileListRequest\x12E\n" +
+	"\x10file_list_header\x18\x12 \x01(\v2\x19.relvia.v1.FileListHeaderH\x00R\x0efileListHeader\x12<\n" +
+	"\rfile_list_dir\x18\x13 \x01(\v2\x16.relvia.v1.FileListDirH\x00R\vfileListDir\x12<\n" +
+	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEndB\x05\n" +
+	"\x03msgJ\x04\b\x15\x10@\"\xe2\x01\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
@@ -385,7 +883,33 @@ const file_peer_proto_rawDesc = "" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\"d\n" +
 	"\rProfileUpdate\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x120\n" +
-	"\taddresses\x18\x02 \x03(\v2\x12.relvia.v1.AddressR\taddressesB,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
+	"\taddresses\x18\x02 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"@\n" +
+	"\x0eFileListUpdate\x12\x12\n" +
+	"\x04view\x18\x01 \x01(\fR\x04view\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x04R\brevision\"L\n" +
+	"\x0fFileListRequest\x12\x12\n" +
+	"\x04view\x18\x01 \x01(\fR\x04view\x12%\n" +
+	"\x0esince_revision\x18\x02 \x01(\x04R\rsinceRevision\"\x85\x01\n" +
+	"\x0eFileListHeader\x12\x12\n" +
+	"\x04full\x18\x01 \x01(\bR\x04full\x12\x12\n" +
+	"\x04view\x18\x02 \x01(\fR\x04view\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x04R\brevision\x12/\n" +
+	"\x06shares\x18\x04 \x03(\v2\x17.relvia.v1.SharedFolderR\x06shares\"2\n" +
+	"\fSharedFolder\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\x82\x01\n" +
+	"\vFileListDir\x12\x19\n" +
+	"\bshare_id\x18\x01 \x01(\x04R\ashareId\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12*\n" +
+	"\x05files\x18\x03 \x03(\v2\x14.relvia.v1.FileEntryR\x05files\x12\x18\n" +
+	"\aremoved\x18\x04 \x03(\tR\aremoved\"f\n" +
+	"\tFileEntry\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x14\n" +
+	"\x05mtime\x18\x03 \x01(\x03R\x05mtime\x12\x1b\n" +
+	"\troot_hash\x18\x04 \x01(\fR\brootHash\"#\n" +
+	"\vFileListEnd\x12\x14\n" +
+	"\x05files\x18\x01 \x01(\x04R\x05filesB,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
 
 var (
 	file_peer_proto_rawDescOnce sync.Once
@@ -399,28 +923,42 @@ func file_peer_proto_rawDescGZIP() []byte {
 	return file_peer_proto_rawDescData
 }
 
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_peer_proto_goTypes = []any{
-	(*Envelope)(nil),      // 0: relvia.v1.Envelope
-	(*Hello)(nil),         // 1: relvia.v1.Hello
-	(*Ping)(nil),          // 2: relvia.v1.Ping
-	(*Pong)(nil),          // 3: relvia.v1.Pong
-	(*ProfileUpdate)(nil), // 4: relvia.v1.ProfileUpdate
-	(*Address)(nil),       // 5: relvia.v1.Address
+	(*Envelope)(nil),        // 0: relvia.v1.Envelope
+	(*Hello)(nil),           // 1: relvia.v1.Hello
+	(*Ping)(nil),            // 2: relvia.v1.Ping
+	(*Pong)(nil),            // 3: relvia.v1.Pong
+	(*ProfileUpdate)(nil),   // 4: relvia.v1.ProfileUpdate
+	(*FileListUpdate)(nil),  // 5: relvia.v1.FileListUpdate
+	(*FileListRequest)(nil), // 6: relvia.v1.FileListRequest
+	(*FileListHeader)(nil),  // 7: relvia.v1.FileListHeader
+	(*SharedFolder)(nil),    // 8: relvia.v1.SharedFolder
+	(*FileListDir)(nil),     // 9: relvia.v1.FileListDir
+	(*FileEntry)(nil),       // 10: relvia.v1.FileEntry
+	(*FileListEnd)(nil),     // 11: relvia.v1.FileListEnd
+	(*Address)(nil),         // 12: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
-	1, // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
-	2, // 1: relvia.v1.Envelope.ping:type_name -> relvia.v1.Ping
-	3, // 2: relvia.v1.Envelope.pong:type_name -> relvia.v1.Pong
-	4, // 3: relvia.v1.Envelope.profile_update:type_name -> relvia.v1.ProfileUpdate
-	5, // 4: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	5, // 5: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	5, // 6: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	1,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
+	2,  // 1: relvia.v1.Envelope.ping:type_name -> relvia.v1.Ping
+	3,  // 2: relvia.v1.Envelope.pong:type_name -> relvia.v1.Pong
+	4,  // 3: relvia.v1.Envelope.profile_update:type_name -> relvia.v1.ProfileUpdate
+	5,  // 4: relvia.v1.Envelope.file_list_update:type_name -> relvia.v1.FileListUpdate
+	6,  // 5: relvia.v1.Envelope.file_list_request:type_name -> relvia.v1.FileListRequest
+	7,  // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
+	9,  // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
+	11, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
+	12, // 9: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	12, // 10: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	12, // 11: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	8,  // 12: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	10, // 13: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -434,6 +972,11 @@ func file_peer_proto_init() {
 		(*Envelope_Ping)(nil),
 		(*Envelope_Pong)(nil),
 		(*Envelope_ProfileUpdate)(nil),
+		(*Envelope_FileListUpdate)(nil),
+		(*Envelope_FileListRequest)(nil),
+		(*Envelope_FileListHeader)(nil),
+		(*Envelope_FileListDir)(nil),
+		(*Envelope_FileListEnd)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -441,7 +984,7 @@ func file_peer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -61,6 +61,9 @@ const (
 	codeShutdown        quic.ApplicationErrorCode = 5
 )
 
+// streamRefused resets a stream nobody handles.
+const streamRefused quic.StreamErrorCode = 1
+
 var (
 	errDuplicate       = errors.New("duplicate connection")
 	errRequestRecorded = errors.New("waiting for them to accept your friend request")
@@ -92,6 +95,8 @@ const (
 	FriendsChanged                   // friends were added, removed or blocked
 	RequestsChanged                  // a friend request arrived or was handled
 	BlockedChanged                   // the deny list changed
+	SessionStarted                   // a friend connected (sent after FriendChanged)
+	SessionEnded                     // a friend's connection ended
 )
 
 // Event reports a change to the daemon (which forwards it to the GUI).
@@ -115,6 +120,14 @@ type Options struct {
 	// OnEvent is called (never with internal locks held) when something
 	// changes.
 	OnEvent func(Event)
+	// Features are added to Hello, telling friends what we support.
+	Features []string
+	// OnMessage receives control-stream messages the manager doesn't
+	// handle itself. It runs on the session's reader and must not block.
+	OnMessage func(peer identity.PeerID, env *pb.Envelope)
+	// OnStream serves a stream a friend opened, given its first frame. It
+	// owns the stream and runs on its own goroutine.
+	OnStream func(peer identity.PeerID, first *pb.Envelope, st *quic.Stream)
 }
 
 // FriendStatus is a friend with their live connection state.
@@ -364,6 +377,57 @@ func (m *Manager) broadcastProfile(sessions []*session) {
 	for _, s := range sessions {
 		go s.send(env)
 	}
+}
+
+// --- Messaging -------------------------------------------------------------
+
+// ErrOffline is returned when a friend has no live connection.
+var ErrOffline = errors.New("friend is not connected")
+
+func (m *Manager) session(id identity.PeerID) *session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if f, ok := m.friends[id]; ok {
+		return f.sess
+	}
+	return nil
+}
+
+// Send sends a message on a friend's control stream.
+func (m *Manager) Send(id identity.PeerID, env *pb.Envelope) error {
+	s := m.session(id)
+	if s == nil {
+		return ErrOffline
+	}
+	return s.send(env)
+}
+
+// OpenStream opens a new stream to a connected friend.
+func (m *Manager) OpenStream(ctx context.Context, id identity.PeerID) (*quic.Stream, error) {
+	s := m.session(id)
+	if s == nil {
+		return nil, ErrOffline
+	}
+	return s.conn.OpenStreamSync(ctx)
+}
+
+// HasFeature reports whether a connected friend announced a feature.
+func (m *Manager) HasFeature(id identity.PeerID, feature string) bool {
+	s := m.session(id)
+	return s != nil && slices.Contains(s.features, feature)
+}
+
+// Online lists the friends connected now.
+func (m *Manager) Online() []identity.PeerID {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []identity.PeerID
+	for id, f := range m.friends {
+		if f.sess != nil {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // --- Friend list -----------------------------------------------------------
@@ -677,6 +741,7 @@ func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
 		ProtocolVersion: ProtocolVersion,
 		DisplayName:     m.Name(),
 		Addresses:       identity.AddressesToProto(m.Addresses()),
+		Features:        m.opts.Features,
 	}
 	if a, err := identity.ParseAddress(addrString(conn.RemoteAddr())); err == nil {
 		h.ObservedAddress = a
@@ -820,7 +885,7 @@ func preferNew(newS, oldS *session) bool {
 // register turns an authenticated connection with a received Hello into
 // the friend's session. For incoming connections it sends our Hello reply.
 func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool) (*session, error) {
-	s := newSession(m, id, conn, st, outgoing)
+	s := newSession(m, id, conn, st, outgoing, h.Features)
 	name := identity.CleanName(h.DisplayName)
 	addrs := identity.AddressesFromProto(h.Addresses)
 
@@ -877,6 +942,7 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 		m.sessionEnded(s)
 	}()
 	m.emit(Event{Kind: FriendChanged, ID: id})
+	m.emit(Event{Kind: SessionStarted, ID: id})
 	return s, nil
 }
 
@@ -897,6 +963,7 @@ func (m *Manager) sessionEnded(s *session) {
 		_ = m.opts.Store.TouchFriend(m.ctx, s.peer, s.remoteAddr, time.Now().UTC())
 	}
 	m.emit(Event{Kind: FriendChanged, ID: s.peer})
+	m.emit(Event{Kind: SessionEnded, ID: s.peer})
 }
 
 func (m *Manager) sessionUpdated(s *session) {

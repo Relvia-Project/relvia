@@ -12,8 +12,14 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/proto"
 )
 
-// maxFrame bounds one control-stream message.
+// maxFrame bounds one message.
 const maxFrame = 1 << 20
+
+// WriteFrame sends one length-prefixed Envelope on any stream.
+func WriteFrame(w io.Writer, env *pb.Envelope) error { return writeFrame(w, env) }
+
+// ReadFrame reads one length-prefixed Envelope (at most 1 MiB).
+func ReadFrame(r io.Reader) (*pb.Envelope, error) { return readFrame(r) }
 
 // writeFrame sends one length-prefixed Envelope.
 func writeFrame(w io.Writer, env *pb.Envelope) error {

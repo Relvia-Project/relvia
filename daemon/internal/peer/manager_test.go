@@ -25,6 +25,7 @@ type node struct {
 	m      *Manager
 	events chan Event
 	listen string
+	extra  func(*Options) // extra options for start
 }
 
 func testLog() *slog.Logger {
@@ -35,13 +36,17 @@ func testLog() *slog.Logger {
 }
 
 func newNode(t *testing.T, name string, acceptRequests bool) *node {
+	return newNodeWith(t, name, acceptRequests, nil)
+}
+
+func newNodeWith(t *testing.T, name string, acceptRequests bool, extra func(*Options)) *node {
 	t.Helper()
 	dir := t.TempDir()
 	id, err := identity.LoadOrCreate(filepath.Join(dir, "identity-key.pem"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := &node{t: t, dir: dir, id: id, listen: "127.0.0.1:0"}
+	n := &node{t: t, dir: dir, id: id, listen: "127.0.0.1:0", extra: extra}
 	n.start(name, acceptRequests)
 	return n
 }
@@ -56,7 +61,7 @@ func (n *node) start(name string, acceptRequests bool) {
 	n.db = db
 	n.events = make(chan Event, 1024)
 	events := n.events
-	n.m = New(Options{
+	opts := Options{
 		Log:            testLog().With("node", name),
 		Identity:       n.id,
 		Store:          db,
@@ -69,7 +74,11 @@ func (n *node) start(name string, acceptRequests bool) {
 			default:
 			}
 		},
-	})
+	}
+	if n.extra != nil {
+		n.extra(&opts)
+	}
+	n.m = New(opts)
 	if err := n.m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

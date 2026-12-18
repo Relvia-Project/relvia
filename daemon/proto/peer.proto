@@ -16,10 +16,17 @@ message Envelope {
     Ping ping = 2;
     Pong pong = 3;
     ProfileUpdate profile_update = 4;
+
+    // 16-31: file lists.
+    FileListUpdate file_list_update = 16;
+    FileListRequest file_list_request = 17;
+    FileListHeader file_list_header = 18;
+    FileListDir file_list_dir = 19;
+    FileListEnd file_list_end = 20;
   }
-  // 16-31: file lists (Phase 3). 32-47: availability (Phase 5).
+  // 21-31: more file-list messages. 32-47: availability (Phase 5).
   // 48-63: reachability, introductions and relay (Phase 6).
-  reserved 16 to 63;
+  reserved 21 to 63;
 }
 
 // Hello is the first message each side sends on the control stream.
@@ -47,4 +54,62 @@ message Pong {
 message ProfileUpdate {
   string display_name = 1;
   repeated Address addresses = 2;
+}
+
+// --- File lists --------------------------------------------------------------
+//
+// Each side keeps a copy of each friend's file list. To fetch one, open a
+// new stream and send a FileListRequest frame; the reply is a zstd stream
+// of frames: one FileListHeader, any number of FileListDir, then
+// FileListEnd. A list is identified by its view: what the sender shares
+// with this receiver (which folders, under which names) and which index it
+// comes from. A request for a different view than the current one gets a
+// full snapshot; otherwise it gets the changes since the given revision.
+
+// FileListUpdate, on the control stream, says the sender's list for the
+// receiver changed. The receiver fetches the changes when it likes.
+message FileListUpdate {
+  bytes view = 1;
+  uint64 revision = 2;
+}
+
+// FileListRequest opens a file-list stream.
+message FileListRequest {
+  // The view and revision of the copy the requester has (empty: none).
+  bytes view = 1;
+  uint64 since_revision = 2;
+}
+
+message FileListHeader {
+  // full: replace the whole list; otherwise apply the changes that follow.
+  bool full = 1;
+  bytes view = 2;
+  uint64 revision = 3;
+  // The folders the receiver can see (always all of them).
+  repeated SharedFolder shares = 4;
+}
+
+message SharedFolder {
+  uint64 id = 1;
+  string name = 2;
+}
+
+// FileListDir lists one folder's files (a snapshot) or what changed in it
+// (a delta). A folder may come in several frames.
+message FileListDir {
+  uint64 share_id = 1;
+  string path = 2; // '/'-separated within the share, "" at its root
+  repeated FileEntry files = 3; // added or changed
+  repeated string removed = 4;  // file names gone (deltas only)
+}
+
+message FileEntry {
+  string name = 1;
+  uint64 size = 2;
+  int64 mtime = 3; // Unix seconds
+  bytes root_hash = 4;
+}
+
+message FileListEnd {
+  uint64 files = 1; // FileEntry count sent, as a check
 }

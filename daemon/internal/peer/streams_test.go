@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package peer
+
+import (
+	"context"
+	"io"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+// TestStreamsAndMessages covers the hooks other components build on:
+// features in Hello, extra streams and control-stream messages.
+func TestStreamsAndMessages(t *testing.T) {
+	got := make(chan *pb.Envelope, 1)
+	b := newNodeWith(t, "Bob", false, func(o *Options) {
+		o.Features = []string{"echo/1"}
+		o.OnStream = func(_ identity.PeerID, first *pb.Envelope, st *quic.Stream) {
+			// Echo the first frame back, then everything else.
+			defer st.Close()
+			if err := WriteFrame(st, first); err != nil {
+				return
+			}
+			io.Copy(st, st)
+		}
+		o.OnMessage = func(_ identity.PeerID, env *pb.Envelope) { got <- env }
+	})
+	a := newNode(t, "Alice", false)
+	if _, err := a.m.OpenStream(context.Background(), b.id.ID); err != ErrOffline {
+		t.Fatalf("stream while offline: %v", err)
+	}
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+	if !a.m.HasFeature(b.id.ID, "echo/1") || a.m.HasFeature(b.id.ID, "other") || b.m.HasFeature(a.id.ID, "echo/1") {
+		t.Fatal("features")
+	}
+	if on := a.m.Online(); len(on) != 1 || on[0] != b.id.ID {
+		t.Fatalf("online %v", on)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := a.m.OpenStream(ctx, b.id.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.Envelope{Msg: &pb.Envelope_FileListRequest{FileListRequest: &pb.FileListRequest{SinceRevision: 42}}}
+	if err := WriteFrame(st, req); err != nil {
+		t.Fatal(err)
+	}
+	st.Write([]byte("tail"))
+	st.Close()
+	st.SetReadDeadline(time.Now().Add(10 * time.Second))
+	echo, err := ReadFrame(st)
+	if err != nil || echo.GetFileListRequest().GetSinceRevision() != 42 {
+		t.Fatalf("echo %v %v", echo, err)
+	}
+	rest, err := io.ReadAll(st)
+	if err != nil || string(rest) != "tail" {
+		t.Fatalf("rest %q %v", rest, err)
+	}
+
+	upd := &pb.Envelope{Msg: &pb.Envelope_FileListUpdate{FileListUpdate: &pb.FileListUpdate{Revision: 7}}}
+	if err := a.m.Send(b.id.ID, upd); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case env := <-got:
+		if env.GetFileListUpdate().GetRevision() != 7 {
+			t.Fatalf("message %v", env)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("message not delivered")
+	}
+
+	// A stream to a peer without a handler is refused, not left hanging.
+	st2, err := b.m.OpenStream(ctx, a.id.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	WriteFrame(st2, req)
+	st2.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := ReadFrame(st2); err == nil {
+		t.Fatal("unhandled stream answered")
+	}
+
+	// Session events.
+	sawStart := false
+	for len(a.events) > 0 {
+		if ev := <-a.events; ev.Kind == SessionStarted && ev.ID == b.id.ID {
+			sawStart = true
+		}
+	}
+	if !sawStart {
+		t.Error("no SessionStarted event")
+	}
+	b.stop()
+	waitFor(t, "SessionEnded", 10*time.Second, func() bool {
+		for {
+			select {
+			case ev := <-a.events:
+				if ev.Kind == SessionEnded && ev.ID == b.id.ID {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	})
+}
