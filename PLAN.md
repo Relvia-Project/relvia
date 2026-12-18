@@ -752,6 +752,42 @@ Each phase ends with something runnable and tested.
 - GUI: Browse page, Search page.
 - **Exit**: search across several friends returns grouped, ranked results in < 50 ms on 500k
   entries; the "The Avengers" test cases and others pass in a ranking test suite.
+- **Status: done (2026-12-18).** Daemon: peer file-list messages and extra QUIC streams
+  (`filelist/1` Hello feature), store tables for friends' lists (migration 6),
+  `internal/search` (normalizer, tokenizer, in-memory index with a vellum FST for prefix and
+  typo matching, ranking, grouping), `internal/filelist` (serving, fetching, browse, search),
+  API `browse.list` / `search.query` / `filelist.changed` event, friends' `sharedFiles`,
+  `sharedBytes`, `listState`, `listError`, `listSyncedAt`, CLI `relvia browse` / `relvia
+  search` and a SHARED column in `relvia friends`. GUI: `FileListService`, `SearchModel`,
+  Search page (live, debounced; type, size, friend and online-only filters; identical files
+  grouped with their copies underneath; refreshes when lists change, keeping the selection),
+  Browse page (folder tree loaded lazily, folder contents, breadcrumb, works offline from
+  the last list received, opens at a search result's folder), Shared column and *Browse
+  Files* on the Friends page, Ctrl+F for Search (`tst_filelists`). Exit test
+  (`RELVIA_SEARCH_SPEED=1 go test ./internal/search -run Speed`): 500k synthetic entries
+  across 5 friends index in 1.8 s, and every benchmark query takes 1–18 ms except the
+  one-letter "s" (166k hits grouped into 131k results) at 43 ms. `TestRanking` covers
+  "The Avengers", years, episode codes, typos, prefixes, joined words, apostrophes,
+  folder-only matches and diacritics. Tests pass on Windows and Linux (Debian 13 / Qt 6.8,
+  daemon with `-race`).
+  Notes:
+  - Sync: the requester sends its view token (a hash of the visible share list) and last
+    revision; a changed view, a revision below the tombstone floor or a fresh friend gets a
+    full snapshot, otherwise a delta. Replies stream zstd-compressed frames per folder; the
+    receiver applies them in batches of 5000 and records the revision at the end, so an
+    interrupted snapshot is fetched in full again. Changes are announced on the control
+    stream, at most every 2 s.
+  - Only current friends see shares or keep stored lists: a removed friend's list is
+    deleted, also at startup. `shares.update` still accepts any valid ID in a share's friend
+    list.
+  - The search index holds friends' files only (not our own), is built from SQLite at
+    startup and kept in memory. Folders are not search results; a folder name match counts
+    at half weight.
+  - Ranking puts fewer unmatched words first, so for a one-word query short names can
+    outrank films (e.g. `avengers poster.jpg` above `The Avengers (2012).mkv`). There is no
+    preference by file type; worth revisiting with real lists.
+  - Downloading from Browse and Search, and double-click actions on files, come with
+    Phase 4. Ctrl+F jumps to the Search field instead of a separate toolbar search box.
 
 ### Phase 4 — Single-source transfers
 - Hash-list exchange and verification, chunk request streams, upload server, part files,
