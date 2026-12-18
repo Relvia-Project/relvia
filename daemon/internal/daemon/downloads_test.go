@@ -280,3 +280,35 @@ func TestSwarmEndToEnd(t *testing.T) {
 		t.Fatal("detail of an unknown download")
 	}
 }
+
+// TestAltLimits: the alternate limits and their schedule are kept across
+// restarts, and altActive follows the schedule.
+func TestAltLimits(t *testing.T) {
+	home := t.TempDir()
+	c, stop := startDaemonIn(t, home, "")
+	st := call[api.DownloadSettings](t, c, "downloads.getSettings", nil)
+	if st.Schedule.Enabled || st.Schedule.From != 9*60 || len(st.Schedule.Days) != 5 || st.AltActive {
+		t.Fatalf("defaults %+v", st)
+	}
+	up, down := int64(100<<10), int64(1<<20)
+	all := api.LimitSchedule{Enabled: true, From: 0, To: 0, Days: []int{0, 1, 2, 3, 4, 5, 6}}
+	st = call[api.DownloadSettings](t, c, "downloads.setSettings",
+		api.DownloadSettingsParams{AltUploadLimit: &up, AltDownloadLimit: &down, Schedule: &all})
+	if !st.AltActive || st.AltUploadLimit != up || st.AltDownloadLimit != down {
+		t.Fatalf("after set %+v", st)
+	}
+	bad := api.LimitSchedule{Enabled: true, From: 24 * 60, Days: []int{1}}
+	if err := c.Call(ctxT(t), "downloads.setSettings", api.DownloadSettingsParams{Schedule: &bad}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("bad schedule: %v", err)
+	}
+	stop()
+	c, _ = startDaemonIn(t, home, "")
+	st = call[api.DownloadSettings](t, c, "downloads.getSettings", nil)
+	if !st.AltActive || st.AltDownloadLimit != down || !st.Schedule.Enabled || len(st.Schedule.Days) != 7 {
+		t.Fatalf("after restart %+v", st)
+	}
+	none := api.LimitSchedule{Enabled: true, From: 0, To: 0, Days: []int{}}
+	if st = call[api.DownloadSettings](t, c, "downloads.setSettings", api.DownloadSettingsParams{Schedule: &none}); st.AltActive {
+		t.Fatalf("no days %+v", st)
+	}
+}

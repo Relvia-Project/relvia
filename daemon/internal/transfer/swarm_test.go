@@ -329,3 +329,33 @@ func TestSequentialPick(t *testing.T) {
 		t.Fatalf("sequential picked %d after the first half", i)
 	}
 }
+
+func TestSchedule(t *testing.T) {
+	at := func(day time.Weekday, hm int) time.Time {
+		// 2026-12-13 is a Sunday.
+		return time.Date(2026, 12, 13+int(day), hm/100, hm%100, 0, 0, time.Local)
+	}
+	weekdays := uint8(0b0111110)
+	for _, c := range []struct {
+		s    Schedule
+		t    time.Time
+		want bool
+	}{
+		{Schedule{From: 0, To: 0, Days: AllDays}, at(time.Monday, 1200), false}, // off
+		{Schedule{Enabled: true, From: 9 * 60, To: 17 * 60, Days: weekdays}, at(time.Monday, 900), true},
+		{Schedule{Enabled: true, From: 9 * 60, To: 17 * 60, Days: weekdays}, at(time.Monday, 1700), false},
+		{Schedule{Enabled: true, From: 9 * 60, To: 17 * 60, Days: weekdays}, at(time.Sunday, 1200), false},
+		// 22:00–07:00 on weekdays: Friday night into Saturday morning counts,
+		// Sunday night doesn't, Monday morning doesn't.
+		{Schedule{Enabled: true, From: 22 * 60, To: 7 * 60, Days: weekdays}, at(time.Friday, 2300), true},
+		{Schedule{Enabled: true, From: 22 * 60, To: 7 * 60, Days: weekdays}, at(time.Saturday, 630), true},
+		{Schedule{Enabled: true, From: 22 * 60, To: 7 * 60, Days: weekdays}, at(time.Sunday, 2300), false},
+		{Schedule{Enabled: true, From: 22 * 60, To: 7 * 60, Days: weekdays}, at(time.Monday, 630), false},
+		{Schedule{Enabled: true, From: 22 * 60, To: 7 * 60, Days: weekdays}, at(time.Tuesday, 1200), false},
+		{Schedule{Enabled: true, From: 60, To: 60, Days: 1 << time.Saturday}, at(time.Saturday, 0), true},
+	} {
+		if got := c.s.Active(c.t); got != c.want {
+			t.Errorf("%+v at %v: %v", c.s, c.t, got)
+		}
+	}
+}

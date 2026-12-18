@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 )
@@ -240,6 +242,10 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 		up := fs.String("up", "", "overall upload limit per second (e.g. 2M, 500K; 0 for none)")
 		down := fs.String("down", "", "overall download limit per second (0 for none)")
 		slots := fs.Int("slots", 0, "chunks sent at once, to all friends")
+		altUp := fs.String("alt-up", "", "alternate upload limit, used during the schedule")
+		altDown := fs.String("alt-down", "", "alternate download limit, used during the schedule")
+		sched := fs.String("schedule", "", `when the alternate limits apply: HH:MM-HH:MM, "always" or "off"`)
+		days := fs.String("days", "", "the schedule's days: all, weekdays, weekends, or a list like mon,wed,fri")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -268,7 +274,8 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 		for _, l := range []struct {
 			flag string
 			dst  **int64
-		}{{*up, &p.UploadLimit}, {*down, &p.DownloadLimit}} {
+		}{{*up, &p.UploadLimit}, {*down, &p.DownloadLimit}, {*altUp, &p.AltUploadLimit},
+			{*altDown, &p.AltDownloadLimit}} {
 			if l.flag != "" {
 				v, err := parseRate(l.flag)
 				if err != nil {
@@ -276,6 +283,17 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 				}
 				*l.dst, set = &v, true
 			}
+		}
+		if *sched != "" || *days != "" {
+			var cur api.DownloadSettings
+			if err := call(g, "downloads.getSettings", nil, &cur); err != nil {
+				return err
+			}
+			s := cur.Schedule
+			if err := parseSchedule(&s, *sched, *days); err != nil {
+				return err
+			}
+			p.Schedule, set = &s, true
 		}
 		var st api.DownloadSettings
 		method, params := "downloads.getSettings", any(nil)
@@ -302,9 +320,87 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 		fmt.Fprintf(tw, "Upload limit:\t%s\n", limitText(st.UploadLimit))
 		fmt.Fprintf(tw, "Download limit:\t%s\n", limitText(st.DownloadLimit))
 		fmt.Fprintf(tw, "Upload slots:\t%d\n", st.UploadSlots)
+		fmt.Fprintf(tw, "Alternate limits:\tup %s, down %s\n", limitText(st.AltUploadLimit),
+			limitText(st.AltDownloadLimit))
+		fmt.Fprintf(tw, "Schedule:\t%s\n", scheduleText(st.Schedule, st.AltActive))
 		return tw.Flush()
 	}
 	return fmt.Errorf("unknown downloads command %q", sub)
+}
+
+var dayNames = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+
+// parseSchedule applies --schedule and --days to s.
+func parseSchedule(s *api.LimitSchedule, when, days string) error {
+	switch strings.ToLower(strings.TrimSpace(when)) {
+	case "":
+	case "off":
+		s.Enabled = false
+	case "always":
+		s.Enabled, s.From, s.To = true, 0, 0
+	default:
+		from, to, ok := strings.Cut(when, "-")
+		var err error
+		if ok {
+			if s.From, err = parseClock(from); err == nil {
+				s.To, err = parseClock(to)
+			}
+		}
+		if !ok || err != nil {
+			return fmt.Errorf("--schedule: want HH:MM-HH:MM, always or off, not %q", when)
+		}
+		s.Enabled = true
+	}
+	switch strings.ToLower(strings.TrimSpace(days)) {
+	case "":
+	case "all":
+		s.Days = []int{0, 1, 2, 3, 4, 5, 6}
+	case "weekdays":
+		s.Days = []int{1, 2, 3, 4, 5}
+	case "weekends":
+		s.Days = []int{0, 6}
+	default:
+		s.Days = nil
+		for name := range strings.SplitSeq(strings.ToLower(days), ",") {
+			name = strings.TrimSpace(name)
+			i := slices.IndexFunc(dayNames, func(d string) bool { return len(name) >= 3 && strings.HasPrefix(name, d) })
+			if i < 0 {
+				return fmt.Errorf("--days: unknown day %q", name)
+			}
+			s.Days = append(s.Days, i)
+		}
+	}
+	return nil
+}
+
+func parseClock(s string) (int, error) {
+	t, err := time.Parse("15:04", strings.TrimSpace(s))
+	if err != nil {
+		return 0, err
+	}
+	return t.Hour()*60 + t.Minute(), nil
+}
+
+func scheduleText(s api.LimitSchedule, active bool) string {
+	if !s.Enabled {
+		return "off"
+	}
+	if len(s.Days) == 0 {
+		return "no days"
+	}
+	var days []string
+	for _, d := range s.Days {
+		days = append(days, dayNames[d])
+	}
+	when := fmt.Sprintf("%02d:%02d-%02d:%02d", s.From/60, s.From%60, s.To/60, s.To%60)
+	if s.From == s.To {
+		when = "all day"
+	}
+	out := when + " on " + strings.Join(days, ",")
+	if active {
+		out += " (in effect now)"
+	}
+	return out
 }
 
 // parseRate reads a speed limit: bytes per second with an optional K, M

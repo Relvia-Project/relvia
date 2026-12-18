@@ -179,7 +179,7 @@ func Run(ctx context.Context, opts Options) error {
 	dl.sh, dl.fl = sh, fl
 	dl.transferSettings = ts
 	dl.limits = transfer.NewLimits()
-	dl.limits.SetOverall(ts.uploadLimit, ts.downloadLimit)
+	dl.applyLimits(time.Now())
 	dl.up = transfer.NewUploader(ctx, transfer.UploaderOptions{
 		Log:     opts.Log.With("component", "upload"),
 		Store:   db,
@@ -251,6 +251,7 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("downloads: %w", err)
 	}
 	go dl.progressLoop(ctx)
+	go dl.scheduleLoop(ctx)
 	opts.Log.Info("relviad started",
 		"version", buildinfo.Version, "pid", os.Getpid(),
 		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir,

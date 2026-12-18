@@ -5,6 +5,7 @@ package transfer
 import (
 	"context"
 	"sync"
+	"time"
 
 	"golang.org/x/time/rate"
 
@@ -118,4 +119,40 @@ func (l *Limits) wait(ctx context.Context, p identity.PeerID, upload bool, n int
 		}
 	}
 	return overall.WaitN(ctx, n)
+}
+
+// Schedule says when the alternate speed limits apply: from From to To
+// (minutes after midnight, local time) on Days. A window that ends before
+// it starts runs past midnight and belongs to the day it starts on; From ==
+// To means all day.
+type Schedule struct {
+	Enabled  bool
+	From, To int
+	Days     uint8 // bit 1<<time.Weekday for each day
+}
+
+// AllDays is every day of the week, as Schedule.Days.
+const AllDays uint8 = 0x7f
+
+// Valid reports whether the times are within a day.
+func (s Schedule) Valid() bool {
+	return s.From >= 0 && s.From < 24*60 && s.To >= 0 && s.To < 24*60 && s.Days <= AllDays
+}
+
+func (s Schedule) on(d time.Weekday) bool { return s.Days&(1<<d) != 0 }
+
+// Active reports whether the alternate limits apply at t.
+func (s Schedule) Active(t time.Time) bool {
+	if !s.Enabled {
+		return false
+	}
+	m, d := t.Hour()*60+t.Minute(), t.Weekday()
+	switch {
+	case s.From == s.To:
+		return s.on(d)
+	case s.From < s.To:
+		return s.on(d) && m >= s.From && m < s.To
+	default:
+		return (s.on(d) && m >= s.From) || (s.on((d+6)%7) && m < s.To)
+	}
 }

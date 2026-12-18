@@ -34,6 +34,9 @@ const (
 	settingUploadLimit    = "transfers.uploadLimit"
 	settingDownloadLimit  = "transfers.downloadLimit"
 	settingUploadSlots    = "transfers.uploadSlots"
+	settingAltUpload      = "transfers.altUploadLimit"
+	settingAltDownload    = "transfers.altDownloadLimit"
+	settingSchedule       = "transfers.schedule"
 
 	// detailCells is the default chunk map size of downloads.detail.
 	detailCells = 1024
@@ -62,16 +65,44 @@ type downloads struct {
 	mu sync.Mutex
 	transferSettings
 	shareError string
+	altActive  bool // the alternate limits apply now
 }
 
 // transferSettings are the settings kept in the database.
 type transferSettings struct {
-	dir           string
-	share         bool
-	maxActive     int
-	uploadLimit   int64
-	downloadLimit int64
-	uploadSlots   int
+	dir            string
+	share          bool
+	maxActive      int
+	uploadLimit    int64
+	downloadLimit  int64
+	uploadSlots    int
+	altUp, altDown int64
+	schedule       transfer.Schedule
+}
+
+// scheduleToAPI and scheduleFromAPI convert the alternate limits' schedule.
+func scheduleToAPI(s transfer.Schedule) api.LimitSchedule {
+	out := api.LimitSchedule{Enabled: s.Enabled, From: s.From, To: s.To, Days: []int{}}
+	for d := range 7 {
+		if s.Days&(1<<d) != 0 {
+			out.Days = append(out.Days, d)
+		}
+	}
+	return out
+}
+
+func scheduleFromAPI(a api.LimitSchedule) (transfer.Schedule, error) {
+	s := transfer.Schedule{Enabled: a.Enabled, From: a.From, To: a.To}
+	for _, d := range a.Days {
+		if d < 0 || d > 6 {
+			return s, control.InvalidParams("days are 0 (Sunday) to 6 (Saturday)")
+		}
+		s.Days |= 1 << d
+	}
+	if !s.Valid() {
+		return s, control.InvalidParams("from and to are minutes after midnight, 0 to 1439")
+	}
+	return s, nil
 }
 
 // intSetting reads a stored number, keeping def if it's unset or invalid.
@@ -106,7 +137,58 @@ func loadDownloadSettings(ctx context.Context, db *store.Store, cfg config.Trans
 		return out, err
 	}
 	out.uploadSlots = int(max(slots, 1))
+	if out.altUp, err = intSetting(ctx, db, settingAltUpload, 0); err != nil {
+		return out, err
+	}
+	if out.altDown, err = intSetting(ctx, db, settingAltDownload, 0); err != nil {
+		return out, err
+	}
+	// Default: weekdays 9:00 to 17:00, off.
+	out.schedule = transfer.Schedule{From: 9 * 60, To: 17 * 60, Days: 0b0111110}
+	if v, ok, err := db.Setting(ctx, settingSchedule); err != nil {
+		return out, err
+	} else if ok {
+		var a api.LimitSchedule
+		if json.Unmarshal([]byte(v), &a) == nil {
+			if s, err := scheduleFromAPI(a); err == nil {
+				out.schedule = s
+			}
+		}
+	}
 	return out, nil
+}
+
+// applyLimits sets the overall limits, normal or alternate as the schedule
+// says now. It reports whether that choice changed.
+func (d *downloads) applyLimits(now time.Time) bool {
+	d.mu.Lock()
+	alt := d.schedule.Active(now)
+	changed := alt != d.altActive
+	d.altActive = alt
+	up, down := d.uploadLimit, d.downloadLimit
+	if alt {
+		up, down = d.altUp, d.altDown
+	}
+	d.mu.Unlock()
+	d.limits.SetOverall(up, down)
+	return changed
+}
+
+// scheduleLoop switches between the normal and alternate limits.
+func (d *downloads) scheduleLoop(ctx context.Context) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			if d.applyLimits(now) {
+				d.log.Info("speed limits changed", "alternate", d.settings().AltActive)
+				d.srv.Broadcast("download.settingsChanged", d.settings())
+			}
+		}
+	}
 }
 
 func loadDownloadDir(ctx context.Context, db *store.Store, cfg config.TransfersConfig) (dir string, share bool, maxActive int, err error) {
@@ -207,7 +289,9 @@ func (d *downloads) ensureShare(ctx context.Context, applyVisibility bool) {
 func (d *downloads) settings() api.DownloadSettings {
 	d.mu.Lock()
 	out := api.DownloadSettings{Dir: d.dir, ShareDownloads: d.share, MaxActive: d.maxActive, ShareError: d.shareError,
-		UploadLimit: d.uploadLimit, DownloadLimit: d.downloadLimit, UploadSlots: d.uploadSlots}
+		UploadLimit: d.uploadLimit, DownloadLimit: d.downloadLimit, UploadSlots: d.uploadSlots,
+		AltUploadLimit: d.altUp, AltDownloadLimit: d.altDown, Schedule: scheduleToAPI(d.schedule),
+		AltActive: d.altActive}
 	d.mu.Unlock()
 	if sh, ok := d.sh.containing(out.Dir); ok {
 		out.ShareID, out.SharePath = sh.ID, sh.Path
@@ -241,8 +325,20 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 	if req.UploadSlots != nil && (*req.UploadSlots < 1 || *req.UploadSlots > 256) {
 		return nil, control.InvalidParams("uploadSlots must be between 1 and 256")
 	}
-	if (req.UploadLimit != nil && *req.UploadLimit < 0) || (req.DownloadLimit != nil && *req.DownloadLimit < 0) {
-		return nil, control.InvalidParams("speed limits can't be negative")
+	for _, l := range []*int64{req.UploadLimit, req.DownloadLimit, req.AltUploadLimit, req.AltDownloadLimit} {
+		if l != nil && *l < 0 {
+			return nil, control.InvalidParams("speed limits can't be negative")
+		}
+	}
+	var sched transfer.Schedule
+	if req.Schedule != nil {
+		if sched, err = scheduleFromAPI(*req.Schedule); err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(scheduleToAPI(sched))
+		if err := d.db.SetSetting(ctx, settingSchedule, string(b)); err != nil {
+			return nil, err
+		}
 	}
 	if req.Dir != nil {
 		if err := d.db.SetSetting(ctx, settingDownloadDir, dir); err != nil {
@@ -254,7 +350,8 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 			return nil, err
 		}
 	}
-	nums := map[string]*int64{settingUploadLimit: req.UploadLimit, settingDownloadLimit: req.DownloadLimit}
+	nums := map[string]*int64{settingUploadLimit: req.UploadLimit, settingDownloadLimit: req.DownloadLimit,
+		settingAltUpload: req.AltUploadLimit, settingAltDownload: req.AltDownloadLimit}
 	if req.MaxActive != nil {
 		nums[settingMaxActive] = new(int64(*req.MaxActive))
 	}
@@ -287,10 +384,19 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 	if req.UploadSlots != nil {
 		d.uploadSlots = *req.UploadSlots
 	}
+	if req.AltUploadLimit != nil {
+		d.altUp = *req.AltUploadLimit
+	}
+	if req.AltDownloadLimit != nil {
+		d.altDown = *req.AltDownloadLimit
+	}
+	if req.Schedule != nil {
+		d.schedule = sched
+	}
 	cur := d.transferSettings
 	d.mu.Unlock()
 	d.m.SetMaxActive(cur.maxActive)
-	d.limits.SetOverall(cur.uploadLimit, cur.downloadLimit)
+	d.applyLimits(time.Now())
 	d.up.SetSlots(cur.uploadSlots)
 	if req.Dir != nil || req.ShareDownloads != nil {
 		d.ensureShare(ctx, true)

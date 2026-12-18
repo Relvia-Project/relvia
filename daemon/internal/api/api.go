@@ -621,6 +621,23 @@ type DownloadSettings struct {
 	DownloadLimit int64 `json:"downloadLimit"`
 	// UploadSlots is how many chunks are sent at once, to all friends.
 	UploadSlots int `json:"uploadSlots"`
+	// Alternate limits, used instead of the ones above while Schedule
+	// says so (AltActive: now).
+	AltUploadLimit   int64         `json:"altUploadLimit"`
+	AltDownloadLimit int64         `json:"altDownloadLimit"`
+	Schedule         LimitSchedule `json:"schedule"`
+	AltActive        bool          `json:"altActive"`
+}
+
+// LimitSchedule says when the alternate speed limits apply, in the
+// daemon's local time: from From to To (minutes after midnight) on Days
+// (0 = Sunday … 6 = Saturday). A window ending before it starts runs past
+// midnight, from the days listed; From == To means all day.
+type LimitSchedule struct {
+	Enabled bool  `json:"enabled"`
+	From    int   `json:"from"`
+	To      int   `json:"to"`
+	Days    []int `json:"days"`
 }
 
 // DownloadSettingsParams is the request of downloads.setSettings.
@@ -631,6 +648,10 @@ type DownloadSettingsParams struct {
 	UploadLimit    *int64  `json:"uploadLimit,omitempty"`
 	DownloadLimit  *int64  `json:"downloadLimit,omitempty"`
 	UploadSlots    *int    `json:"uploadSlots,omitempty"`
+
+	AltUploadLimit   *int64         `json:"altUploadLimit,omitempty"`
+	AltDownloadLimit *int64         `json:"altDownloadLimit,omitempty"`
+	Schedule         *LimitSchedule `json:"schedule,omitempty"`
 }
 
 // DownloadDetailParams is the request of downloads.detail.

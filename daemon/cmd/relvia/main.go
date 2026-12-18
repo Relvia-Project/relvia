@@ -70,9 +70,11 @@ Commands:
   downloads clear               remove finished downloads from the list
   downloads show ID             show a download's sources and chunk map
   downloads settings [--dir D] [--share on|off] [--max N] [--up RATE]
-                     [--down RATE] [--slots N]  show or change the download
-                                folder, how many run at once, overall speed
-                                limits and upload slots
+                     [--down RATE] [--slots N] [--alt-up RATE] [--alt-down RATE]
+                     [--schedule HH:MM-HH:MM|always|off] [--days DAYS]
+                                show or change the download folder, how many
+                                run at once, overall speed limits, upload slots
+                                and when the alternate limits apply
   uploads                       list what friends are downloading from you
   net [status]                  show how reachable you are and why (--json)
   net check                     ask a friend to test your port again
