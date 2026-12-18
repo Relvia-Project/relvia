@@ -1,0 +1,29 @@
+# Go
+/daemon/bin/
+/daemon/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Qt / CMake
+/gui/build/
+/build/
+CMakeUserPresets.json
+CMakeLists.txt.user*
+*.autosave
+compile_commands.json
+
+# Packaging output
+/packaging/out/
+
+# Local runtime data (test daemons, dev data dirs)
+/.relvia-dev/
+*.part
+
+# IDEs / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

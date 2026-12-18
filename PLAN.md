@@ -1,0 +1,759 @@
+# Relvia — Implementation Plan
+
+Relvia is a friend-to-friend (F2F) file sharing application for small, trusted groups. It takes
+the file-transfer side of RetroShare (trusted friends, encrypted links, browse and search friends'
+shares, multi-source downloads) and leaves out chat, forums and the rest.
+
+This document covers architecture, technology choices, protocol design, and a phased build order.
+Sections marked **(added)** are features beyond the original brief that a usable app of this kind
+needs.
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+- Encrypted, mutually authenticated connections between friends only. Strangers get nothing.
+- Friend codes: a copy-pasteable string carrying identity (public key) and how to reach the
+  owner (addresses).
+- Add and remove friends; removal revokes access immediately.
+- Multi-threaded indexing and chunk hashing of shared folders, cached so restarts are cheap.
+- Fuzzy filename search across every friend's shares.
+- Multi-source downloads: identical files (same content hash) on several friends download from all
+  of them at once.
+- Split design: a headless **daemon** that does all the work and a native **desktop GUI** that
+  controls it.
+- **Remote control**: the daemon can run headless on another machine (e.g. a NAS) and be
+  controlled securely from a desktop GUI over the network. The GUI can map remote paths to local
+  mount points to open and browse files.
+- **GUI-only installs**: the GUI can be installed and used on its own, with no daemon installed
+  or running on that machine, purely as a controller for remote daemons.
+- Windows and Linux are both first-class platforms. The daemon also targets common NAS
+  platforms (Linux amd64/arm64, Docker).
+
+**Non-goals (for v1)**
+- Chat, forums, channels, mail, or any other social feature.
+- Anonymous routing or friends-of-friends file search (RetroShare's "turtle" routing). This could be
+  added later, but it makes privacy reasoning much harder.
+- Public/open networks, trackers, or DHT discovery of strangers.
+- Mobile clients and macOS. The design does not rule out macOS, but it won't be tested.
+
+---
+
+## 2. Technology choices
+
+### Daemon: Go
+Go fits this problem well. Syncthing, written in Go, has already solved most of the same
+problems (key-pinned TLS, block hashing, QUIC, NAT traversal, large-tree indexing). Building
+without cgo produces one static binary per OS/architecture, so the daemon runs on almost any NAS
+(Synology, QNAP, TrueNAS, Unraid, plain Linux) as well as Windows and Linux desktops. Hashing
+is about 10–30% slower than in Rust, but disk throughput is the bottleneck in practice. Tests
+run with `-race` to make up for the weaker compile-time concurrency checks.
+
+| Concern | Choice | Why |
+|---|---|---|
+| Toolchain | Go 1.23+, **`CGO_ENABLED=0`** | Trivial cross-compilation (windows/amd64, linux/amd64, linux/arm64, linux/arm). |
+| Transport | **QUIC** via `quic-go` (TLS 1.3 from `crypto/tls`) | Encryption and authentication built in. Many independent streams over one connection suit parallel chunk requests with no head-of-line blocking. Runs over UDP, so NAT hole punching is possible (with TCP that is much harder). Mature; used by Syncthing and Caddy. |
+| Identity | Ed25519 (`crypto/ed25519`), self-signed X.509 cert per identity (`crypto/x509`) | Standard library only. The public key *is* the identity. TLS certs are just a carrier for it, and a custom `VerifyPeerCertificate` pins peer keys (the same model as Syncthing). |
+| Hashing | `github.com/zeebo/blake3` | BLAKE3 with SIMD assembly. Fast, and safe to use for content addressing. |
+| Parallel hashing | Goroutine worker pools, one pool per volume with its own concurrency limit | Uses every core on SSDs without thrashing spinning disks. |
+| Storage | SQLite via `modernc.org/sqlite` (pure Go, WAL mode) | Index cache, friend list, friends' file lists, download state. No C compiler needed, so cross-compilation stays trivial. |
+| Search index | In-memory token index + `github.com/blevesearch/vellum` FST (prefix and Levenshtein automata) | Fast fuzzy search over hundreds of thousands of names. |
+| FS watching | `github.com/fsnotify/fsnotify` | Picks up changes to shares incrementally. A periodic rescan backs it up (network drives and NAS volumes often miss events). |
+| Port mapping | `github.com/huin/goupnp` (UPnP-IGD), NAT-PMP/PCP client | Opens the listen port automatically on home routers. |
+| Wire encoding | Protobuf via `google.golang.org/protobuf` | Friends will run mixed versions, and protobuf lets old and new clients talk to each other without breaking. |
+| Compression | `github.com/klauspost/compress/zstd` | File-list transfers. |
+| Rate limiting | `golang.org/x/time/rate` token buckets | Global and per-friend bandwidth caps. |
+| Config | TOML (`github.com/BurntSushi/toml` or `pelletier/go-toml/v2`) | Human-editable, which matters for headless NAS setup. |
+| Logging | `log/slog` + rotating file writer (`lumberjack`) | Structured logs; the GUI can show a log tail. |
+| Windows service | `golang.org/x/sys/windows/svc` | Optional run-as-service on Windows. |
+
+### Frontend: C++20 + Qt 6 Widgets
+The requirement is that it looks like a *proper desktop application*. That rules out
+Electron, Tauri and other webview shells. The candidates were:
+
+- **Qt 6 Widgets (chosen).** Real native widgets: the `windows11` style on Windows (Qt 6.7+) and
+  Breeze/Fusion following the system theme on Linux. It has a mature Model/View framework, which
+  is exactly what large sortable tables (search results, transfers, file trees) need. System tray,
+  notifications and dark mode (Qt 6.5+ `colorScheme`) are built in. `QLocalSocket` speaks Windows
+  named pipes and Unix domain sockets natively, which is the daemon IPC channel. LGPL, so
+  dynamically linked distribution is fine.
+- Qt Quick/QML: more flexible visually, but tends toward "custom app look", and its table
+  and tree support is weaker than Widgets.
+- Avalonia, Slint, egui, iced: these draw their own widgets, so they don't look native on either
+  OS, and their data-heavy table and tree views are less mature.
+
+The build uses CMake. Target Qt 6.8 LTS.
+
+### Daemon ↔ GUI control API
+**JSON-RPC 2.0, newline-delimited.** It uses the same protocol on two transports:
+
+1. **Local**: for a GUI on the same machine.
+   - Windows: named pipe `\\.\pipe\relvia-<username>`, with its ACL restricted to the current
+     user.
+   - Linux: `$XDG_RUNTIME_DIR/relvia/daemon.sock`, mode `0600`.
+   - Needs no further authentication. Being able to open the socket proves you are that user.
+2. **Remote**: for a GUI on another machine, e.g. a desktop controlling a NAS. See §2a. TCP
+   with TLS 1.3, off by default, on a configurable port (default 47531).
+
+- Request/response for commands. Server-pushed notifications for events such as transfer progress,
+  friend status and hashing progress. The GUI subscribes to topics so it doesn't drown in
+  progress spam; progress is batched at about 4 Hz, which also keeps remote links light.
+- It is human-debuggable, and the `relvia` CLI drives the daemon over the same API for scripting,
+  headless setup and testing.
+- **Design rule:** the API never assumes the GUI and daemon share a filesystem. Every path in the
+  API is a *daemon-side* path. Folder pickers browse the daemon's filesystem through the API,
+  and the GUI translates paths to local ones only through path mappings (§9a).
+
+### 2a. Remote control (headless daemon, e.g. on a NAS)
+- **Enabling it:** `relvia remote enable [--listen 0.0.0.0:47531]` or the config file. Disabled
+  by default; the daemon logs a warning if it listens on a non-private address.
+- **Pairing (no passwords on the wire):**
+  1. On the daemon host, run `relvia pair`, or use a GUI that is already paired or local. It
+     prints a short one-time **pairing code** (e.g. `7KQ2-MD4X-9HFA`), valid for 10 minutes and
+     single use.
+  2. In the desktop GUI choose *Connect to remote daemon* and enter host, port and pairing code.
+  3. The GUI generates its own Ed25519 **controller key** (one per GUI install) and opens a
+     TLS connection presenting it. **Both sides** prove they know the pairing code by
+     exchanging HMAC-SHA256(code, TLS exporter value from `ExportKeyingMaterial`). The proof is
+     bound to that exact TLS session, so a man-in-the-middle can't relay it. The code carries
+     ~60 bits of entropy, is single use and expires, so offline guessing isn't practical. Once
+     both proofs check out, the GUI's public key is registered.
+  4. The daemon adds the controller key to its **authorized controllers** list. The GUI pins
+     the daemon's certificate fingerprint. From then on, both sides authenticate with mutual
+     TLS using pinned keys, exactly like friend connections but on a separate port and trust
+     list. **Friends can never use the control API, and controllers are never peers.**
+- **Management:** the daemon lists paired controllers (name, last seen, address). Any controller
+  can be revoked from the GUI or with `relvia controllers revoke <id>`. Revoking one cuts its
+  connection immediately.
+- **Fully headless operation:** the daemon needs no GUI ever. First-run setup (display name,
+  shares, ports, limits) can be done with the CLI, the config file, or from a paired GUI.
+- **Access from outside the LAN:** supported (it's just TLS + pinned keys), but the docs
+  recommend a VPN (WireGuard / Tailscale) over exposing the control port to the internet.
+- **(later, optional) Fetch to this computer:** stream a completed file from the remote
+  daemon to the GUI machine over the control connection, for when no mount is available.
+
+---
+
+## 3. Repository layout
+
+```
+relvia/
+├── PLAN.md
+├── daemon/                      Go module
+│   ├── cmd/
+│   │   ├── relviad/             daemon binary: wiring, config, service integration
+│   │   └── relvia/              CLI: status, pair, controllers, shares, friends, …
+│   ├── proto/                   .proto definitions (peer wire) + generated Go code
+│   ├── internal/
+│   │   ├── identity/            keys, certs, friend codes, fingerprints
+│   │   ├── store/               SQLite schema, migrations, repositories
+│   │   ├── index/               share scanning, hashing, watcher, local index
+│   │   ├── search/              normalization, tokenizer, fuzzy index
+│   │   ├── peer/                QUIC endpoint, peer sessions, NAT traversal, address book
+│   │   ├── transfer/            download scheduler, upload server, rate limiting, part files
+│   │   ├── control/             JSON-RPC server, local + remote transports, pairing, API types
+│   │   └── config/              config file, data dirs, platform specifics
+│   └── test/                    multi-daemon integration tests
+├── gui/                         Qt 6 / CMake project
+│   ├── src/
+│   │   ├── client/              DaemonClient (QLocalSocket / QSslSocket + JSON-RPC),
+│   │   │                        connection profiles, pairing, path mapping
+│   │   ├── models/              QAbstractItemModel subclasses
+│   │   ├── views/               main window, pages, dialogs, delegates
+│   │   └── main.cpp
+│   └── resources/               icons, .qrc, translations
+├── packaging/                   Inno Setup / WiX, AppImage, .deb, Flatpak, systemd unit,
+│                                Dockerfile, NAS notes
+└── .github/workflows/           CI: build + test on windows-latest and ubuntu-latest
+```
+
+---
+
+## 4. Identity, trust and friend codes
+
+### Identity
+- On first run the daemon generates an Ed25519 keypair. This is the node's permanent identity.
+- **Peer ID** = BLAKE3(public key), shown as a short fingerprint, e.g. `RLV-7QK4-M2XD-9HFA`, for
+  checking out of band ("read me your fingerprint").
+- The private key is stored in the data directory with restrictive permissions (0600 on Linux,
+  user-only ACL on Windows). **(added)** It can be exported and imported for backup or migration,
+  optionally protected with a passphrase.
+- Display name: user-chosen, informational only, never used for trust decisions.
+
+### Friend code
+```
+relvia1:<base32 (Crockford, lowercase) of a protobuf FriendCode>
+FriendCode {
+  version, public_key (32B), display_name,
+  addresses: [ "203.0.113.5:47530", "[2001:db8::5]:47530", "myhost.ddns.net:47530" ],
+  created_at,
+  signature (Ed25519 over all of the above)
+}
+```
+- Holds the public key **and** connection hints: several addresses, IPv4, IPv6, and
+  **(added)** DNS hostnames for dynamic-IP users with DDNS.
+- The code is signed, so typos and truncation are caught and the addresses provably come from the key
+  holder. Expected length is about 150–250 characters, so it fits in any chat app.
+- The code is **not secret**. Trust comes from receiving it through a channel you trust (e.g. a
+  message from your friend). The UI says so and shows the fingerprint for optional verification.
+- The UI builds codes automatically from detected local, UPnP-mapped and observed-external
+  addresses. The user can add manual addresses or a hostname.
+
+### Trust model
+- A connection is accepted only if the peer's public key is in the trust store (both directions).
+- **Mutual add** is the baseline: each side adds the other's code.
+- **(added) Friend requests:** if A adds B's code and connects, B (if the setting allows it)
+  sees a pending request showing A's name and fingerprint and can accept with one click. Then the
+  code only has to travel one way. Default on, with rate limiting. B can turn it off or block a
+  key so its requests are silently dropped.
+- **Remove friend:** delete the key from the trust store, close any live connection immediately,
+  cancel queued uploads to them, drop them as a source from active downloads, and purge their
+  cached file list. Their future handshakes fail. **(added)** "Block" also keeps the key on a
+  deny list so it can't come back as a friend request.
+- **(added) Per-friend share permissions:** each shared folder is visible to "all friends" or to
+  a chosen set. Enforced on the server side. Friends never see folders they can't access, not even
+  as names.
+
+---
+
+## 5. Networking
+
+### Transport
+- One UDP listen port (default 47530, configurable) hosting a `quic-go` listener/transport, used for both
+  outgoing and incoming connections. Using the same socket for both is what makes hole punching
+  work.
+- TLS 1.3, client and server certificates both required, and a custom `VerifyPeerCertificate` hook that
+  accepts exactly the self-signed certs whose key is in the trust store (plus pending requests, if
+  enabled; those are restricted to a "request" handshake only).
+- ALPN `relvia/1` for protocol versioning. The `Hello` message carries a feature list, so new
+  capabilities can be negotiated without bumping ALPN.
+- If both sides connect at once, keep the connection dialed by the peer with the higher Peer ID.
+
+### Streams on one connection
+- **Control stream** (one, bidirectional, long-lived): length-prefixed protobuf messages for hello,
+  address updates, file-list sync, availability ("have") updates, pings, and introductions.
+- **Data streams** (one per chunk request, bidirectional): request header out, raw chunk bytes
+  back. QUIC flow control and per-stream cancellation handle backpressure and aborts for free.
+
+### Reachability and NAT traversal
+This is the hardest real-world problem for F2F apps and gets its own phase. Approaches in order
+of preference:
+
+1. **Direct**: public IP, IPv6, a manually forwarded port, or the same LAN.
+2. **(added) Automatic port mapping**: UPnP-IGD, then NAT-PMP/PCP on startup. The mapping is
+   renewed and the external address reported in the GUI.
+3. **(added) LAN discovery**: friends on the same network find each other via a UDP multicast
+   beacon carrying only a key hash, so no strangers learn anything useful.
+4. **(added) Address gossip**: connected friends tell each other "this is the address I see you
+   at" (a cheap STUN equivalent) and push `AddressUpdate`s when their IP changes. A friend code
+   only needs to work once; after that, addresses update automatically.
+5. **(added) Introductions through a mutual friend**: if A can't reach C but both are connected to
+   B, A asks B to introduce. B forwards A's addresses to C. C (which must already trust A)
+   decides whether to reply, and both sides send simultaneous QUIC handshakes to each other (UDP
+   hole punch). C controls whether its address is exposed; B never tells anyone anything the
+   target didn't agree to.
+6. **(added, later) Relay through a mutual friend**: for symmetric NAT or CGNAT, where hole punching
+   fails. B relays an opaque stream. The A↔C session is still end-to-end encrypted (an inner TLS
+   session over the relayed stream), so B learns nothing. Opt-in per user, bandwidth-capped.
+
+Reconnect logic: exponential backoff per friend address, with backoff reset when the network
+changes (new local address, wake from sleep) and when we learn a new address via gossip.
+
+---
+
+## 6. Indexing and hashing
+
+### Content addressing
+- **Chunk size: 1 MiB** (fixed, recorded in the protocol so it can change later).
+- Each chunk gets a BLAKE3 hash. The **file root hash** = BLAKE3(size ‖ concatenated chunk
+  hashes). Files are identified by `(root_hash, size)`. Two friends with byte-identical files share
+  an ID whatever the filename, which is what makes multi-source work.
+- Downloaders fetch the chunk-hash list from any source and check it against the root hash, so a
+  malicious peer can't send a bad list. Every chunk is checked on arrival.
+- Hash-list overhead is 32 bytes per MiB (~1.6 MB for a 50 GB file). Acceptable.
+
+### Scanner pipeline
+1. **Walk** shared roots (`filepath.WalkDir`). Symlinks are not followed by default (prevents loops
+   and escaping the share). Configurable ignore patterns; hidden, system and temporary files are
+   skipped by default, as are Relvia's own `.part` files.
+2. **Diff** against the SQLite cache by (path, size, mtime, file ID/inode). Unchanged files keep
+   their cached hashes, so restarts only touch what changed.
+3. **Hash** changed or new files on per-volume goroutine worker pools:
+   - Parallelism across files, plus chunk-level parallelism *within* large files (memory-mapped
+     reads or positioned reads with large buffers).
+   - **Per-volume concurrency limits**: SSDs get N threads; spinning disks or network drives
+     get 1–2 to avoid seek thrashing. Detected where possible, overridable per share.
+   - Low-priority I/O and CPU (background priority on Windows, `ioprio`/nice on Linux) so hashing
+     doesn't make the machine sluggish. Pausable.
+   - A file that changes while being hashed (mtime/size changed between start and end) is requeued.
+4. **Publish**: each finished file is committed to the DB and the local file list's revision
+   counter goes up, so friends receive deltas.
+5. **Watch**: `fsnotify` events are debounced and fed back into steps 2–4. A full rescan runs
+   periodically (default every 6 h) as a safety net, since FS watchers miss events on network
+   drives and during overflows.
+
+Progress (files/bytes hashed, throughput, ETA) is streamed to the GUI.
+
+Files are shared only after they're fully hashed. A partially hashed file is not visible.
+
+---
+
+## 7. File lists, browsing and search
+
+### File list sync
+Small groups make it practical for every node to keep a **local copy of each friend's file
+list** (names, directory structure, sizes, mtimes, root hashes; no chunk hashes). That brings:
+- Instant search with no network round trips, and richer fuzzy matching than a query protocol
+  would allow.
+- **(added) Browsing** a friend's share as a folder tree, including while they're offline
+  (download is only available while they're online).
+- Sync is **incremental**: each node keeps a revision number. On connect, a peer asks "changes
+  since rev N" and gets a zstd-compressed delta, or a full snapshot if N is too old.
+- Lists are filtered per friend by share permissions before sending.
+
+### Fuzzy search
+Goal: `The Avengers` matches `The.Avengers.2012.1080p.mkv`; `avngers` still finds it.
+
+1. **Normalize** names and queries: Unicode NFKC, case-fold, strip diacritics, and turn
+   separators (`. _ - [ ] ( )`) into spaces.
+2. **Tokenize**: split on spaces, at letter↔digit boundaries (`S01E02` → `s 01 e 02`, but
+   keep the original token too) and at camelCase boundaries.
+3. **Index**: an in-memory inverted index token → file IDs across all friends' lists (plus our
+   own, optionally), with the token dictionary in a `vellum` FST for fast prefix and Levenshtein queries.
+4. **Match**: each query token must match some name token by exact, prefix, or typo-tolerant
+   match (edit distance 1 for tokens ≥ 5 chars, 2 for ≥ 9).
+5. **Rank**: exact > prefix > typo; bonus for query tokens appearing in order and next to each
+   other; bonus for matches in the filename over the parent directory path; small penalty
+   for many extra tokens.
+6. **Group** results by `(root_hash, size)`. One result row shows the number of sources
+   ("3 friends"), the best filename, and the alternate names. This is the main multi-source
+   entry point.
+7. **(added) Filters**: file type (video/audio/archive/image/document by extension), size range,
+   friend, online-only.
+
+The index is rebuilt incrementally as friends' lists change. Hundreds of thousands of entries
+fit comfortably in memory.
+
+---
+
+## 8. Transfers
+
+### Download lifecycle
+1. User chooses a search result or browsed file/folder → daemon creates a download job keyed by
+   `(root_hash, size)` and its target path.
+2. **Source discovery**: every connected friend whose file list contains that hash is a
+   candidate. **(added)** Friends with a *partial* copy (they're downloading it too) also act as
+   sources for the chunks they've verified. Availability bitfields are exchanged via `HaveMap`
+   and `HaveUpdate` messages. This helps a lot when several friends all grab the same file from one
+   person.
+3. **Hash list**: fetched from the first responsive source and checked against the root hash.
+4. **Part file**: `<download dir>/.relvia-incomplete/<root>.part`, preallocated sparse. The
+   verified-chunk bitfield is persisted in SQLite (flushed periodically and on shutdown), so
+   downloads **resume** after restarts or crashes.
+5. **Scheduling** (per download):
+   - Each source has an **adaptive pipeline** of outstanding chunk requests, sized from measured
+     throughput × RTT (min 2, max ~32 chunks). Fast sources get more chunks, so total speed
+     approaches the sum of all sources' upload capacity.
+   - Chunk selection: rarest-first among available sources (matters when partial sources exist),
+     otherwise in roughly increasing order for disk locality. A **(added)** "sequential" option
+     allows preview or streaming of media while it downloads.
+   - **Slow-source protection**: if a request takes far longer than that source's average, the
+     chunk is also requested from a faster source, and whichever arrives second is cancelled.
+   - **Endgame**: when the remaining chunks ≤ the number of sources, duplicate requests and cancel
+     losers.
+6. **Verification**: each chunk is hashed on arrival. A mismatch throws it away and records a strike against
+   that source. Repeated strikes drop the source for that file and flag it in the UI.
+7. **Completion**: verify the root and move to the final path (resolving name collisions). The
+   per-chunk hashes are already known, so the file is inserted straight into the local index
+   without being re-read.
+8. **(added) Sharing downloads**: the download folder is an ordinary share, visible to all
+   friends and editable like any other share, if the user opts in. First-run setup shows a
+   checkbox, **pre-ticked**: *"Share files you download with your friends (recommended)"*.
+   Anything that lands in the download folder is shared, whether Relvia downloaded it or not.
+   Turning it off later just removes that share. Files the user doesn't want shared can be moved
+   out of the folder.
+
+### Folder downloads
+Downloading a folder from browse creates one job per file, keeping the relative structure
+under a parent job, so the GUI can show and control it as a group.
+
+### Upload side
+- Requests are served only by `root_hash` lookup in our *own* index, filtered by that friend's
+  permissions. Peers never supply paths, so path traversal is impossible.
+- **(added) Upload slots and fairness**: global max concurrent upload streams; round-robin
+  across friends so one heavy downloader can't starve the others.
+- File handles are cached (LRU). Reads use positioned I/O on a blocking pool.
+- Before serving a file, check its size and mtime; if changed, re-hash it and don't serve stale
+  data.
+
+### (added) Queue and limits
+- Max active downloads; the rest wait in a queue. Pause, resume, priority up/down, cancel (with
+  or without deleting the part file).
+- Global and per-friend upload/download rate limits, plus **(added)** an optional alternate
+  ("scheduled") limit set for given hours.
+- Disk-space check before starting and while running; pause with an error if the disk is full.
+
+### (added) Cross-platform filename safety
+Files can move between Linux and Windows, so incoming names are sanitized for the local OS:
+characters invalid on Windows (`<>:"/\|?*`, control chars), reserved names (`CON`, `NUL`,
+`COM1`…), trailing dots and spaces, over-length paths (use `\\?\` long paths on Windows), and
+case-insensitive collisions. The original name is kept in metadata.
+
+---
+
+## 9. GUI design
+
+A classic native desktop layout, nothing web-like.
+
+```
+┌ Relvia ───────────────────────────────────────────────────────────────┐
+│ File  Edit  View  Transfers  Friends  Help                            │
+│ [toolbar: Add Friend | Search box ........................ | ⚙]       │
+├──────────────┬────────────────────────────────────────────────────────┤
+│ ▸ Search     │  (active page)                                         │
+│ ▸ Transfers  │                                                        │
+│ ▸ Friends    │                                                        │
+│ ▸ Browse     │                                                        │
+│ ▸ My Shares  │                                                        │
+├──────────────┴────────────────────────────────────────────────────────┤
+│ ● 3/4 friends online   ↓ 12.4 MB/s   ↑ 1.1 MB/s   Hashing 41%         │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **Search**: query box with live results (debounced), filter bar, `QTreeView` with
+  name / size / type / sources / friends columns. Expanding a result shows each source's filename
+  and path. Double-click or context menu → Download / Download to….
+- **Transfers**: download and upload tabs. Rows show progress via a custom delegate, speed, ETA and
+  source count. Selecting a download shows a detail pane with a **chunk map** (a custom-painted
+  strip coloured by source and state) and a per-source table (speed, outstanding requests,
+  strikes).
+- **Friends**: list with online status, address, last seen, latency, shared size. Actions: Add
+  Friend (paste-code dialog with live validation and fingerprint display), Copy My Code, Remove,
+  Block, Rename (local nickname), per-friend limits. Pending friend requests appear here.
+- **Browse**: friend selector + folder tree + file list (like Explorer). Download file or folder.
+- **My Shares**: shared folders with permissions and status (files, size, hashing progress),
+  add/remove, rescan.
+- **Settings dialog** (`QTabWidget`): General (start with OS, minimize to tray), Network (port,
+  UPnP, addresses, relay opt-in), Transfers (folders, limits, slots), Hashing (threads, per-volume
+  limits), Privacy (friend requests), Advanced (log level, data dir).
+- **System tray** icon with speeds tooltip, pause-all, open, quit. Desktop notifications for
+  "download complete", "friend request" and "friend online" (each configurable).
+- **Daemon lifecycle**: the GUI connects to a running daemon or, for the local profile, starts
+  one. It shows a clear "not connected" state with retry. Closing the GUI leaves the daemon
+  running by default (configurable).
+- **GUI-only mode (no local daemon)**: the GUI never needs a daemon on the same machine.
+  - The local "This computer" profile is optional. It's only offered if a local daemon binary
+    is installed, and can be removed or hidden. The GUI never starts a local daemon unless the
+    user chose to use the local profile.
+  - First run with no local daemon opens a welcome dialog that offers *Connect to a remote
+    daemon* (host, port, pairing code), plus *Set up Relvia on this computer* only if the daemon
+    is installed.
+  - The GUI opens the last-used profile on startup (or a chosen default), so a NAS-only user goes
+    straight to their NAS.
+  - Tray, notifications and autostart work the same in GUI-only mode. Notifications come from
+    the remote daemon's events. "Start with OS" starts only the GUI.
+- **First-run setup wizard** (shown for any daemon that hasn't been set up, local or remote):
+  display name → download folder + *"Share files you download with your friends
+  (recommended)"* (pre-ticked) → other folders to share → network check (port, UPnP result) →
+  your friend code. Headless equivalent: `relvia setup` (interactive) or config-file keys, with
+  the same default.
+- **Connection profiles**: *File → Connect to* lists profiles: "This computer" (local socket)
+  plus any number of paired remote daemons ("NAS", "Server"…). The active profile is shown in the
+  title bar and status bar (e.g. `Relvia — NAS`). *Manage Connections* lets you add a remote
+  daemon (host, port, pairing code), rename, re-pair, remove, and edit **path mappings** (§9a).
+  Each profile remembers its own window layout.
+- **Remote-aware folder pickers**: wherever a daemon-side folder is chosen (adding a share,
+  download folder), a dialog browses the daemon's filesystem through `fs.listDirectory`. If
+  path mappings exist, the user can instead pick a folder with the native dialog, and the GUI
+  translates it back to the daemon path (§9a).
+- **Settings → Remote control** (shown when connected to a daemon): enable or disable the remote
+  listener, listen address and port, show a pairing code, and list or revoke paired controllers.
+- Follows system light/dark theme. Uses system icons where available, plus a small consistent
+  bundled icon set. Keyboard shortcuts and accessibility names throughout.
+
+### 9a. Path mapping (remote daemons)
+When the daemon runs on another machine, its paths (e.g. `/volume1/media/Movies/x.mkv`) mean
+nothing to the desktop unless the desktop has the same storage mounted. Path mappings tell the
+GUI how to translate. They live **in the GUI** (per connection profile, stored in `QSettings`);
+the daemon neither knows nor cares about them.
+
+**Editor** (*Manage Connections → [profile] → Path Mappings*): a table of rules:
+
+| Daemon path | Local path | |
+|---|---|---|
+| `/volume1/media` | `Z:\media` | ✔ |
+| `/volume1/downloads` | `\\nas\downloads` | ✔ |
+| `/srv/share` (Linux desktop example) | `/mnt/nas/share` | ✔ |
+
+Each rule has a **Browse…** button per side: the daemon side uses the remote picker, the local
+side the native folder dialog. Rules can be added, edited, reordered and toggled.
+
+**Test mapping:** the GUI asks the daemon to list the daemon-side folder, lists the local folder
+itself, and compares entry names and sizes. It reports **OK**, **Partial**, **Not found** (e.g.
+the share isn't mounted, or the drive letter is wrong) or **Mismatch** (looks like a different
+folder). It also runs automatically when a profile connects and again before an Open action
+whose last check failed.
+
+**Translation rules:**
+- Longest-prefix match on **whole path components** (`/volume1/media2` does *not* match the
+  `/volume1/media` rule).
+- Separator conversion (`/` ↔ `\`). Case-insensitive matching when the *daemon* runs on Windows
+  (`daemon.status` reports its OS). Unicode-normalized comparison (NFC), since macOS and
+  Samba sometimes store NFD names.
+- **Reverse translation** (local → daemon) for native-dialog folder picking. If the picked local
+  folder isn't under any mapping, the GUI says the daemon can't see it and offers the remote
+  browser.
+- The local profile behaves as an implicit identity mapping, so the same code paths are used
+  everywhere.
+
+**What mappings enable:**
+- **Open file** and **Show in folder** (Explorer `/select,` on Windows; the
+  `org.freedesktop.FileManager1.ShowItems` D-Bus call, falling back to `xdg-open` on the parent
+  folder, on Linux) for completed downloads, the user's own shared files, and items in
+  *My Shares*.
+- "Download complete" notifications become clickable (open file / show in folder).
+- Dragging a completed download out of the Transfers list into other applications, as a
+  local file URL.
+- A **"Browse locally"** action on shared folders that opens the mapped folder in the system file
+  manager.
+- Native folder dialogs as an alternative to the remote picker, as above.
+
+**When no mapping applies**, those actions stay visible but disabled, with a tooltip ("No path
+mapping covers `/volume1/x`") and a *Set up path mapping…* link that opens the editor pre-filled
+with a suggested rule (the file's top-level daemon folder). *Copy daemon path* is always
+available.
+
+**(later, optional) Fetch to this computer** (§2a) is the fallback when there's no mount at all.
+
+---
+
+## 10. Daemon API (JSON-RPC sketch)
+
+```
+daemon.status (incl. version, OS, path separator, profile name)
+daemon.shutdown / daemon.subscribe(topics)
+remote.status / remote.configure(enabled, listen) / remote.createPairingCode
+controllers.list / controllers.revoke(id) / controllers.rename(id)
+pair.begin / pair.prove          (only method set allowed before a controller is paired)
+identity.get / identity.setName / identity.friendCode / identity.export / identity.import
+friends.list / friends.add(code) / friends.remove(id) / friends.block(id)
+friends.requests / friends.acceptRequest / friends.rejectRequest / friends.setLimits
+shares.list / shares.add(path, permissions) / shares.remove / shares.setPermissions / shares.rescan
+index.status / index.pause / index.resume
+browse.list(friendId, path)
+search.query(text, filters, limit) → grouped results
+downloads.list / downloads.add(rootHash, size, name, targetDir) / downloads.addFolder(...)
+downloads.pause / resume / cancel / setPriority / detail(id)
+uploads.list
+settings.get / settings.set
+fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
+log.tail
+Events: friend.status, friend.request, index.progress, download.progress, download.state,
+        upload.progress, settings.changed, net.reachability, controller.paired
+```
+
+`fs.*` methods are available only to the local user or paired controllers, are read-only, and
+list names, types and sizes only. They never return file contents.
+
+---
+
+## 11. Security summary
+
+- Every peer connection uses TLS 1.3 with mutual key pinning. No CAs, no plaintext mode.
+- Only trusted keys can connect. Friend requests (if enabled) get a restricted pre-trust
+  handshake and are rate-limited.
+- Content is integrity-checked per chunk against a root hash. Bad data can't be written to disk
+  and sources that send it are penalised.
+- No path-based requests. Uploads resolve only through our own permission-filtered hash index.
+- Local IPC is restricted to the current OS user (socket permissions / pipe ACL).
+- Introductions and relays never reveal a node's address without that node's consent.
+- Protocol and friend-code parsing are fuzzed (Go native fuzzing, `go test -fuzz`); message sizes have hard limits.
+- The remote control port is off by default. It needs mutual TLS with a paired controller key;
+  pairing codes are single use, expire, and are bound to the TLS session. Failed pairing
+  attempts are rate-limited. Friend keys and controller keys are separate trust lists on
+  separate ports.
+- Out of scope: hiding *that* you use Relvia from network observers, and protecting against a
+  trusted friend misusing files you shared with them.
+
+---
+
+## 12. Data and configuration locations
+
+| | Windows | Linux |
+|---|---|---|
+| Config | `%APPDATA%\Relvia\config.toml` | `$XDG_CONFIG_HOME/relvia/config.toml` |
+| Identity key, DB | `%APPDATA%\Relvia\` | `$XDG_DATA_HOME/relvia/` |
+| Logs | `%LOCALAPPDATA%\Relvia\logs\` | `$XDG_STATE_HOME/relvia/logs/` |
+| IPC | `\\.\pipe\relvia-<user>` | `$XDG_RUNTIME_DIR/relvia/daemon.sock` |
+| Autostart | Startup registry key / optional Windows service | systemd `--user` unit, or a system unit for servers/NAS |
+| GUI profiles & path mappings | `QSettings` (registry, `HKCU\Software\Relvia`) | `QSettings` (`~/.config/Relvia/relvia-gui.conf`) |
+
+**Headless/NAS:** all daemon locations can be overridden with `--data-dir` or `RELVIA_HOME`. The
+Docker image uses `/config` (identity, DB, config) and expects shares and download folders
+mounted as volumes. It exposes UDP 47530 (peers) and TCP 47531 (remote control).
+
+---
+
+## 13. Phased implementation
+
+Each phase ends with something runnable and tested.
+
+### Phase 0 — Foundations
+- `LICENSE` (GPL-3.0), copyright `DrakiaXYZ`, SPDX headers on all source files.
+- Go module, CMake/Qt project, CI on Windows + Linux (build, `go vet`, `staticcheck`,
+  `gofmt`, `go test -race`). Cross-compile check for linux/arm64 and linux/armv7.
+- Daemon: config loading, data dirs, logging, single-instance lock, JSON-RPC server with a
+  transport abstraction (local socket implemented now, TCP+TLS slot ready), `daemon.status`.
+- GUI: main window shell, `DaemonClient` over a transport abstraction, connection-state
+  handling, status bar.
+- `relvia` CLI with `status`.
+- **Exit**: GUI launches on both OSes, starts or connects to the local daemon, shows status.
+
+### Phase 0b — Remote control
+- Daemon controller identity and TLS listener, pairing (codes, session-bound HMAC proofs, rate
+  limiting), authorized-controllers store, revocation, `relvia pair` / `relvia controllers`.
+- `fs.roots` / `fs.listDirectory`.
+- GUI: connection profiles, *Connect to remote daemon* + pairing dialog, *Manage Connections*,
+  remote folder picker, Settings → Remote control.
+- GUI-only mode: optional local profile, first-run welcome dialog, default profile on startup.
+- **Exit**: a desktop GUI pairs with a daemon on another machine (Linux VM or NAS), controls it
+  exactly like a local one, and loses access as soon as it's revoked. A GUI installed on a
+  machine with **no daemon installed** works fully against the remote daemon.
+
+### Phase 1 — Identity and friends
+- Key generation and storage, fingerprints, friend code encode/decode/sign (with fuzz target).
+- QUIC endpoint, pinned-key verifier, hello handshake, control stream, ping/latency.
+- Trust store; add, remove, block; reconnect loop with backoff; duplicate-connection resolution.
+- Friend requests (pending trust).
+- GUI: Friends page, Add Friend dialog, copy my code.
+- **Exit**: two daemons on different machines (or loopback ports) befriend each other, connect,
+  show online, and drop immediately when one removes the other.
+
+### Phase 2 — Indexing
+- Share config and permissions, scanner, worker-pool hashing with per-volume limits, SQLite cache,
+  watcher + periodic rescan, pause/resume, progress events.
+- GUI: My Shares page, hashing progress in the status bar.
+- GUI: **path mapping** editor, translation engine (unit-tested: component boundaries,
+  separators, case rules, NFC), *Test mapping*, native-dialog folder picking via reverse
+  mapping, *Browse locally* on shares.
+- **Exit**: indexes a large test tree (e.g. 100k files / 500 GB); restart rescans in seconds;
+  edits are picked up live. With a remote daemon, shares can be added by picking a mapped
+  folder on the desktop.
+
+### Phase 3 — File lists, browse, search
+- File-list snapshot and delta sync with revisions, filtered by permission.
+- Normalizer, tokenizer, vellum-backed fuzzy index, ranking, grouping by hash, filters.
+- GUI: Browse page, Search page.
+- **Exit**: search across several friends returns grouped, ranked results in < 50 ms on 500k
+  entries; the "The Avengers" test cases and others pass in a ranking test suite.
+
+### Phase 4 — Single-source transfers
+- Hash-list exchange and verification, chunk request streams, upload server, part files,
+  persisted bitfields, resume, completion/move, filename sanitization, queue and pause/cancel.
+- GUI: Transfers page (basic), with Open file / Show in folder / drag-out through path mappings
+  and disabled states with a *Set up path mapping…* hint when none applies.
+- **Exit**: large downloads complete, survive daemon restarts and network drops, and are
+  byte-identical. A download made by a NAS daemon opens on the desktop through a mapping.
+
+### Phase 5 — Multi-source swarming
+- Source discovery, `HaveMap` and `HaveUpdate`, partial sources, adaptive per-source pipelines,
+  rarest-first, slow-source re-request, endgame, strikes.
+- Upload slots and fairness, global and per-friend rate limits.
+- GUI: chunk map, per-source detail.
+- **Exit**: on a simulated network (rate-limited loopback peers), download speed with N sources
+  approaches the sum of their caps; a corrupting peer is detected and dropped without corrupting
+  the output.
+
+### Phase 6 — Reachability
+- UPnP/NAT-PMP/PCP mapping, observed-address gossip, address updates, LAN discovery,
+  DDNS hostnames in codes, introductions and hole punching via a mutual friend.
+- **Reachability diagnostics**. These are what decide whether the relay stretch goal is needed,
+  so they must give specific answers, not just "it doesn't work":
+  - **Port status**: open / mapped via UPnP / NAT-PMP / unreachable. Checked by asking a
+    connected friend to dial back to our advertised address.
+  - **CGNAT detection**: the router's UPnP/NAT-PMP-reported external IP is in `100.64.0.0/10`
+    or another private range, or differs from the address friends observe us at.
+  - **Symmetric NAT detection**: different friends observe us at different external *ports*
+    for the same local socket.
+  - A resulting **reachability class** per node (*Public*, *Mapped*, *NAT (punchable)*,
+    *Symmetric NAT*, *CGNAT*, *Unknown*), shown in Settings → Network with a plain-language
+    explanation and suggested fixes.
+  - The class is shared with friends over the control stream, so the Friends page can show
+    each friend's class. The list also shows **why** a friend can't be reached (e.g. "both
+    of you are behind CGNAT; a direct connection isn't possible"). Pairs that fail every
+    method are counted locally; no telemetry leaves the group.
+- **Exit**: two friends behind typical home NATs with no manual port forwarding connect
+  directly when a mutual friend is online, or when UPnP is available.
+- *Stretch*: relay through a mutual friend for symmetric NAT or CGNAT.
+
+### Phase 7 — Polish, hardening, packaging
+- Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
+  identity export/import.
+- Fuzzing, multi-daemon soak tests, a test pass on spinning disks and network drives.
+- Packaging: Windows installer (Inno Setup or WiX, bundled Qt via `windeployqt`) with
+  components **GUI**, **Daemon** and **Both** (default). "GUI only" installs no daemon, service
+  or autostart for it. On Linux the daemon and GUI are **separate packages** (`relvia-daemon`,
+  `relvia-gui`), so either can be installed alone; plus an AppImage (Flatpak later) and systemd
+  user and system units.
+- **NAS/headless packaging**: static daemon tarballs (linux amd64/arm64/armv7), multi-arch
+  Docker image, and a short headless setup guide (Docker Compose example, port forwarding,
+  pairing, path mapping from Windows and Linux desktops).
+- *Optional*: "Fetch to this computer".
+- **Exit**: a non-technical friend can install, add a friend, and download a file without
+  reading docs. A daemon in Docker on a NAS is set up and controlled from a desktop GUI by
+  following the guide.
+
+---
+
+## 14. Testing strategy
+
+- **Unit**: friend codes, hashing and root computation, tokenizer/ranking (table-driven), chunk
+  scheduler (deterministic simulated clock), filename sanitization per OS.
+- **Integration**: spin up N in-process daemons on loopback with distinct data dirs and drive them
+  via the control API. Scenarios: befriend/remove, sync, search, single and multi-source download,
+  restart mid-download, corrupt peer, permission enforcement, remote pairing (good code, wrong
+  code, expired code, revoked controller, friend key used on the control port).
+- **Path mapping**: table-driven tests of the translation engine (Windows↔Linux daemon/GUI
+  combinations, UNC paths, drive letters, case, Unicode).
+- **Network simulation**: per-peer rate limits, latency and loss injected in a test transport
+  wrapper.
+- **Fuzzing**: protobuf decoding, friend code parsing, JSON-RPC parsing.
+- **GUI**: Qt Test for models, plus manual test checklists per release on Windows 11 and on
+  a KDE and a GNOME desktop.
+
+---
+
+## 15. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| NAT traversal fails for some users (CGNAT, symmetric NAT) | Layered approach (§5), clear diagnostics, relay via friend as a stretch goal. |
+| UDP blocked on some networks | Optional TCP+TLS fallback transport later; the protocol is transport-agnostic above the stream layer. |
+| Two toolchains (Go + C++/Qt) complicate builds | Separate build systems, a single CI matrix, the daemon shipped as a sidecar binary, JSON-RPC as the only coupling. Go's cross-compilation keeps the daemon side simple. |
+| Remote control exposes an attack surface | Off by default, mutual TLS with pinned keys, single-use pairing codes, a VPN recommended for WAN access. |
+| Path mappings misconfigured (wrong file opened, or not found) | "Test mapping" check in the GUI; Open/Show actions disabled with a clear tooltip when no mapping applies. |
+| NAS platform diversity (old kernels, odd architectures, Docker-only systems) | Static Go binaries for amd64/arm64/armv7, an official Docker image, and documented volume/port setup. |
+| Very large shares (millions of files) | SQLite indexes, incremental deltas, streaming snapshot transfer, memory budget tests in Phase 3. |
+| Hashing makes machines sluggish | Low I/O and CPU priority, per-volume limits, pause control. |
+| Qt licensing | LGPL with dynamic linking; no commercial Qt modules used. |
+
+---
+
+## 16. Open questions for the project owner
+
+1. ~~Stack~~ **Decided:** Go daemon + C++/Qt 6 Widgets GUI.
+2. ~~Friend requests~~ **Decided:** build it, **on by default**, with rate limiting and Block.
+   Revisit (e.g. a time-limited "accepting requests" window) if spam becomes a problem.
+3. ~~Auto-share completed downloads~~ **Decided:** the download folder is a regular share,
+   offered in first-run setup as a pre-ticked checkbox (§8).
+4. ~~Relay through friends~~ **Decided:** stretch goal after v1. The protocol leaves room for it
+   (feature flag in `Hello`, reserved message types). Phase 6 diagnostics must identify CGNAT and
+   symmetric NAT precisely, so real deployment data decides whether to build it.
+5. ~~License~~ **Decided:** **GPL-3.0-or-later**, copyright "DrakiaXYZ". `LICENSE` file at the repo
+   root, SPDX headers (`SPDX-License-Identifier: GPL-3.0-or-later`) in source files, Qt's LGPL
+   notice and third-party licenses bundled in installers (generated with `go-licenses`).
+6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/slop.git`
+   (self-hosted Forgejo). One commit per logical step, attributed solely to the repo owner (no
+   co-author trailers). Initial commit on `main`; phase work on a branch per phase
+   (`phase-0-foundations`, …), merged into `main` after review.
