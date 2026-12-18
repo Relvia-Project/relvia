@@ -97,7 +97,10 @@ private Q_SLOTS:
         c.setProfile(ConnectionProfile::makeLocal(home.filePath(QStringLiteral("d.sock"))));
 #endif
         c.setDaemonExecutable(exe);
-        c.setDaemonArguments({QStringLiteral("--home"), home.path()});
+        // Loopback peer port: tests must not bind the real one (47530), map it
+        // on the router or send LAN beacons.
+        c.setDaemonArguments({QStringLiteral("--home"), home.path(), QStringLiteral("--peer-listen"),
+                              QStringLiteral("127.0.0.1:0")});
         c.start();
         QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
         QVERIFY(c.status().isValid());
