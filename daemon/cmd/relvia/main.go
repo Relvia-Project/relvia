@@ -76,9 +76,11 @@ Commands:
   net check                     ask a friend to test your port again
   net set [--port N | --listen ADDR] [--upnp on|off] [--lan on|off]
           [--intros on|off] [--address HOST:PORT]... [--clear-addresses]
+          [--stun on|off] [--stun-server HOST:PORT]... [--default-stun-servers]
                                 change the peer port, automatic port mapping,
-                                LAN discovery, introductions and the extra
+                                LAN discovery, introductions, the extra
                                 addresses in your friend code (e.g. a DDNS name)
+                                and the STUN servers asked for your address
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.

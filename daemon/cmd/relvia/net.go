@@ -60,6 +60,35 @@ func mappingText(pm api.PortMapping) string {
 	return pm.State
 }
 
+func stunText(s api.STUNStatus) string {
+	switch s.State {
+	case "off":
+		return "off"
+	case "pending":
+		return "asking…"
+	case "unavailable":
+		return "not asked: " + s.Error
+	}
+	var seen []string
+	for _, a := range s.Answers {
+		if a.Mapped != "" {
+			seen = append(seen, a.Mapped+" by "+a.Server)
+		} else {
+			seen = append(seen, a.Server+": "+a.Error)
+		}
+	}
+	text := strings.Join(seen, "; ")
+	if s.State == "failed" {
+		text = "no answer (" + text + ")"
+	}
+	if s.Running {
+		text += " (asking again…)"
+	} else if s.At != nil {
+		text += " at " + s.At.Local().Format(time.Kitchen)
+	}
+	return text
+}
+
 func printNetStatus(out io.Writer, st api.NetStatus) error {
 	fmt.Fprintf(out, "%s\n%s\n", st.Summary, wrap(st.Explanation, 78))
 	for _, s := range st.Suggestions {
@@ -96,14 +125,19 @@ func printNetStatus(out io.Writer, st api.NetStatus) error {
 	for i, o := range st.Observations {
 		label := ""
 		if i == 0 {
-			label = "Friends see you at:"
+			label = "Seen at:"
+		}
+		by := o.Name
+		if o.Source == "stun" {
+			by = "STUN server " + o.Server
 		}
 		where := "over the internet"
 		if !o.Outside {
 			where = "on your network"
 		}
-		fmt.Fprintf(tw, "%s\t%s (%s, %s)\n", label, o.Address, o.Name, where)
+		fmt.Fprintf(tw, "%s\t%s by %s (%s)\n", label, o.Address, by, where)
 	}
+	fmt.Fprintf(tw, "STUN:\t%s\n", stunText(st.STUN))
 	fmt.Fprintf(tw, "Friend code addresses:\t%s\n", strings.Join(st.Addresses, ", "))
 	s := st.Settings
 	fmt.Fprintf(tw, "LAN discovery:\t%s\n", onOffText(s.LANDiscovery))
@@ -177,11 +211,16 @@ func cmdNet(g globals, args []string, out io.Writer) error {
 		var addrs multiFlag
 		fs.Var(&addrs, "address", "extra address for your friend code, host:port (repeatable)")
 		clear := fs.Bool("clear-addresses", false, "remove the extra addresses")
+		stunFlag := fs.String("stun", "", "ask public STUN servers for your internet address: on or off")
+		var stunServers multiFlag
+		fs.Var(&stunServers, "stun-server", "STUN server to ask, host:port (repeatable; replaces the list)")
+		stunDefaults := fs.Bool("default-stun-servers", false, "go back to the default STUN servers")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
-			return errors.New("usage: relvia net set [--port N | --listen ADDR] [--upnp on|off] [--lan on|off] [--intros on|off] [--address HOST:PORT]... [--clear-addresses]")
+			return errors.New("usage: relvia net set [--port N | --listen ADDR] [--upnp on|off] [--lan on|off] [--intros on|off] " +
+				"[--address HOST:PORT]... [--clear-addresses] [--stun on|off] [--stun-server HOST:PORT]... [--default-stun-servers]")
 		}
 		var p api.NetSettings
 		var err error
@@ -199,6 +238,16 @@ func cmdNet(g globals, args []string, out io.Writer) error {
 		}
 		if p.Introductions, err = parseOnOff("intros", *intros); err != nil {
 			return err
+		}
+		if p.STUN, err = parseOnOff("stun", *stunFlag); err != nil {
+			return err
+		}
+		if *stunDefaults || len(stunServers) > 0 {
+			list := []string(stunServers)
+			if list == nil {
+				list = []string{}
+			}
+			p.STUNServers = &list
 		}
 		if *clear || len(addrs) > 0 {
 			list := []string(addrs)
@@ -225,6 +274,11 @@ func cmdNet(g globals, args []string, out io.Writer) error {
 			extra = strings.Join(*out2.Addresses, ", ")
 		}
 		fmt.Fprintf(tw, "Extra addresses:\t%s\n", extra)
+		servers := ""
+		if out2.STUNServers != nil {
+			servers = " (" + strings.Join(*out2.STUNServers, ", ") + ")"
+		}
+		fmt.Fprintf(tw, "STUN:\t%s%s\n", onOffText(out2.STUN), servers)
 		return tw.Flush()
 	}
 	return fmt.Errorf("unknown net command %q (want status, check or set)", args[0])
