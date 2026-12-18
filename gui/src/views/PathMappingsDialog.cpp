@@ -48,6 +48,8 @@ PathMappingsDialog::PathMappingsDialog(DaemonClient *client, const ConnectionPro
     m_table->horizontalHeader()->setSectionResizeMode(LocalCol, QHeaderView::Stretch);
     m_table->horizontalHeader()->resizeSection(ResultCol, 90);
     m_table->verticalHeader()->hide();
+    m_table->setTextElideMode(Qt::ElideMiddle);
+    m_table->setWordWrap(false);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setAccessibleName(tr("Path mappings"));
