@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package peer
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/quic-go/quic-go"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+const (
+	pingInterval = 30 * time.Second
+	writeTimeout = 10 * time.Second
+	// A peer that doesn't answer pings for this long is dropped, even if
+	// QUIC keeps the connection alive.
+	pongTimeout = 2*pingInterval + 10*time.Second
+)
+
+// session is a live, authenticated connection to a friend.
+type session struct {
+	m           *Manager
+	log         *slog.Logger
+	peer        identity.PeerID
+	conn        *quic.Conn
+	ctrl        *quic.Stream // the control stream
+	outgoing    bool         // we dialed it
+	connectedAt time.Time
+	remoteAddr  string
+
+	done      chan struct{}
+	closeOnce sync.Once
+
+	wmu       sync.Mutex
+	rtt       atomic.Int64 // nanoseconds; 0 until the first pong
+	pingNonce atomic.Uint64
+	// Monotonic offsets from connectedAt.
+	pingSent atomic.Int64 // when the outstanding ping was sent
+	lastPong atomic.Int64
+}
+
+func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.Stream, outgoing bool) *session {
+	s := &session{
+		m:           m,
+		peer:        peer,
+		conn:        conn,
+		ctrl:        ctrl,
+		outgoing:    outgoing,
+		connectedAt: time.Now(),
+		remoteAddr:  conn.RemoteAddr().String(),
+		done:        make(chan struct{}),
+	}
+	s.log = m.log.With("peer", peer.Fingerprint(), "addr", s.remoteAddr)
+	return s
+}
+
+// dialer is the peer that opened the connection.
+func (s *session) dialer() identity.PeerID {
+	if s.outgoing {
+		return s.m.opts.Identity.ID
+	}
+	return s.peer
+}
+
+func (s *session) elapsed() int64 { return int64(time.Since(s.connectedAt)) }
+
+// RTT is the latest ping round trip (0 if not measured yet).
+func (s *session) RTT() time.Duration { return time.Duration(s.rtt.Load()) }
+
+func (s *session) send(env *pb.Envelope) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	s.ctrl.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return writeFrame(s.ctrl, env)
+}
+
+// close ends the session with an application error code.
+func (s *session) close(code quic.ApplicationErrorCode, reason string) {
+	s.closeOnce.Do(func() {
+		s.conn.CloseWithError(code, reason)
+	})
+}
+
+// run serves the control stream until the connection ends.
+func (s *session) run() {
+	defer close(s.done)
+	defer s.close(codeNormal, "")
+	go s.pinger()
+	for {
+		env, err := readFrame(s.ctrl)
+		if err != nil {
+			if !errors.Is(err, io.EOF) && s.conn.Context().Err() == nil {
+				s.log.Debug("control stream error", "err", err)
+				s.close(codeProtocol, "control stream error")
+			}
+			return
+		}
+		switch msg := env.Msg.(type) {
+		case *pb.Envelope_Ping:
+			if err := s.send(&pb.Envelope{Msg: &pb.Envelope_Pong{Pong: &pb.Pong{Nonce: msg.Ping.Nonce}}}); err != nil {
+				return
+			}
+		case *pb.Envelope_Pong:
+			if msg.Pong.Nonce == s.pingNonce.Load() {
+				now := s.elapsed()
+				s.lastPong.Store(now)
+				// Windows' clock ticks coarsely, so a loopback round trip
+				// can measure as zero; keep "measured" distinct from 0.
+				rtt := max(time.Duration(now-s.pingSent.Load()), time.Microsecond)
+				s.rtt.Store(int64(rtt))
+				s.m.sessionUpdated(s)
+			}
+		case *pb.Envelope_ProfileUpdate:
+			s.m.profileReceived(s, msg.ProfileUpdate.DisplayName, msg.ProfileUpdate.Addresses)
+		case *pb.Envelope_Hello:
+			// Only valid as the first message; ignore repeats.
+		default:
+			// Unknown message from a newer version: ignore.
+		}
+	}
+}
+
+func (s *session) pinger() {
+	t := time.NewTicker(pingInterval)
+	defer t.Stop()
+	for {
+		var b [8]byte
+		rand.Read(b[:])
+		nonce := binary.LittleEndian.Uint64(b[:])
+		s.pingNonce.Store(nonce)
+		s.pingSent.Store(s.elapsed())
+		if err := s.send(&pb.Envelope{Msg: &pb.Envelope_Ping{Ping: &pb.Ping{Nonce: nonce}}}); err != nil {
+			return
+		}
+		select {
+		case <-t.C:
+		case <-s.done:
+			return
+		}
+		if time.Duration(s.elapsed()-s.lastPong.Load()) > pongTimeout {
+			s.log.Info("peer stopped answering pings")
+			s.close(codeProtocol, "ping timeout")
+			return
+		}
+	}
+}

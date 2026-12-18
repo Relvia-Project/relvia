@@ -1,0 +1,1146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package peer runs the friend-to-friend network: a QUIC endpoint whose TLS
+// layer accepts only pinned friend keys, the control stream (hello, ping,
+// profile updates), reconnecting to friends, and friend requests.
+package peer
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/quic-go/quic-go"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+const (
+	// ALPN identifies the protocol; new capabilities go in Hello.features.
+	ALPN = "relvia/1"
+	// ProtocolVersion is sent in Hello.
+	ProtocolVersion = 1
+	// DefaultListen is the default peer port (UDP, all interfaces).
+	DefaultListen = ":47530"
+
+	helloTimeout = 10 * time.Second
+	dialTimeout  = 10 * time.Second
+	dialStagger  = 250 * time.Millisecond
+	backoffMin   = 2 * time.Second
+	backoffMax   = 5 * time.Minute
+	// After a friend recorded our connection as a friend request, there is
+	// no point retrying often: they connect to us once they accept.
+	requestRetry = 10 * time.Minute
+
+	maxPendingRequests = 100
+	requestBurst       = 10
+	requestInterval    = 6 * time.Second
+)
+
+// Close codes sent with CONNECTION_CLOSE.
+const (
+	codeNormal          quic.ApplicationErrorCode = 0
+	codeDuplicate       quic.ApplicationErrorCode = 1 // another connection to the same peer won
+	codeRequestRecorded quic.ApplicationErrorCode = 2 // not friends yet; saved as a friend request
+	codeNotFriends      quic.ApplicationErrorCode = 3
+	codeProtocol        quic.ApplicationErrorCode = 4
+	codeShutdown        quic.ApplicationErrorCode = 5
+)
+
+var (
+	errDuplicate       = errors.New("duplicate connection")
+	errRequestRecorded = errors.New("waiting for them to accept your friend request")
+	errNotFriends      = errors.New("not friends")
+	errNoAddresses     = errors.New("no known address")
+
+	// ErrSelf is returned when adding our own code.
+	ErrSelf = errors.New("that is your own friend code")
+	// ErrExists is returned when adding someone who is already a friend.
+	ErrExists = errors.New("already a friend")
+	// ErrNotFound is returned for an unknown friend or request.
+	ErrNotFound = errors.New("no such friend or request")
+)
+
+// State is a friend's connection state.
+type State string
+
+const (
+	Offline    State = "offline"
+	Connecting State = "connecting"
+	Online     State = "online"
+)
+
+// EventKind says what changed.
+type EventKind int
+
+const (
+	FriendChanged   EventKind = iota // a friend's state or profile
+	FriendsChanged                   // friends were added, removed or blocked
+	RequestsChanged                  // a friend request arrived or was handled
+	BlockedChanged                   // the deny list changed
+)
+
+// Event reports a change to the daemon (which forwards it to the GUI).
+type Event struct {
+	Kind EventKind
+	ID   identity.PeerID
+}
+
+// Options configure a Manager.
+type Options struct {
+	Log      *slog.Logger
+	Identity *identity.Identity
+	Store    *store.Store
+	// Listen is the UDP address for incoming and outgoing connections.
+	Listen string
+	// Addresses are added to the friend code before the detected ones,
+	// e.g. a DDNS name or a forwarded public address.
+	Addresses      []string
+	Name           string
+	AcceptRequests bool
+	// OnEvent is called (never with internal locks held) when something
+	// changes.
+	OnEvent func(Event)
+}
+
+// FriendStatus is a friend with their live connection state.
+type FriendStatus struct {
+	store.Friend
+	State       State
+	Address     string // remote address of the live connection
+	ConnectedAt time.Time
+	RTT         time.Duration
+	// RequestSent means our last attempt reached them but they haven't
+	// added us yet: it was recorded as a friend request.
+	RequestSent bool
+	LastError   string
+}
+
+type friend struct {
+	rec         store.Friend
+	sess        *session
+	dialing     bool
+	requestSent bool
+	lastErr     string
+	wake        chan struct{}
+	stop        context.CancelFunc
+}
+
+// Manager owns the peer endpoint and the in-memory trust state.
+type Manager struct {
+	opts      Options
+	log       *slog.Logger
+	cert      tls.Certificate
+	quicConf  *quic.Config
+	reqLimit  *bucket
+	udp       *net.UDPConn
+	tr        *quic.Transport
+	ln        *quic.Listener
+	listenErr error
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu             sync.Mutex
+	name           string
+	acceptRequests bool
+	friends        map[identity.PeerID]*friend
+	blocked        map[identity.PeerID]bool
+}
+
+// New creates a manager; call Start to bring it up.
+func New(opts Options) *Manager {
+	if opts.Listen == "" {
+		opts.Listen = DefaultListen
+	}
+	return &Manager{
+		opts: opts,
+		log:  opts.Log,
+		quicConf: &quic.Config{
+			HandshakeIdleTimeout: dialTimeout,
+			MaxIdleTimeout:       60 * time.Second,
+			KeepAlivePeriod:      20 * time.Second,
+			MaxIncomingStreams:   256,
+		},
+		reqLimit:       newBucket(requestBurst, requestInterval),
+		name:           identity.CleanName(opts.Name),
+		acceptRequests: opts.AcceptRequests,
+		friends:        make(map[identity.PeerID]*friend),
+		blocked:        make(map[identity.PeerID]bool),
+	}
+}
+
+// Start loads friends, opens the UDP endpoint and starts connecting. A
+// failure to bind the port is logged and reported by ListenError, not
+// returned: the daemon stays controllable so the user can fix it.
+func (m *Manager) Start(ctx context.Context) error {
+	m.ctx, m.cancel = context.WithCancel(ctx)
+	cert, err := m.opts.Identity.TLSCertificate()
+	if err != nil {
+		return err
+	}
+	m.cert = cert
+	friends, err := m.opts.Store.Friends(ctx)
+	if err != nil {
+		return err
+	}
+	blocked, err := m.opts.Store.BlockedPeers(ctx)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	for _, b := range blocked {
+		m.blocked[b.ID] = true
+	}
+	for _, f := range friends {
+		m.friends[f.ID] = &friend{rec: f, wake: make(chan struct{}, 1)}
+	}
+	m.mu.Unlock()
+
+	if err := m.listen(); err != nil {
+		m.listenErr = err
+		m.log.Error("cannot open the peer port; friends can't connect", "listen", m.opts.Listen, "err", err)
+		return nil
+	}
+	m.log.Info("peer endpoint listening", "address", m.udp.LocalAddr().String(),
+		"id", m.opts.Identity.ID.Fingerprint())
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.acceptLoop()
+	}()
+	m.mu.Lock()
+	for _, f := range m.friends {
+		m.startLoopLocked(f)
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) listen() error {
+	addr, err := net.ResolveUDPAddr("udp", m.opts.Listen)
+	if err != nil {
+		return err
+	}
+	udp, err := net.ListenUDP("udp", addr)
+	if err != nil {
+		return err
+	}
+	tr := &quic.Transport{Conn: udp}
+	ln, err := tr.Listen(m.serverTLS(), m.quicConf)
+	if err != nil {
+		tr.Close()
+		udp.Close()
+		return err
+	}
+	m.udp, m.tr, m.ln = udp, tr, ln
+	return nil
+}
+
+// Stop closes every connection (telling friends we're going) and the
+// endpoint.
+func (m *Manager) Stop() {
+	if m.cancel == nil {
+		return
+	}
+	m.cancel()
+	m.mu.Lock()
+	var sessions []*session
+	for _, f := range m.friends {
+		if f.stop != nil {
+			f.stop()
+		}
+		if f.sess != nil {
+			sessions = append(sessions, f.sess)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.close(codeShutdown, "shutting down")
+	}
+	if m.ln != nil {
+		m.ln.Close()
+	}
+	m.wg.Wait()
+	if m.tr != nil {
+		m.tr.Close()
+		m.udp.Close()
+	}
+}
+
+// ListenAddress is the bound peer address ("" if not listening).
+func (m *Manager) ListenAddress() string {
+	if m.udp == nil {
+		return ""
+	}
+	return m.udp.LocalAddr().String()
+}
+
+// ListenError explains why the peer port isn't open (nil if it is).
+func (m *Manager) ListenError() error { return m.listenErr }
+
+// Addresses lists the addresses put in our friend code and Hello.
+func (m *Manager) Addresses() []string {
+	if m.udp == nil {
+		return slices.Clone(m.opts.Addresses)
+	}
+	return advertisedAddresses(listenAddrPort(m.udp), m.opts.Addresses)
+}
+
+// Name is our display name.
+func (m *Manager) Name() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.name
+}
+
+// SetName changes our display name and tells connected friends.
+func (m *Manager) SetName(name string) {
+	m.mu.Lock()
+	m.name = identity.CleanName(name)
+	sessions := m.sessionsLocked()
+	m.mu.Unlock()
+	m.broadcastProfile(sessions)
+}
+
+// AcceptRequests reports whether unknown peers may send friend requests.
+func (m *Manager) AcceptRequests() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.acceptRequests
+}
+
+// SetAcceptRequests turns friend requests on or off.
+func (m *Manager) SetAcceptRequests(on bool) {
+	m.mu.Lock()
+	m.acceptRequests = on
+	m.mu.Unlock()
+}
+
+// FriendCode returns our current friend code.
+func (m *Manager) FriendCode() (string, error) {
+	return m.opts.Identity.FriendCode(m.Name(), m.Addresses(), time.Now())
+}
+
+func (m *Manager) emit(ev Event) {
+	if m.opts.OnEvent != nil {
+		m.opts.OnEvent(ev)
+	}
+}
+
+func (m *Manager) sessionsLocked() []*session {
+	var out []*session
+	for _, f := range m.friends {
+		if f.sess != nil {
+			out = append(out, f.sess)
+		}
+	}
+	return out
+}
+
+func (m *Manager) broadcastProfile(sessions []*session) {
+	if len(sessions) == 0 {
+		return
+	}
+	env := &pb.Envelope{Msg: &pb.Envelope_ProfileUpdate{ProfileUpdate: &pb.ProfileUpdate{
+		DisplayName: m.Name(),
+		Addresses:   identity.AddressesToProto(m.Addresses()),
+	}}}
+	for _, s := range sessions {
+		go s.send(env)
+	}
+}
+
+// --- Friend list -----------------------------------------------------------
+
+func (m *Manager) statusLocked(f *friend) FriendStatus {
+	st := FriendStatus{Friend: f.rec, State: Offline, RequestSent: f.requestSent, LastError: f.lastErr}
+	st.Addresses = slices.Clone(f.rec.Addresses)
+	switch {
+	case f.sess != nil:
+		st.State = Online
+		st.Address = f.sess.remoteAddr
+		st.ConnectedAt = f.sess.connectedAt
+		st.RTT = f.sess.RTT()
+		st.RequestSent, st.LastError = false, ""
+	case f.dialing:
+		st.State = Connecting
+	}
+	return st
+}
+
+// Friends lists every friend with their connection state.
+func (m *Manager) Friends() []FriendStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]FriendStatus, 0, len(m.friends))
+	for _, f := range m.friends {
+		out = append(out, m.statusLocked(f))
+	}
+	slices.SortFunc(out, func(a, b FriendStatus) int {
+		if c := a.AddedAt.Compare(b.AddedAt); c != 0 {
+			return c
+		}
+		return a.ID.Compare(b.ID)
+	})
+	return out
+}
+
+// Friend returns one friend.
+func (m *Manager) Friend(id identity.PeerID) (FriendStatus, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, ok := m.friends[id]
+	if !ok {
+		return FriendStatus{}, false
+	}
+	return m.statusLocked(f), true
+}
+
+// AddFriend trusts the key in a friend code and starts connecting to it.
+// Any pending request or block for that key is cleared.
+func (m *Manager) AddFriend(ctx context.Context, code *identity.FriendCode, nickname string) (FriendStatus, error) {
+	if code.ID == m.opts.Identity.ID {
+		return FriendStatus{}, ErrSelf
+	}
+	return m.add(ctx, store.Friend{
+		ID:        code.ID,
+		PublicKey: code.PublicKey,
+		Name:      code.DisplayName,
+		Nickname:  identity.CleanName(nickname),
+		Addresses: code.Addresses,
+		AddedAt:   time.Now().UTC(),
+	})
+}
+
+// AcceptRequest makes a pending requester a friend and connects to them.
+func (m *Manager) AcceptRequest(ctx context.Context, id identity.PeerID) (FriendStatus, error) {
+	r, err := m.opts.Store.FriendRequest(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return FriendStatus{}, ErrNotFound
+	}
+	if err != nil {
+		return FriendStatus{}, err
+	}
+	return m.add(ctx, store.Friend{
+		ID:        r.ID,
+		PublicKey: r.PublicKey,
+		Name:      r.Name,
+		Addresses: r.Addresses,
+		AddedAt:   time.Now().UTC(),
+		LastAddr:  r.LastAddr,
+	})
+}
+
+func (m *Manager) add(ctx context.Context, rec store.Friend) (FriendStatus, error) {
+	m.mu.Lock()
+	if _, ok := m.friends[rec.ID]; ok {
+		m.mu.Unlock()
+		return FriendStatus{}, ErrExists
+	}
+	err := m.opts.Store.AddFriend(ctx, rec)
+	if errors.Is(err, store.ErrExists) {
+		err = ErrExists
+	}
+	if err != nil {
+		m.mu.Unlock()
+		return FriendStatus{}, err
+	}
+	wasBlocked := m.blocked[rec.ID]
+	delete(m.blocked, rec.ID)
+	f := &friend{rec: rec, wake: make(chan struct{}, 1)}
+	m.friends[rec.ID] = f
+	m.startLoopLocked(f)
+	st := m.statusLocked(f)
+	m.mu.Unlock()
+
+	m.log.Info("friend added", "peer", rec.ID.Fingerprint(), "name", rec.Name)
+	m.emit(Event{Kind: FriendsChanged, ID: rec.ID})
+	m.emit(Event{Kind: RequestsChanged, ID: rec.ID}) // a request for this key is gone
+	if wasBlocked {
+		m.emit(Event{Kind: BlockedChanged, ID: rec.ID})
+	}
+	return st, nil
+}
+
+// RemoveFriend stops trusting a friend and drops their connection at once.
+func (m *Manager) RemoveFriend(ctx context.Context, id identity.PeerID) error {
+	m.mu.Lock()
+	f, ok := m.friends[id]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	if err := m.opts.Store.DeleteFriend(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		m.mu.Unlock()
+		return err
+	}
+	s := m.dropLocked(f)
+	m.mu.Unlock()
+	closeSession(s, codeNotFriends)
+	m.log.Info("friend removed", "peer", id.Fingerprint())
+	m.emit(Event{Kind: FriendsChanged, ID: id})
+	return nil
+}
+
+// dropLocked forgets a friend in memory and stops dialing them. It returns
+// their session, which the caller closes after unlocking (closing waits for
+// the connection to wind down).
+func (m *Manager) dropLocked(f *friend) *session {
+	delete(m.friends, f.rec.ID)
+	if f.stop != nil {
+		f.stop()
+	}
+	return f.sess
+}
+
+func closeSession(s *session, code quic.ApplicationErrorCode) {
+	if s != nil {
+		s.close(code, "")
+	}
+}
+
+// RenameFriend sets our local nickname for a friend ("" clears it).
+func (m *Manager) RenameFriend(ctx context.Context, id identity.PeerID, nickname string) error {
+	nickname = identity.CleanName(nickname)
+	m.mu.Lock()
+	f, ok := m.friends[id]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	if err := m.opts.Store.SetFriendNickname(ctx, id, nickname); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	f.rec.Nickname = nickname
+	m.mu.Unlock()
+	m.emit(Event{Kind: FriendChanged, ID: id})
+	return nil
+}
+
+// Block puts a friend or requester on the deny list: they are removed and
+// their future requests are silently dropped.
+func (m *Manager) Block(ctx context.Context, id identity.PeerID) error {
+	m.mu.Lock()
+	var b store.BlockedPeer
+	f, isFriend := m.friends[id]
+	if isFriend {
+		b = store.BlockedPeer{ID: id, PublicKey: f.rec.PublicKey, Name: f.rec.Name}
+	} else {
+		r, err := m.opts.Store.FriendRequest(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			m.mu.Unlock()
+			return ErrNotFound
+		}
+		if err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		b = store.BlockedPeer{ID: id, PublicKey: r.PublicKey, Name: r.Name}
+	}
+	b.BlockedAt = time.Now().UTC()
+	if err := m.opts.Store.Block(ctx, b); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.blocked[id] = true
+	var sess *session
+	if isFriend {
+		sess = m.dropLocked(f)
+	}
+	m.mu.Unlock()
+	closeSession(sess, codeNotFriends)
+	m.log.Info("peer blocked", "peer", id.Fingerprint())
+	if isFriend {
+		m.emit(Event{Kind: FriendsChanged, ID: id})
+	} else {
+		m.emit(Event{Kind: RequestsChanged, ID: id})
+	}
+	m.emit(Event{Kind: BlockedChanged, ID: id})
+	return nil
+}
+
+// Unblock removes a key from the deny list.
+func (m *Manager) Unblock(ctx context.Context, id identity.PeerID) error {
+	m.mu.Lock()
+	err := m.opts.Store.Unblock(ctx, id)
+	if err == nil {
+		delete(m.blocked, id)
+	}
+	m.mu.Unlock()
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	}
+	if err == nil {
+		m.emit(Event{Kind: BlockedChanged, ID: id})
+	}
+	return err
+}
+
+// RejectRequest discards a pending request (they may ask again; Block
+// stops that).
+func (m *Manager) RejectRequest(ctx context.Context, id identity.PeerID) error {
+	err := m.opts.Store.DeleteFriendRequest(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	}
+	if err == nil {
+		m.emit(Event{Kind: RequestsChanged, ID: id})
+	}
+	return err
+}
+
+// --- TLS -------------------------------------------------------------------
+
+// serverTLS accepts friends, and strangers only while friend requests are
+// on (those connections can do nothing but leave a request).
+func (m *Manager) serverTLS() *tls.Config {
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{m.cert},
+		ClientAuth:   tls.RequireAnyClientCert,
+		NextProtos:   []string{ALPN},
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			pub, err := identity.PeerKey(raw)
+			if err != nil {
+				return err
+			}
+			id := identity.IDFromKey(pub)
+			if id == m.opts.Identity.ID {
+				return errors.New("connection from our own key")
+			}
+			m.mu.Lock()
+			_, isFriend := m.friends[id]
+			allowed := isFriend || (m.acceptRequests && !m.blocked[id])
+			m.mu.Unlock()
+			if !allowed {
+				return errNotFriends
+			}
+			if !isFriend && !m.reqLimit.allow() {
+				return errors.New("too many friend requests")
+			}
+			return nil
+		},
+	}
+}
+
+// clientTLS accepts only the expected friend's key.
+func (m *Manager) clientTLS(expected ed25519.PublicKey) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		Certificates:       []tls.Certificate{m.cert},
+		NextProtos:         []string{ALPN},
+		ServerName:         "relvia",
+		InsecureSkipVerify: true, // replaced by the key pin below
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			pub, err := identity.PeerKey(raw)
+			if err != nil {
+				return err
+			}
+			if !pub.Equal(expected) {
+				return errors.New("peer presented a different key")
+			}
+			return nil
+		},
+	}
+}
+
+func connPeerKey(conn *quic.Conn) (ed25519.PublicKey, error) {
+	certs := conn.ConnectionState().TLS.PeerCertificates
+	raw := make([][]byte, len(certs))
+	for i, c := range certs {
+		raw[i] = c.Raw
+	}
+	return identity.PeerKey(raw)
+}
+
+// --- Hello -----------------------------------------------------------------
+
+func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
+	h := &pb.Hello{
+		ProtocolVersion: ProtocolVersion,
+		DisplayName:     m.Name(),
+		Addresses:       identity.AddressesToProto(m.Addresses()),
+	}
+	if a, err := identity.ParseAddress(conn.RemoteAddr().String()); err == nil {
+		h.ObservedAddress = a
+	}
+	return &pb.Envelope{Msg: &pb.Envelope_Hello{Hello: h}}
+}
+
+func readHello(st *quic.Stream) (*pb.Hello, error) {
+	st.SetReadDeadline(time.Now().Add(helloTimeout))
+	defer st.SetReadDeadline(time.Time{})
+	env, err := readFrame(st)
+	if err != nil {
+		return nil, err
+	}
+	h := env.GetHello()
+	if h == nil {
+		return nil, errors.New("expected Hello")
+	}
+	return h, nil
+}
+
+// closeReason maps a remote CONNECTION_CLOSE to one of our errors.
+func closeReason(err error) error {
+	var ae *quic.ApplicationError
+	if errors.As(err, &ae) && ae.Remote {
+		switch ae.ErrorCode {
+		case codeDuplicate:
+			return errDuplicate
+		case codeRequestRecorded:
+			return errRequestRecorded
+		case codeNotFriends:
+			return errNotFriends
+		}
+	}
+	var te *quic.TransportError
+	if errors.As(err, &te) && te.Remote && te.ErrorCode.IsCryptoError() {
+		return errors.New("they refused the connection (they may not have added you yet)")
+	}
+	return err
+}
+
+// --- Incoming --------------------------------------------------------------
+
+func (m *Manager) acceptLoop() {
+	for {
+		conn, err := m.ln.Accept(m.ctx)
+		if err != nil {
+			return
+		}
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.handleIncoming(conn)
+		}()
+	}
+}
+
+func (m *Manager) handleIncoming(conn *quic.Conn) {
+	pub, err := connPeerKey(conn)
+	if err != nil {
+		conn.CloseWithError(codeProtocol, "")
+		return
+	}
+	id := identity.IDFromKey(pub)
+	ctx, cancel := context.WithTimeout(m.ctx, helloTimeout)
+	st, err := conn.AcceptStream(ctx)
+	cancel()
+	if err != nil {
+		conn.CloseWithError(codeProtocol, "no control stream")
+		return
+	}
+	h, err := readHello(st)
+	if err != nil {
+		conn.CloseWithError(codeProtocol, "bad hello")
+		return
+	}
+	m.mu.Lock()
+	_, isFriend := m.friends[id]
+	m.mu.Unlock()
+	if !isFriend {
+		m.recordRequest(conn, pub, h)
+		return
+	}
+	_, _ = m.register(id, conn, st, h, false)
+}
+
+// recordRequest saves a stranger's connection as a friend request.
+func (m *Manager) recordRequest(conn *quic.Conn, pub ed25519.PublicKey, h *pb.Hello) {
+	id := identity.IDFromKey(pub)
+	m.mu.Lock()
+	allowed := m.acceptRequests && !m.blocked[id]
+	m.mu.Unlock()
+	if !allowed {
+		conn.CloseWithError(codeNotFriends, "")
+		return
+	}
+	ctx := m.ctx
+	_, err := m.opts.Store.FriendRequest(ctx, id)
+	isNew := errors.Is(err, store.ErrNotFound)
+	if isNew {
+		if n, err := m.opts.Store.CountFriendRequests(ctx); err != nil || n >= maxPendingRequests {
+			m.log.Warn("dropping friend request: too many pending", "peer", id.Fingerprint())
+			conn.CloseWithError(codeNotFriends, "")
+			return
+		}
+	}
+	r := store.FriendRequest{
+		ID:         id,
+		PublicKey:  pub,
+		Name:       identity.CleanName(h.DisplayName),
+		Addresses:  identity.AddressesFromProto(h.Addresses),
+		ReceivedAt: time.Now().UTC(),
+		LastAddr:   conn.RemoteAddr().String(),
+	}
+	if err := m.opts.Store.PutFriendRequest(ctx, r); err != nil {
+		m.log.Error("store friend request", "err", err)
+		conn.CloseWithError(codeNotFriends, "")
+		return
+	}
+	if isNew {
+		m.log.Info("friend request received", "peer", id.Fingerprint(), "name", r.Name, "addr", r.LastAddr)
+	}
+	conn.CloseWithError(codeRequestRecorded, "friend request recorded")
+	m.emit(Event{Kind: RequestsChanged, ID: id})
+}
+
+// --- Sessions --------------------------------------------------------------
+
+// preferNew decides a duplicate-connection race: keep the connection dialed
+// by the peer with the higher ID, so both sides pick the same one. Between
+// two connections from the same dialer, the newer one wins (the old one is
+// probably dead).
+func preferNew(newS, oldS *session) bool {
+	dn, do := newS.dialer(), oldS.dialer()
+	if dn == do {
+		return true
+	}
+	return dn.Compare(do) > 0
+}
+
+// register turns an authenticated connection with a received Hello into
+// the friend's session. For incoming connections it sends our Hello reply.
+func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool) (*session, error) {
+	s := newSession(m, id, conn, st, outgoing)
+	name := identity.CleanName(h.DisplayName)
+	addrs := identity.AddressesFromProto(h.Addresses)
+
+	m.mu.Lock()
+	f, ok := m.friends[id]
+	if !ok {
+		m.mu.Unlock()
+		conn.CloseWithError(codeNotFriends, "")
+		return nil, errNotFriends
+	}
+	old := f.sess
+	if old != nil && !preferNew(s, old) {
+		m.mu.Unlock()
+		conn.CloseWithError(codeDuplicate, "duplicate connection")
+		return nil, errDuplicate
+	}
+	f.sess = s
+	f.requestSent, f.lastErr = false, ""
+	if name != "" {
+		f.rec.Name = name
+	}
+	if len(addrs) > 0 {
+		f.rec.Addresses = addrs
+	}
+	f.rec.LastAddr, f.rec.LastSeenAt = s.remoteAddr, s.connectedAt.UTC()
+	rec := f.rec
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
+	m.mu.Unlock()
+
+	if old != nil {
+		old.close(codeDuplicate, "duplicate connection")
+	}
+	if !outgoing {
+		// Reply before the session starts, so Hello is the first message
+		// the dialer reads.
+		if err := s.send(m.hello(conn)); err != nil {
+			s.close(codeProtocol, "")
+		}
+	}
+	s.log.Info("friend connected", "outgoing", outgoing)
+	if err := m.opts.Store.UpdateFriendProfile(m.ctx, id, rec.Name, rec.Addresses); err != nil && m.ctx.Err() == nil {
+		s.log.Warn("save friend profile", "err", err)
+	}
+	if err := m.opts.Store.TouchFriend(m.ctx, id, rec.LastAddr, rec.LastSeenAt); err != nil && m.ctx.Err() == nil {
+		s.log.Warn("save friend last seen", "err", err)
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		s.run()
+		m.sessionEnded(s)
+	}()
+	m.emit(Event{Kind: FriendChanged, ID: id})
+	return s, nil
+}
+
+func (m *Manager) sessionEnded(s *session) {
+	m.mu.Lock()
+	f, ok := m.friends[s.peer]
+	current := ok && f.sess == s
+	if current {
+		f.sess = nil
+		f.rec.LastSeenAt = time.Now().UTC()
+	}
+	m.mu.Unlock()
+	if !current {
+		return
+	}
+	s.log.Info("friend disconnected")
+	if m.ctx.Err() == nil {
+		_ = m.opts.Store.TouchFriend(m.ctx, s.peer, s.remoteAddr, time.Now().UTC())
+	}
+	m.emit(Event{Kind: FriendChanged, ID: s.peer})
+}
+
+func (m *Manager) sessionUpdated(s *session) {
+	m.emit(Event{Kind: FriendChanged, ID: s.peer})
+}
+
+func (m *Manager) profileReceived(s *session, name string, addrs []*pb.Address) {
+	name = identity.CleanName(name)
+	list := identity.AddressesFromProto(addrs)
+	m.mu.Lock()
+	f, ok := m.friends[s.peer]
+	if !ok || f.sess != s {
+		m.mu.Unlock()
+		return
+	}
+	if name != "" {
+		f.rec.Name = name
+	}
+	if len(list) > 0 {
+		f.rec.Addresses = list
+	}
+	rec := f.rec
+	m.mu.Unlock()
+	_ = m.opts.Store.UpdateFriendProfile(m.ctx, s.peer, rec.Name, rec.Addresses)
+	m.emit(Event{Kind: FriendChanged, ID: s.peer})
+}
+
+// --- Outgoing --------------------------------------------------------------
+
+func (m *Manager) startLoopLocked(f *friend) {
+	if m.tr == nil || m.ctx == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	f.stop = cancel
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.runFriend(ctx, f)
+	}()
+}
+
+func jitter(d time.Duration) time.Duration {
+	return d/2 + rand.N(d)
+}
+
+// runFriend keeps one friend connected: it waits while a session is up and
+// otherwise dials with exponential backoff.
+func (m *Manager) runFriend(ctx context.Context, f *friend) {
+	backoff := backoffMin
+	sleep := func(d time.Duration) bool {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-f.wake:
+			backoff = backoffMin
+		case <-ctx.Done():
+			return false
+		}
+		return true
+	}
+	for ctx.Err() == nil {
+		m.mu.Lock()
+		s := f.sess
+		m.mu.Unlock()
+		if s != nil {
+			select {
+			case <-s.done:
+			case <-ctx.Done():
+				return
+			}
+			backoff = backoffMin
+			// A short random pause, so both sides don't redial in lockstep.
+			if !sleep(jitter(time.Second)) {
+				return
+			}
+			continue
+		}
+
+		m.setDialing(f, true, nil)
+		err := m.dialFriend(ctx, f)
+		if ctx.Err() != nil {
+			return
+		}
+		m.setDialing(f, false, err)
+		switch {
+		case err == nil:
+			continue
+		case errors.Is(err, errDuplicate):
+			// The other connection is (about to be) registered.
+			if !sleep(jitter(time.Second)) {
+				return
+			}
+			continue
+		case errors.Is(err, errRequestRecorded):
+			if !sleep(jitter(requestRetry)) {
+				return
+			}
+			continue
+		}
+		wait := jitter(backoff)
+		backoff = min(backoff*2, backoffMax)
+		if !sleep(wait) {
+			return
+		}
+	}
+}
+
+func (m *Manager) setDialing(f *friend, dialing bool, err error) {
+	m.mu.Lock()
+	if m.friends[f.rec.ID] != f {
+		m.mu.Unlock()
+		return
+	}
+	changed := f.dialing != dialing
+	f.dialing = dialing
+	if !dialing {
+		req := errors.Is(err, errRequestRecorded)
+		var msg string
+		if err != nil && !errors.Is(err, errDuplicate) && !req {
+			msg = err.Error()
+		}
+		changed = changed || f.requestSent != req || f.lastErr != msg
+		if f.sess == nil {
+			f.requestSent, f.lastErr = req, msg
+		}
+	}
+	id := f.rec.ID
+	m.mu.Unlock()
+	if changed {
+		m.emit(Event{Kind: FriendChanged, ID: id})
+	}
+}
+
+type dialResult struct {
+	conn *quic.Conn
+	addr string
+	err  error
+}
+
+// dialFriend tries every known address of a friend at once (staggered) and
+// keeps the first connection that completes the handshake.
+func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
+	m.mu.Lock()
+	targets := dialTargets(f.rec.LastAddr, f.rec.Addresses)
+	pub := ed25519.PublicKey(f.rec.PublicKey)
+	id := f.rec.ID
+	m.mu.Unlock()
+	if len(targets) == 0 {
+		return errNoAddresses
+	}
+
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	results := make(chan dialResult, len(targets))
+	for i, addr := range targets {
+		go func() {
+			if i > 0 {
+				t := time.NewTimer(time.Duration(i) * dialStagger)
+				select {
+				case <-t.C:
+				case <-dctx.Done():
+					t.Stop()
+					results <- dialResult{addr: addr, err: dctx.Err()}
+					return
+				}
+			}
+			conn, err := m.dial(dctx, addr, pub)
+			results <- dialResult{conn: conn, addr: addr, err: err}
+		}()
+	}
+	var conn *quic.Conn
+	var errs []error
+	got := 0
+	for got < len(targets) && conn == nil {
+		r := <-results
+		got++
+		if r.err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", r.addr, closeReason(r.err)))
+			continue
+		}
+		conn = r.conn
+	}
+	cancel()
+	if remaining := len(targets) - got; remaining > 0 {
+		go func() {
+			for range remaining {
+				if r := <-results; r.conn != nil {
+					r.conn.CloseWithError(codeNormal, "")
+				}
+			}
+		}()
+	}
+	if conn == nil {
+		return summarizeDialErrors(errs)
+	}
+
+	st, err := conn.OpenStreamSync(ctx)
+	if err != nil {
+		conn.CloseWithError(codeProtocol, "")
+		return closeReason(err)
+	}
+	if err := writeFrame(st, m.hello(conn)); err != nil {
+		conn.CloseWithError(codeProtocol, "")
+		return closeReason(err)
+	}
+	h, err := readHello(st)
+	if err != nil {
+		conn.CloseWithError(codeProtocol, "")
+		return closeReason(err)
+	}
+	_, err = m.register(id, conn, st, h, true)
+	return err
+}
+
+func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) (*quic.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("host not found")
+	}
+	ap, err := netip.ParseAddrPort(net.JoinHostPort(ips[0].Unmap().String(), port))
+	if err != nil {
+		return nil, err
+	}
+	return m.tr.Dial(ctx, net.UDPAddrFromAddrPort(ap), m.clientTLS(pub), m.quicConf)
+}
+
+// summarizeDialErrors prefers a meaningful refusal over timeouts on other
+// addresses.
+func summarizeDialErrors(errs []error) error {
+	for _, want := range []error{errRequestRecorded, errNotFriends, errDuplicate} {
+		for _, e := range errs {
+			if errors.Is(e, want) {
+				return want
+			}
+		}
+	}
+	if len(errs) == 1 {
+		return errs[0]
+	}
+	return fmt.Errorf("could not reach any of %d addresses", len(errs))
+}

@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package peer
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+)
+
+// node is one in-process peer for tests.
+type node struct {
+	t      *testing.T
+	dir    string
+	id     *identity.Identity
+	db     *store.Store
+	m      *Manager
+	events chan Event
+	listen string
+}
+
+func testLog() *slog.Logger {
+	if os.Getenv("RELVIA_TEST_LOG") != "" {
+		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func newNode(t *testing.T, name string, acceptRequests bool) *node {
+	t.Helper()
+	dir := t.TempDir()
+	id, err := identity.LoadOrCreate(filepath.Join(dir, "identity-key.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &node{t: t, dir: dir, id: id, listen: "127.0.0.1:0"}
+	n.start(name, acceptRequests)
+	return n
+}
+
+func (n *node) start(name string, acceptRequests bool) {
+	t := n.t
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(n.dir, "relvia.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.db = db
+	n.events = make(chan Event, 1024)
+	events := n.events
+	n.m = New(Options{
+		Log:            testLog().With("node", name),
+		Identity:       n.id,
+		Store:          db,
+		Listen:         n.listen,
+		Name:           name,
+		AcceptRequests: acceptRequests,
+		OnEvent: func(ev Event) {
+			select {
+			case events <- ev:
+			default:
+			}
+		},
+	})
+	if err := n.m.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.m.ListenError(); err != nil {
+		t.Fatal(err)
+	}
+	// Restarts reuse the port, so friends' saved addresses stay valid.
+	n.listen = n.m.ListenAddress()
+	t.Cleanup(n.stop)
+}
+
+func (n *node) stop() {
+	if n.m != nil {
+		n.m.Stop()
+		n.db.Close()
+		n.m = nil
+	}
+}
+
+func (n *node) code() *identity.FriendCode {
+	n.t.Helper()
+	s, err := n.m.FriendCode()
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	fc, err := identity.ParseFriendCode(s)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return fc
+}
+
+func (n *node) add(other *node) {
+	n.t.Helper()
+	if _, err := n.m.AddFriend(context.Background(), other.code(), ""); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (n *node) state(of *node) FriendStatus {
+	st, _ := n.m.Friend(of.id.ID)
+	return st
+}
+
+func (n *node) requests() []store.FriendRequest {
+	r, err := n.db.FriendRequests(context.Background())
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return r
+}
+
+func TestMutualAddConnects(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNode(t, "Bob", false)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "both online", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+	waitFor(t, "latency measured", 5*time.Second, func() bool {
+		return a.state(b).RTT > 0 && b.state(a).RTT > 0
+	})
+	if got := a.state(b).Name; got != "Bob" {
+		t.Errorf("Alice sees name %q", got)
+	}
+	// Names learned from Hello are saved, as is the address.
+	f, err := b.db.Friend(context.Background(), a.id.ID)
+	if err != nil || f.Name != "Alice" || f.LastAddr == "" || f.LastSeenAt.IsZero() {
+		t.Errorf("stored friend %+v, %v", f, err)
+	}
+
+	// A new display name reaches the friend.
+	a.m.SetName("Alice Liddell")
+	waitFor(t, "name update", 5*time.Second, func() bool { return b.state(a).Name == "Alice Liddell" })
+}
+
+func TestFriendRequestFlow(t *testing.T) {
+	a := newNode(t, "Alice", true)
+	b := newNode(t, "Bob", true)
+	a.add(b) // one-way: Bob doesn't know Alice yet
+
+	waitFor(t, "request at Bob", 10*time.Second, func() bool { return len(b.requests()) == 1 })
+	r := b.requests()[0]
+	if r.ID != a.id.ID || r.Name != "Alice" || len(r.Addresses) == 0 {
+		t.Fatalf("request %+v", r)
+	}
+	waitFor(t, "Alice sees request sent", 5*time.Second, func() bool { return a.state(b).RequestSent })
+	if st := a.state(b).State; st == Online {
+		t.Fatal("online before acceptance")
+	}
+
+	if _, err := b.m.AcceptRequest(context.Background(), a.id.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.requests()) != 0 {
+		t.Fatal("request not cleared on accept")
+	}
+	waitFor(t, "both online after accept", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+	if a.state(b).RequestSent {
+		t.Fatal("RequestSent still set when online")
+	}
+}
+
+func TestRequestsOffRefuses(t *testing.T) {
+	a := newNode(t, "Alice", true)
+	b := newNode(t, "Bob", false)
+	a.add(b)
+	waitFor(t, "dial error", 10*time.Second, func() bool { return a.state(b).LastError != "" })
+	if len(b.requests()) != 0 {
+		t.Fatal("request stored while requests are off")
+	}
+	if st := a.state(b); st.State == Online || st.RequestSent {
+		t.Fatalf("state %+v", st)
+	}
+	// Bob adding Alice later connects (Bob dials at once).
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool { return a.state(b).State == Online })
+}
+
+func TestRemoveDropsImmediately(t *testing.T) {
+	a := newNode(t, "Alice", true)
+	b := newNode(t, "Bob", false)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+
+	start := time.Now()
+	if err := a.m.RemoveFriend(context.Background(), b.id.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.m.Friend(b.id.ID); ok {
+		t.Fatal("still listed after remove")
+	}
+	waitFor(t, "Bob sees Alice offline", 3*time.Second, func() bool { return b.state(a).State != Online })
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("drop took %v", d)
+	}
+	// Bob keeps trying; Alice accepts requests, so Bob ends up as one.
+	waitFor(t, "Bob's attempt recorded as a request", 15*time.Second, func() bool { return len(a.requests()) == 1 })
+	if err := a.m.RemoveFriend(context.Background(), b.id.ID); err != ErrNotFound {
+		t.Fatalf("second remove: %v", err)
+	}
+}
+
+func TestBlock(t *testing.T) {
+	a := newNode(t, "Alice", true)
+	b := newNode(t, "Bob", true)
+	b.add(a)
+	waitFor(t, "request at Alice", 10*time.Second, func() bool { return len(a.requests()) == 1 })
+	if err := a.m.Block(context.Background(), b.id.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.requests()) != 0 {
+		t.Fatal("request kept after block")
+	}
+	// Bob retrying is refused at the TLS layer and leaves no request.
+	b.m.mu.Lock()
+	f := b.m.friends[a.id.ID]
+	b.m.mu.Unlock()
+	if err := b.m.dialFriend(context.Background(), f); err == nil {
+		t.Fatal("blocked peer connected")
+	}
+	if len(a.requests()) != 0 {
+		t.Fatal("blocked peer left a request")
+	}
+	// Adding them deliberately lifts the block.
+	a.add(b)
+	if blocked, _ := a.db.IsBlocked(context.Background(), b.id.ID); blocked {
+		t.Fatal("still blocked after add")
+	}
+	waitFor(t, "online", 10*time.Second, func() bool { return a.state(b).State == Online })
+}
+
+func TestSimultaneousDialKeepsOneConnection(t *testing.T) {
+	for i := range 5 {
+		a := newNode(t, "Alice", false)
+		b := newNode(t, "Bob", false)
+		// Add both before either can dial, so both dial at once.
+		a.m.mu.Lock()
+		b.m.mu.Lock()
+		go a.add(b)
+		go b.add(a)
+		time.Sleep(10 * time.Millisecond)
+		b.m.mu.Unlock()
+		a.m.mu.Unlock()
+		waitFor(t, "online", 10*time.Second, func() bool {
+			return a.state(b).State == Online && b.state(a).State == Online
+		})
+		// Let any duplicate settle, then both must agree on one connection.
+		time.Sleep(500 * time.Millisecond)
+		a.m.mu.Lock()
+		sa := a.m.friends[b.id.ID].sess
+		a.m.mu.Unlock()
+		b.m.mu.Lock()
+		sb := b.m.friends[a.id.ID].sess
+		b.m.mu.Unlock()
+		if sa == nil || sb == nil {
+			t.Fatalf("round %d: session lost after settling", i)
+		}
+		if sa.dialer() != sb.dialer() {
+			t.Fatalf("round %d: sides kept different connections", i)
+		}
+		if sa.conn.Context().Err() != nil || sb.conn.Context().Err() != nil {
+			t.Fatalf("round %d: kept a closed connection", i)
+		}
+		a.stop()
+		b.stop()
+	}
+}
+
+func TestReconnectAfterRestart(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNode(t, "Bob", false)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool { return a.state(b).State == Online })
+
+	b.stop()
+	waitFor(t, "offline", 5*time.Second, func() bool { return a.state(b).State != Online })
+	b.start("Bob", false)
+	waitFor(t, "online again", 15*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+}
+
+func TestAddSelfAndDuplicate(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNode(t, "Bob", false)
+	if _, err := a.m.AddFriend(context.Background(), a.code(), ""); err != ErrSelf {
+		t.Fatalf("add self: %v", err)
+	}
+	a.add(b)
+	if _, err := a.m.AddFriend(context.Background(), b.code(), ""); err != ErrExists {
+		t.Fatalf("add twice: %v", err)
+	}
+}
+
+func TestAdvertisedAddresses(t *testing.T) {
+	ap := func(s string) net.Addr {
+		u, err := net.ResolveUDPAddr("udp", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	got := advertisedAddresses(ap("127.0.0.1:4000").(*net.UDPAddr).AddrPort(), []string{"my.ddns.net:4000", "bad"})
+	if len(got) != 2 || got[0] != "my.ddns.net:4000" || got[1] != "127.0.0.1:4000" {
+		t.Fatalf("specific listen: %v", got)
+	}
+	for _, a := range advertisedAddresses(ap("0.0.0.0:4000").(*net.UDPAddr).AddrPort(), nil) {
+		if _, err := identity.ParseAddress(a); err != nil {
+			t.Errorf("unparseable address %q", a)
+		}
+	}
+	if got := dialTargets("1.2.3.4:5", []string{"1.2.3.4:5", "x.example:5", "junk"}); len(got) != 2 {
+		t.Fatalf("dialTargets: %v", got)
+	}
+}
