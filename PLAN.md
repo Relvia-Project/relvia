@@ -804,6 +804,58 @@ Each phase ends with something runnable and tested.
   and disabled states with a *Set up path mapping…* hint when none applies.
 - **Exit**: large downloads complete, survive daemon restarts and network drops, and are
   byte-identical. A download made by a NAS daemon opens on the desktop through a mapping.
+- **Status: done (2026-12-18).** Daemon: peer messages `HashListRequest`/`Reply` and
+  `ChunkRequest`/`Reply` on their own QUIC streams (`transfer/1` Hello feature),
+  `internal/transfer` (upload server, single-source download manager, part files, bitfields,
+  queue, filename sanitising), store tables `downloads` and `download_groups` (migration 7),
+  API `downloads.list` / `add` / `addFolder` / `pause` / `resume` / `cancel` / `clear` /
+  `move` / `getSettings` / `setSettings`, `uploads.list`, events `download.state`,
+  `download.listChanged`, `download.progress`, `download.settingsChanged`,
+  `upload.progress`, `downloading` on `browse.list` files and `search.query` results, config
+  `[transfers] download_dir` / `share_downloads`, CLI `relvia get` / `relvia downloads` /
+  `relvia uploads`. GUI: `TransfersService`, `DownloadsModel` / `UploadsModel`, Transfers page
+  (downloads in queue order with folder downloads as expandable rows, uploads, pause, resume,
+  move, cancel with an option to keep the partial data, clear finished), Open / Show in Folder
+  / drag-out / Copy Daemon Path through path mappings with the *Set Up Path Mapping…* hint,
+  automatic *Test mapping* (`MappingHealth`), Download / Download To… / double-click in Browse
+  and Search (files and folders), files being downloaded tinted blue, Settings ▸ Downloads,
+  transfer speeds in the status bar (`tst_transfers`). Exit test: a NAS daemon in Docker
+  downloaded 3 GiB, 1.5 GiB and 2 GiB files from a Windows daemon. Along the way the NAS
+  daemon was restarted (`docker restart`), its network was cut for 20 s (`docker network
+  disconnect`) and the source daemon was killed and restarted. All three files ended
+  byte-identical (SHA-256). The GUI on the desktop, paired with the NAS daemon, then showed
+  the downloads. Open was disabled with the hint until a `/downloads` mapping was added. A
+  wrong mapping was reported as *Not found*, and the right one checked *OK* and resolved to
+  the file on this computer. Tests pass on Windows and Linux (Debian 13 / Qt 6.8, daemon with
+  `-race`).
+  Notes:
+  - Part files are named by content (`<root hex>.part` in `.relvia-incomplete`), so adding a
+    cancelled-but-kept or re-added file resumes it. Downloads into the download folder keep
+    their part files in its incomplete folder. Downloads to other folders use one inside the
+    chosen folder, and those folders are not indexed.
+  - Progress (an fsync, then the bitfield) is saved every 5 s and when a download stops. Each
+    chunk is verified on arrival and again by the uploader against its index before sending.
+    A source that sends bad data three times is avoided for that file.
+  - Errors on our side (disk full, no permission) pause the download with the message.
+    Missing or unavailable sources keep it queued with a backoff. "waiting" means no online
+    friend has the file. Free space (+64 MiB) is checked before a download starts.
+  - The download folder (default `~/Downloads/Relvia`) becomes a share the first time it is
+    used, visible to all friends or nobody (`shareDownloads`, default on). A folder inside
+    another share uses that share's visibility. There is no first-run checkbox yet; it's in
+    Settings ▸ Downloads. Completed downloads go straight into the index.
+  - Uploads: 32 slots (BUSY beyond), an LRU of 16 open handles closed after 30 s idle and
+    opened with `FILE_SHARE_DELETE` on Windows, so users can still delete or rename shared
+    files. A file whose size or mtime changed is not served, and its share is rescanned. The
+    uploads list is kept in memory only. Per-friend fairness and rate limits are Phase 5.
+  - `downloads.move` (top, up, down, bottom) stands in for `setPriority`. There is no
+    `downloads.detail` yet; per-source detail comes with swarming.
+  - SQLite transactions now begin `IMMEDIATE`. Deferred ones failed with
+    `SQLITE_BUSY_SNAPSHOT` under concurrent downloads.
+  - The Go race detector crashes randomly on Windows ("timer data corruption", faults in
+    unrelated code) in the transfer tests. Linux `-race` is clean and Windows runs without
+    `-race` are clean, so CI keeps `-race` on Linux only.
+  - A download whose source vanishes stays *active* until QUIC's idle timeout (~25 s) notices.
+    It then reconnects or waits for the friend.
 
 ### Phase 5 — Multi-source swarming
 - Source discovery, `HaveMap` and `HaveUpdate`, partial sources, adaptive per-source pipelines,
