@@ -176,6 +176,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// Transactions here all write. Taking the write lock at BEGIN lets
+	// busy_timeout wait for other writers; a deferred transaction that reads
+	// first fails at once with SQLITE_BUSY_SNAPSHOT if another connection
+	// committed meanwhile.
+	q.Add("_txlock", "immediate")
 	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
