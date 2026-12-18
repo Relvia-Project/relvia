@@ -165,12 +165,25 @@ func classify(in classInput) Reachability {
 			direct = true
 		}
 	}
-	ports := map[netip.Addr]map[uint16]bool{}
-	for _, a := range outside {
-		if ports[a.Addr()] == nil {
-			ports[a.Addr()] = map[uint16]bool{}
+	// Different ports for one IP mean a new mapping per destination. Only
+	// observations made together are compared: one round of STUN answers
+	// with each other, live friends with each other. A STUN answer from
+	// minutes ago may describe a mapping the NAT has since replaced (it
+	// expired, or Linux moved it to dodge a clash with a punch attempt).
+	type key struct {
+		stun bool
+		ip   netip.Addr
+	}
+	ports := map[key]map[uint16]bool{}
+	for _, o := range in.obs {
+		if !o.Outside {
+			continue
 		}
-		ports[a.Addr()][a.Port()] = true
+		k := key{o.Server != "", o.Addr.Addr()}
+		if ports[k] == nil {
+			ports[k] = map[uint16]bool{}
+		}
+		ports[k][o.Addr.Port()] = true
 	}
 	for _, ps := range ports {
 		if len(ps) > 1 {

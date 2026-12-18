@@ -38,8 +38,15 @@ func TestClassifyWithSTUN(t *testing.T) {
 		{name: "symmetric before any friend",
 			in:    classInput{local: local, obs: []Observation{stunObs("s1", "198.51.100.4:6000"), stunObs("s2", "198.51.100.4:6001")}},
 			class: ClassSymmetric, symmetric: true, seen: "6000 by STUN (s1); at 198.51.100.4:6001 by STUN (s2)"},
+		// Not made at the same time: the NAT may have moved the mapping
+		// since STUN saw it. Both addresses are worth a try.
 		{name: "STUN and a friend disagree",
 			in:    classInput{local: local, obs: append(obs("198.51.100.4:6002"), stunObs("s1", "198.51.100.4:6000"))},
+			class: ClassNAT, external: []string{"198.51.100.4:6002", "198.51.100.4:6000"},
+			seen: "6002 by"},
+		{name: "two friends disagree",
+			in: classInput{local: local, obs: append(obs("198.51.100.4:6002", "198.51.100.4:6003"),
+				stunObs("s1", "198.51.100.4:6000"))},
 			class: ClassSymmetric, symmetric: true},
 		{name: "probably public",
 			in:    classInput{local: publicLocal, obs: []Observation{stunObs("s1", "203.0.113.7:47530")}},
