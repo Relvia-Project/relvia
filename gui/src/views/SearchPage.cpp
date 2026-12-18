@@ -183,8 +183,13 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, QWidget 
         if (connected)
             scheduleSearch(0);
     });
-    connect(m_friends, &FriendsService::friendsReset, this, &SearchPage::rebuildFriendFilter);
-    connect(m_friends, &FriendsService::loadedChanged, this, &SearchPage::rebuildFriendFilter);
+    auto friendsChanged = [this] {
+        rebuildFriendFilter();
+        if (m_query->text().simplified().isEmpty())
+            runSearch(); // the hint depends on having friends
+    };
+    connect(m_friends, &FriendsService::friendsReset, this, friendsChanged);
+    connect(m_friends, &FriendsService::loadedChanged, this, friendsChanged);
     connect(m_friends, &FriendsService::friendUpdated, this, [this] {
         rebuildFriendFilter();
         m_view->viewport()->update(); // names and online state
