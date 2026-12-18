@@ -28,6 +28,19 @@ struct BrowseFolder
     static BrowseFolder fromJson(const QJsonObject &o);
 };
 
+// Our own copy of a friend's file (same content), in one of our shares.
+struct LocalCopy
+{
+    qint64 shareId = 0;
+    QString shareName;
+    QString path; // within the share, with the file name
+
+    bool isValid() const { return !path.isEmpty(); }
+    // "Share/folder/name" as shown to the user.
+    QString displayPath() const { return shareName + u'/' + path; }
+    static LocalCopy fromJson(const QJsonObject &o);
+};
+
 struct BrowseFile
 {
     QString name;
@@ -35,6 +48,7 @@ struct BrowseFile
     QDateTime modTime;
     QString hash; // hex
     QString kind; // video, audio, image, archive, document, other
+    LocalCopy have; // valid if we already have it
 
     static BrowseFile fromJson(const QJsonObject &o);
 };
@@ -95,6 +109,7 @@ struct SearchResult
     int online = 0;  // of those, connected now
     int copies = 0;
     QList<SearchLocation> locations; // best match first
+    LocalCopy have;                  // valid if we already have it
 
     static SearchResult fromJson(const QJsonObject &o);
 };

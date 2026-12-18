@@ -11,6 +11,10 @@ QColor online();
 QColor pending(); // connecting, waiting
 QColor offline();
 
+// Text colour for friends' files we already have: the normal text colour
+// tinted green, so it stays readable in light and dark themes.
+QColor alreadyHave();
+
 // A small filled circle.
 QIcon dot(const QColor &color, int size = 10);
 

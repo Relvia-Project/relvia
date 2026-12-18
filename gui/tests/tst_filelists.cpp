@@ -4,6 +4,7 @@
 #include "client/FriendsService.h"
 #include "models/FriendsModel.h"
 #include "models/SearchModel.h"
+#include "models/StatusIcon.h"
 
 #include <QDir>
 #include <QFile>
@@ -84,7 +85,10 @@ private Q_SLOTS:
                                                   {u"hasFolders"_s, true}}}},
             {u"files"_s, QJsonArray{QJsonObject{{u"name"_s, u"Alien.mkv"_s}, {u"size"_s, 7},
                                                 {u"modTime"_s, u"2026-01-02T03:04:05Z"_s},
-                                                {u"hash"_s, u"00ff"_s}, {u"kind"_s, u"video"_s}}}},
+                                                {u"hash"_s, u"00ff"_s}, {u"kind"_s, u"video"_s},
+                                                {u"have"_s, QJsonObject{{u"shareId"_s, 9},
+                                                                        {u"shareName"_s, u"Mine"_s},
+                                                                        {u"path"_s, u"old/a.mkv"_s}}}}}},
         });
         QCOMPARE(l.shareId, 3);
         QVERIFY(l.online);
@@ -93,6 +97,10 @@ private Q_SLOTS:
         QVERIFY(l.folders[0].hasFolders);
         QCOMPARE(l.files[0].modTime, QDateTime(QDate(2026, 1, 2), QTime(3, 4, 5), QTimeZone::UTC));
         QCOMPARE(FileKinds::label(l.files[0].kind), u"Video"_s);
+        QVERIFY(l.files[0].have.isValid());
+        QCOMPARE(l.files[0].have.shareId, 9);
+        QCOMPARE(l.files[0].have.displayPath(), u"Mine/old/a.mkv"_s);
+        QVERIFY(!BrowseFile::fromJson(QJsonObject{{u"name"_s, u"x"_s}}).have.isValid());
 
         SearchParams p;
         p.text = u"x"_s;
@@ -122,7 +130,9 @@ private Q_SLOTS:
                  QJsonObject{{u"hash"_s, u"bb"_s}, {u"size"_s, 5}, {u"name"_s, u"notes.txt"_s},
                              {u"kind"_s, u"document"_s}, {u"sources"_s, 1}, {u"online"_s, 0},
                              {u"copies"_s, 1},
-                             {u"locations"_s, QJsonArray{location(u"f2"_s, u"Docs"_s, u"notes.txt"_s, false)}}},
+                             {u"locations"_s, QJsonArray{location(u"f2"_s, u"Docs"_s, u"notes.txt"_s, false)}},
+                             {u"have"_s, QJsonObject{{u"shareId"_s, 4}, {u"shareName"_s, u"Docs"_s},
+                                                     {u"path"_s, u"notes.txt"_s}}}},
              }},
         });
         SearchModel m;
@@ -146,6 +156,14 @@ private Q_SLOTS:
         QCOMPARE(m.resultAt(copy)->hash, u"aa"_s);
         QVERIFY(!m.data(copy, SearchModel::IsResultRole).toBool());
         QCOMPARE(m.indexOfHash(u"bb"_s).row(), 1);
+
+        // Files we already have are coloured, with a tooltip saying where.
+        QVERIFY(!m.data(film, Qt::ForegroundRole).isValid());
+        QVERIFY(!m.data(copy, Qt::ForegroundRole).isValid());
+        QCOMPARE(m.data(m.index(1, SearchModel::SizeColumn), Qt::ForegroundRole).value<QColor>(),
+                 StatusIcon::alreadyHave());
+        QCOMPARE(m.data(m.index(1, SearchModel::NameColumn), Qt::ToolTipRole).toString(),
+                 u"You already have this file: Docs/notes.txt"_s);
         QVERIFY(m.data(m.index(0, SearchModel::SizeColumn), SearchModel::SortRole).toLongLong() == 100);
         m.clear();
         QCOMPARE(m.rowCount(), 0);
@@ -188,6 +206,13 @@ private Q_SLOTS:
         QCOMPARE(changed.last().first().toString(), aliceId);
         QCOMPARE(FriendsModel::sharedText(*friends.findFriend(aliceId)), u"2 files, 13 bytes"_s);
 
+        // Bob has a renamed copy of Alien in a share no friend sees.
+        QTemporaryDir mine;
+        writeFile(mine.filePath(u"old/alien copy.mkv"_s), "alien");
+        QVERIFY(bob.call(u"shares.add"_s, QJsonObject{{u"path"_s, QDir::toNativeSeparators(mine.path())},
+                                                      {u"name"_s, u"Mine"_s},
+                                                      {u"allFriends"_s, false}}));
+
         const auto top = browse(lists, aliceId, 0, {});
         QVERIFY(top);
         QCOMPARE(top->folders.size(), 1);
@@ -198,6 +223,14 @@ private Q_SLOTS:
         QCOMPARE(sci->files.size(), 1);
         QCOMPARE(sci->files[0].name, u"Alien (1979).mkv"_s);
         QCOMPARE(sci->files[0].hash.size(), 64);
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                const auto l = browse(lists, aliceId, top->folders[0].shareId, u"Sci-Fi"_s);
+                return l && l->files.size() == 1 && l->files[0].have.isValid();
+            },
+            20000));
+        QCOMPARE(browse(lists, aliceId, top->folders[0].shareId, u"Sci-Fi"_s)->files[0].have.displayPath(),
+                 u"Mine/old/alien copy.mkv"_s);
         QVERIFY(!browse(lists, aliceId, top->folders[0].shareId, u"missing"_s));
 
         SearchParams p;
@@ -207,6 +240,7 @@ private Q_SLOTS:
         QCOMPARE(res->results.size(), 1);
         QCOMPARE(res->results[0].name, u"The.Avengers.2012.1080p.mkv"_s);
         QCOMPARE(res->results[0].locations[0].friendId, aliceId);
+        QVERIFY(!res->results[0].have.isValid());
         SearchModel model(&friends);
         model.setResults(*res);
         QCOMPARE(model.data(model.index(0, SearchModel::SourcesColumn)).toString(),
@@ -226,5 +260,5 @@ private Q_SLOTS:
     }
 };
 
-QTEST_GUILESS_MAIN(TestFileLists)
+QTEST_MAIN(TestFileLists) // the models use the palette
 #include "tst_filelists.moc"

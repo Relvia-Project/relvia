@@ -133,6 +133,16 @@ QVariant SearchModel::data(const QModelIndex &index, int role) const
         return r->hash;
     if (role == IsResultRole)
         return index.internalId() == 0;
+    if (r->have.isValid()) {
+        // Already ours: a different colour on the result and its copies.
+        if (role == Qt::ForegroundRole)
+            return StatusIcon::alreadyHave();
+        if (role == Qt::ToolTipRole && index.column() == NameColumn) {
+            const QString have = tr("You already have this file: %1").arg(r->have.displayPath());
+            const QVariant more = index.internalId() == 0 ? resultData(*r, NameColumn, role) : QVariant();
+            return more.isValid() ? have + u"\n\n"_s + more.toString() : have;
+        }
+    }
     if (index.internalId() == 0)
         return resultData(*r, index.column(), role);
     const SearchLocation *l = locationAt(index);

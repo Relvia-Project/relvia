@@ -2,6 +2,7 @@
 #include "views/BrowsePage.h"
 
 #include "client/FriendsService.h"
+#include "models/StatusIcon.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -463,6 +464,11 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         const QDateTime local = f.modTime.toLocalTime();
         auto *modified = new QStandardItem(QLocale().toString(local, QLocale::ShortFormat));
         modified->setData(local, ContentSortRole);
+        if (f.have.isValid()) {
+            for (QStandardItem *item : {name, size, type, modified})
+                item->setForeground(StatusIcon::alreadyHave());
+            name->setToolTip(tr("You already have this file: %1").arg(f.have.displayPath()));
+        }
         m_model->appendRow({name, size, type, modified});
     }
 

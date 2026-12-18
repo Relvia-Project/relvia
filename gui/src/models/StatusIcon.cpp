@@ -23,6 +23,15 @@ QColor offline()
     return QGuiApplication::palette().color(QPalette::PlaceholderText);
 }
 
+QColor alreadyHave()
+{
+    const QColor text = QGuiApplication::palette().color(QPalette::Text);
+    const QColor green = online();
+    auto mix = [](int a, int b) { return (a * 2 + b * 3) / 5; };
+    return QColor(mix(text.red(), green.red()), mix(text.green(), green.green()),
+                  mix(text.blue(), green.blue()));
+}
+
 QIcon dot(const QColor &color, int size)
 {
     QIcon icon;
