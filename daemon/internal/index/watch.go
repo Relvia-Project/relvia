@@ -6,10 +6,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 )
@@ -20,74 +17,76 @@ const (
 	watchMaxDirs = 64               // more pending dirs than this: rescan the share
 )
 
+// event is a filesystem change reported by a watch backend.
+type event struct {
+	shareID int64
+	path    string // absolute path of the changed entry
+	removed bool   // removed or renamed away
+	// overflow: events were lost; rescan the whole share.
+	overflow bool
+}
+
+// backend is an OS-specific change notifier. Recursive backends (Windows)
+// watch a whole share from addShare; per-folder backends (inotify) are
+// told about each folder through addDir as scans walk them.
+type backend interface {
+	addShare(id int64, root string)
+	removeShare(id int64)
+	addDir(id int64, dir string)
+	events() <-chan event
+	close()
+}
+
 // Watcher follows filesystem events in shares and queues scans of the
-// directories that changed. Directories are added as scans walk them
-// (Options.OnDir), since inotify watches aren't recursive.
+// folders that changed.
 type Watcher struct {
-	ix     *Indexer
-	share  func(id int64) (store.Share, bool)
-	fw     *fsnotify.Watcher
-	mu     sync.Mutex
-	dirs   map[string]int64 // watched dir → share ID
-	warned bool
+	ix    *Indexer
+	share func(id int64) (store.Share, bool)
+	b     backend // nil if no watcher could be created
 }
 
 // NewWatcher creates a watcher. share looks up a share's current settings.
-// If the OS watcher can't be created, the returned Watcher does nothing
-// (periodic rescans still catch changes).
+// If the OS watcher can't be created, the Watcher does nothing (periodic
+// rescans still catch changes).
 func NewWatcher(ix *Indexer, share func(id int64) (store.Share, bool)) *Watcher {
-	w := &Watcher{ix: ix, share: share, dirs: map[string]int64{}}
-	fw, err := fsnotify.NewWatcher()
+	w := &Watcher{ix: ix, share: share}
+	b, err := newBackend(ix.opts.Log)
 	if err != nil {
 		ix.opts.Log.Warn("filesystem watcher unavailable; relying on periodic rescans", "err", err)
 		return w
 	}
-	w.fw = fw
+	w.b = b
 	return w
 }
 
-// Add watches a directory of a share.
-func (w *Watcher) Add(shareID int64, dir string) {
-	if w.fw == nil {
-		return
+// AddShare starts watching a share (recursive backends).
+func (w *Watcher) AddShare(sh store.Share) {
+	if w.b != nil {
+		w.b.addShare(sh.ID, sh.Path)
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if _, ok := w.dirs[dir]; ok {
-		return
-	}
-	if err := w.fw.Add(dir); err != nil {
-		if !w.warned {
-			w.warned = true
-			w.ix.opts.Log.Warn("can't watch some folders; changes there are found by periodic rescans",
-				"dir", dir, "err", err)
-		}
-		return
-	}
-	w.dirs[dir] = shareID
 }
 
-// RemoveShare stops watching a share's directories.
-func (w *Watcher) RemoveShare(shareID int64) {
-	if w.fw == nil {
-		return
+// Add watches one folder of a share (per-folder backends); scans call it
+// through Options.OnDir.
+func (w *Watcher) Add(shareID int64, dir string) {
+	if w.b != nil {
+		w.b.addDir(shareID, dir)
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for d, id := range w.dirs {
-		if id == shareID {
-			w.fw.Remove(d)
-			delete(w.dirs, d)
-		}
+}
+
+// RemoveShare stops watching a share.
+func (w *Watcher) RemoveShare(shareID int64) {
+	if w.b != nil {
+		w.b.removeShare(shareID)
 	}
 }
 
 // Run delivers events until ctx is cancelled, then closes the watcher.
 func (w *Watcher) Run(ctx context.Context) {
-	if w.fw == nil {
+	if w.b == nil {
 		return
 	}
-	defer w.fw.Close()
+	defer w.b.close()
 	pending := map[int64]map[string]bool{}
 	var first time.Time
 	timer := time.NewTimer(time.Hour)
@@ -96,45 +95,22 @@ func (w *Watcher) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case err, ok := <-w.fw.Errors:
+		case ev, ok := <-w.b.events():
 			if !ok {
 				return
 			}
-			// Usually a queue overflow: rescan everything watched.
-			w.ix.opts.Log.Warn("filesystem watcher error; rescanning shares", "err", err)
-			w.mu.Lock()
-			for _, id := range w.dirs {
-				if pending[id] == nil {
-					pending[id] = map[string]bool{}
+			rel := ""
+			if !ev.overflow {
+				var keep bool
+				if rel, keep = w.locate(ev); !keep {
+					continue
 				}
-				pending[id][""] = true
 			}
-			w.mu.Unlock()
-			timer.Reset(watchQuiet)
-		case ev, ok := <-w.fw.Events:
-			if !ok {
-				return
+			if pending[ev.shareID] == nil {
+				pending[ev.shareID] = map[string]bool{}
 			}
-			if ev.Op == fsnotify.Chmod || w.ix.ignored(filepath.Base(ev.Name)) {
-				continue
-			}
-			id, rel, ok := w.locate(ev.Name)
-			if !ok {
-				continue
-			}
-			if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-				w.mu.Lock()
-				if _, watched := w.dirs[ev.Name]; watched {
-					w.fw.Remove(ev.Name)
-					delete(w.dirs, ev.Name)
-				}
-				w.mu.Unlock()
-			}
-			if pending[id] == nil {
-				pending[id] = map[string]bool{}
-			}
-			pending[id][rel] = true
-			if len(pending) == 1 && len(pending[id]) == 1 {
+			pending[ev.shareID][rel] = true
+			if len(pending) == 1 && len(pending[ev.shareID]) == 1 {
 				first = time.Now()
 			}
 			wait := watchQuiet
@@ -161,28 +137,23 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
-// locate maps an event path to its share and the '/'-separated directory
-// (relative to the share root) that should be rescanned: the parent of the
-// changed entry.
-func (w *Watcher) locate(p string) (int64, string, bool) {
-	parent := filepath.Dir(p)
-	w.mu.Lock()
-	id, ok := w.dirs[parent]
-	w.mu.Unlock()
+// locate maps an event to the '/'-separated folder (relative to the share
+// root) to rescan: the parent of the changed entry. keep is false for
+// changes the index doesn't care about (ignored names, outside the share).
+func (w *Watcher) locate(ev event) (rel string, keep bool) {
+	sh, ok := w.share(ev.shareID)
 	if !ok {
-		return 0, "", false
+		return "", false
 	}
-	sh, ok := w.share(id)
-	if !ok {
-		return 0, "", false
+	r, err := filepath.Rel(sh.Path, ev.path)
+	if err != nil || r == "." || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", false
 	}
-	rel, err := filepath.Rel(sh.Path, parent)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return 0, "", false
+	parts := strings.Split(filepath.ToSlash(r), "/")
+	for _, p := range parts {
+		if w.ix.ignored(p) {
+			return "", false
+		}
 	}
-	rel = filepath.ToSlash(rel)
-	if rel == "." {
-		rel = ""
-	}
-	return id, rel, true
+	return strings.Join(parts[:len(parts)-1], "/"), true
 }

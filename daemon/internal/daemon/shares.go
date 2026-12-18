@@ -83,6 +83,7 @@ func (s *shares) start(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	for _, sh := range all {
+		s.w.AddShare(sh)
 		s.ix.Scan(sh, "")
 	}
 	go s.w.Run(ctx)
@@ -299,6 +300,7 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 	s.cache[sh.ID] = sh
 	s.mu.Unlock()
 	s.log.Info("share added", "path", path, "id", sh.ID)
+	s.w.AddShare(sh)
 	s.ix.Scan(sh, "")
 	s.srv.Broadcast("share.listChanged", struct{}{})
 	return s.one(ctx, sh.ID)

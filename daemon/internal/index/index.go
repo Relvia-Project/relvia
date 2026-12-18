@@ -267,6 +267,9 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 		return errorf("share root %s: %s", sh.Path, msg)
 	}
 	ix.setShareError(sh.ID, "")
+	if !ix.indexable(sh.Path, subdir) {
+		return nil // under an ignored, hidden or symlinked folder
+	}
 
 	w := &walker{
 		ix:      ix,
@@ -289,6 +292,31 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 		return herr
 	}
 	return ctx.Err()
+}
+
+// indexable reports whether subdir lies under folders a full scan would
+// walk into (no ignored, hidden or symlinked folder on the way). A
+// recursive watcher reports changes everywhere, including inside folders
+// that aren't shared.
+func (ix *Indexer) indexable(root, subdir string) bool {
+	if subdir == "" {
+		return true
+	}
+	p := root
+	for _, part := range strings.Split(subdir, "/") {
+		if ix.ignored(part) {
+			return false
+		}
+		p = filepath.Join(p, part)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return true // gone: let the scan drop what was indexed there
+		}
+		if info.Mode()&fs.ModeSymlink != 0 || systemHidden(info) {
+			return false
+		}
+	}
+	return true
 }
 
 // walker holds the state of one scan.

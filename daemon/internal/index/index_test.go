@@ -267,3 +267,16 @@ func TestScanRemovesVanishedFolders(t *testing.T) {
 		t.Fatalf("after renames and deletes: %v", got)
 	}
 }
+
+func TestSubdirScanSkipsIgnoredAncestors(t *testing.T) {
+	e := newEnv(t)
+	e.write("ok/a.txt", "a")
+	e.write(".git/objects/b.txt", "b")
+	e.write("Thumbs.db", "x")
+	e.scan(".git/objects")
+	e.scan("ok")
+	got := e.files()
+	if len(got) != 1 || got["ok/a.txt"].Size != 1 {
+		t.Fatalf("indexed %v", got)
+	}
+}
