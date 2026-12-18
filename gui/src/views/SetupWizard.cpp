@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/SetupWizard.h"
+
+#include "client/DaemonClient.h"
+#include "client/FriendsService.h"
+#include "client/JsonRpcConnection.h"
+#include "client/RpcError.h"
+#include "client/SharesService.h"
+#include "client/TransfersService.h"
+#include "models/StatusIcon.h"
+#include "views/FileActions.h"
+#include "views/UiHelpers.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWizardPage>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QLabel *note(const QString &text, QWidget *parent)
+{
+    auto *l = new QLabel(text, parent);
+    l->setWordWrap(true);
+    Ui::makeSecondary(l);
+    return l;
+}
+
+void warn(QWidget *parent, const QString &what, const RpcError *e)
+{
+    if (e)
+        QMessageBox::warning(parent, what, Ui::sentence(e->message));
+}
+
+// 1. The name friends see.
+class NamePage : public QWizardPage
+{
+public:
+    explicit NamePage(FriendsService *friends)
+        : m_friends(friends)
+        , m_name(new QLineEdit(this))
+    {
+        setTitle(tr("Welcome to Relvia"));
+        setSubTitle(tr("Relvia shares folders with your friends, and only with them. "
+                       "A few questions, and you're ready to add your first friend."));
+        auto *label = new QLabel(tr("Your &name, as your friends will see it:"), this);
+        label->setBuddy(m_name);
+        m_name->setMaxLength(64);
+        auto *layout = new QVBoxLayout(this);
+        layout->addWidget(label);
+        layout->addWidget(m_name);
+        layout->addWidget(note(tr("You can change it later; friends see the new name the next time "
+                                  "they connect."),
+                               this));
+        layout->addStretch(1);
+
+        auto fill = [this] {
+            if (!m_name->isModified())
+                m_name->setText(m_friends->identity().name);
+        };
+        connect(m_friends, &FriendsService::identityChanged, this, fill);
+        fill();
+        connect(m_name, &QLineEdit::textChanged, this, &QWizardPage::completeChanged);
+    }
+
+    bool isComplete() const override { return !m_name->text().trimmed().isEmpty(); }
+
+    bool validatePage() override
+    {
+        const QString name = m_name->text().trimmed();
+        if (name != m_friends->identity().name)
+            m_friends->setName(name, this, [this](const RpcError *e) { warn(this, tr("Your Name"), e); });
+        return true;
+    }
+
+private:
+    FriendsService *m_friends;
+    QLineEdit *m_name;
+};
+
+// 2. The download folder, and whether friends can see it.
+class DownloadsPage : public QWizardPage
+{
+public:
+    DownloadsPage(DaemonClient *client, TransfersService *transfers)
+        : m_client(client)
+        , m_transfers(transfers)
+        , m_dir(new QLineEdit(this))
+        , m_share(new QCheckBox(tr("&Share files you download with your friends (recommended)"), this))
+    {
+        setTitle(tr("Downloads"));
+        setSubTitle(tr("Where files you download from friends are saved."));
+        m_dir->setReadOnly(true);
+        auto *change = new QPushButton(tr("&Change…"), this);
+        connect(change, &QPushButton::clicked, this, [this, change] {
+            const QString dir = FileActions::chooseDaemonFolder(m_client, this, change,
+                                                                tr("Choose the Download Folder"), m_dir->text());
+            if (!dir.isEmpty())
+                m_dir->setText(dir);
+        });
+        auto *row = new QHBoxLayout;
+        row->addWidget(m_dir, 1);
+        row->addWidget(change);
+
+        m_share->setChecked(true);
+        auto *layout = new QVBoxLayout(this);
+        layout->addWidget(new QLabel(tr("Download folder:"), this));
+        layout->addLayout(row);
+        if (!client->profile().isLocal())
+            layout->addWidget(note(tr("This folder is on %1, the computer running Relvia.")
+                                       .arg(client->profile().name),
+                                   this));
+        layout->addSpacing(12);
+        layout->addWidget(m_share);
+        layout->addWidget(note(tr("Friends can then get files you have downloaded from you as well, which "
+                                  "makes downloads faster for everyone. Anything you put in the download "
+                                  "folder is shared; move files out of it to stop sharing them."),
+                               this));
+        layout->addStretch(1);
+
+        auto fill = [this] {
+            if (m_dir->text().isEmpty())
+                m_dir->setText(m_transfers->settings().dir);
+        };
+        connect(m_transfers, &TransfersService::settingsChanged, this, fill);
+        fill();
+    }
+
+    bool validatePage() override
+    {
+        const DownloadSettings &cur = m_transfers->settings();
+        DownloadSettingsChange change;
+        if (!m_dir->text().isEmpty() && m_dir->text() != cur.dir)
+            change.dir = m_dir->text();
+        // Always sent: the folder may not be a share yet.
+        change.shareDownloads = m_share->isChecked();
+        m_transfers->setSettings(change, this, [this](const RpcError *e) { warn(this, tr("Downloads"), e); });
+        return true;
+    }
+
+private:
+    DaemonClient *m_client;
+    TransfersService *m_transfers;
+    QLineEdit *m_dir;
+    QCheckBox *m_share;
+};
+
+// 3. Other folders to share.
+class SharePage : public QWizardPage
+{
+public:
+    SharePage(DaemonClient *client, SharesService *shares)
+        : m_client(client)
+        , m_shares(shares)
+        , m_list(new QListWidget(this))
+    {
+        setTitle(tr("Share Folders"));
+        setSubTitle(tr("Choose folders your friends can browse and download from. "
+                       "You can skip this and add folders later."));
+        auto *add = new QPushButton(tr("&Add Folder…"), this);
+        auto *remove = new QPushButton(tr("&Remove"), this);
+        remove->setEnabled(false);
+        connect(add, &QPushButton::clicked, this, [this, add] {
+            const QString dir = FileActions::chooseDaemonFolder(m_client, this, add, tr("Share a Folder"));
+            if (dir.isEmpty() || !m_list->findItems(dir, Qt::MatchExactly).isEmpty())
+                return;
+            auto *item = new QListWidgetItem(Ui::folderIcon(), dir, m_list);
+            item->setData(Qt::UserRole, true); // new: share it when leaving the page
+        });
+        connect(remove, &QPushButton::clicked, this, [this] { delete m_list->currentItem(); });
+        connect(m_list, &QListWidget::currentItemChanged, this, [remove](QListWidgetItem *cur) {
+            remove->setEnabled(cur && cur->data(Qt::UserRole).toBool());
+        });
+
+        auto *buttons = new QVBoxLayout;
+        buttons->addWidget(add);
+        buttons->addWidget(remove);
+        buttons->addStretch(1);
+        auto *row = new QHBoxLayout;
+        row->addWidget(m_list, 1);
+        row->addLayout(buttons);
+        auto *layout = new QVBoxLayout(this);
+        layout->addLayout(row, 1);
+        layout->addWidget(note(tr("All your friends can see these folders. Later, on the Shares page, you "
+                                  "can choose which friends see each one."),
+                               this));
+        connect(m_shares, &SharesService::sharesReset, this, &SharePage::showShared);
+    }
+
+    void initializePage() override { showShared(); }
+
+    // Lists the folders already shared (the download folder, or from
+    // before) above the ones chosen here.
+    void showShared()
+    {
+        for (int i = m_list->count() - 1; i >= 0; --i) {
+            if (!m_list->item(i)->data(Qt::UserRole).toBool())
+                delete m_list->item(i);
+        }
+        int row = 0;
+        for (const Share &s : m_shares->shares()) {
+            auto *item = new QListWidgetItem(Ui::folderIcon(), tr("%1 (already shared)").arg(s.path));
+            item->setForeground(palette().color(QPalette::PlaceholderText));
+            m_list->insertItem(row++, item);
+        }
+    }
+
+    bool validatePage() override
+    {
+        for (int i = 0; i < m_list->count(); ++i) {
+            QListWidgetItem *item = m_list->item(i);
+            if (!item->data(Qt::UserRole).toBool())
+                continue;
+            const QString path = item->text();
+            delete item; // listed again once shared
+            --i;
+            m_shares->addShare(path, ShareSettings{}, this,
+                               [this](const RpcError *e) { warn(this, tr("Share Folders"), e); });
+        }
+        return true;
+    }
+
+private:
+    DaemonClient *m_client;
+    SharesService *m_shares;
+    QListWidget *m_list;
+};
+
+// 4. Whether friends can reach this computer.
+class NetworkPage : public QWizardPage
+{
+public:
+    explicit NetworkPage(DaemonClient *client)
+        : m_client(client)
+        , m_icon(new QLabel(this))
+        , m_summary(new QLabel(tr("Checking…"), this))
+        , m_explanation(note(QString(), this))
+        , m_timer(new QTimer(this))
+    {
+        setTitle(tr("Network Check"));
+        setSubTitle(tr("Whether friends can connect to you. Relvia works either way, but friends "
+                       "who can reach you directly get faster, more reliable transfers."));
+        m_summary->setWordWrap(true);
+        Ui::makeHeading(m_summary, 1.1);
+        m_explanation->setTextFormat(Qt::RichText);
+        auto *row = new QHBoxLayout;
+        row->addWidget(m_icon, 0, Qt::AlignTop);
+        row->addWidget(m_summary, 1);
+        auto *layout = new QVBoxLayout(this);
+        layout->addLayout(row);
+        layout->addWidget(m_explanation);
+        layout->addStretch(1);
+        layout->addWidget(note(tr("The check finishes once a friend outside your network is connected. "
+                                  "Settings ▸ Network shows the details at any time."),
+                               this));
+        m_icon->setPixmap(StatusIcon::dot(StatusIcon::pending(), 14).pixmap(14, 14));
+
+        m_timer->setInterval(2000);
+        connect(m_timer, &QTimer::timeout, this, &NetworkPage::poll);
+    }
+
+    void initializePage() override
+    {
+        poll();
+        m_timer->start();
+    }
+    void cleanupPage() override { m_timer->stop(); }
+    bool validatePage() override
+    {
+        m_timer->stop();
+        return true;
+    }
+
+private:
+    void poll()
+    {
+        if (m_client->state() != DaemonClient::State::Connected)
+            return;
+        m_client->rpc()->call(u"net.status"_s, QJsonValue(), this, [this](const QJsonValue &v) {
+            const QJsonObject s = v.toObject();
+            const QString cls = s.value("class"_L1).toString();
+            const QString port = s.value("port"_L1).toString();
+            QColor colour = StatusIcon::pending();
+            if (port == "closed"_L1 || cls == "symmetric"_L1 || cls == "cgnat"_L1)
+                colour = QColor(0xd0, 0x45, 0x3a);
+            else if (cls == "public"_L1 || cls == "mapped"_L1 || port == "open"_L1 || port == "mapped"_L1)
+                colour = StatusIcon::online();
+            m_icon->setPixmap(StatusIcon::dot(colour, 14).pixmap(14, 14));
+            m_summary->setText(s.value("summary"_L1).toString());
+            QString html = s.value("explanation"_L1).toString().toHtmlEscaped();
+            QString tips;
+            for (const QJsonValue &t : s.value("suggestions"_L1).toArray())
+                tips += u"<li>"_s + t.toString().toHtmlEscaped() + u"</li>"_s;
+            if (!tips.isEmpty())
+                html += u"<ul style=\"margin-left:-20px\">"_s + tips + u"</ul>"_s;
+            m_explanation->setText(html);
+        });
+    }
+
+    DaemonClient *m_client;
+    QLabel *m_icon;
+    QLabel *m_summary;
+    QLabel *m_explanation;
+    QTimer *m_timer;
+};
+
+// 5. The friend code, to send to a friend.
+class CodePage : public QWizardPage
+{
+public:
+    CodePage(SetupWizard *wizard, FriendsService *friends)
+        : m_friends(friends)
+        , m_code(new QPlainTextEdit(this))
+    {
+        setTitle(tr("Your Friend Code"));
+        setSubTitle(tr("You're set up. To share with a friend, you each add the other's friend code."));
+        setFinalPage(true);
+        m_code->setReadOnly(true);
+        m_code->setFont(Ui::monospaceFont());
+        m_code->setFixedHeight(m_code->fontMetrics().lineSpacing() * 5 + 12);
+        auto *copy = new QPushButton(tr("&Copy Code"), this);
+        connect(copy, &QPushButton::clicked, this, [this] {
+            QApplication::clipboard()->setText(m_friends->identity().friendCode);
+            m_copied->setText(tr("Copied. Send it to your friend by email or a message."));
+        });
+        m_copied = note(QString(), this);
+        auto *addFriend = new QPushButton(tr("&Add a Friend Now…"), this);
+        connect(addFriend, &QPushButton::clicked, wizard, &SetupWizard::requestAddFriend);
+
+        auto *copyRow = new QHBoxLayout;
+        copyRow->addWidget(copy);
+        copyRow->addWidget(m_copied, 1);
+        auto *addRow = new QHBoxLayout;
+        addRow->addWidget(addFriend);
+        addRow->addStretch(1);
+
+        auto *layout = new QVBoxLayout(this);
+        layout->addWidget(new QLabel(tr("1. Send your friend this code:"), this));
+        layout->addWidget(m_code);
+        layout->addLayout(copyRow);
+        layout->addSpacing(12);
+        layout->addWidget(new QLabel(tr("2. When your friend sends you their code, add them:"), this));
+        layout->addLayout(addRow);
+        layout->addStretch(1);
+        layout->addWidget(note(tr("A friend code isn't secret, but only people whose code you add can "
+                                  "see what you share."),
+                               this));
+
+        auto fill = [this] { m_code->setPlainText(m_friends->identity().friendCode); };
+        connect(m_friends, &FriendsService::identityChanged, this, fill);
+        fill();
+    }
+
+private:
+    FriendsService *m_friends;
+    QPlainTextEdit *m_code;
+    QLabel *m_copied;
+};
+
+} // namespace
+
+SetupWizard::SetupWizard(DaemonClient *client, FriendsService *friends, SharesService *shares,
+                         TransfersService *transfers, QWidget *parent)
+    : QWizard(parent)
+    , m_client(client)
+    , m_profile(client->profile().id)
+{
+    setWindowTitle(client->profile().isLocal() ? tr("Set Up Relvia")
+                                               : tr("Set Up Relvia — %1").arg(client->profile().name));
+    setOption(QWizard::NoBackButtonOnStartPage);
+    setOption(QWizard::NoCancelButtonOnLastPage);
+    setButtonText(QWizard::CancelButton, tr("Skip Setup"));
+    addPage(new NamePage(friends));
+    addPage(new DownloadsPage(client, transfers));
+    addPage(new SharePage(client, shares));
+    addPage(new NetworkPage(client));
+    addPage(new CodePage(this, friends));
+    resize(640, 500);
+}
+
+void SetupWizard::requestAddFriend()
+{
+    m_addFriend = true;
+    accept();
+}
+
+void SetupWizard::done(int result)
+{
+    // Connected to another daemon meanwhile: just close.
+    if (m_client->profile().id != m_profile) {
+        QWizard::done(result);
+        return;
+    }
+    if (result == QDialog::Rejected
+        && QMessageBox::question(this, tr("Skip Setup"),
+                                 tr("Skip the rest of setup? You can change all of this later in Settings "
+                                    "and on the Shares page."))
+               != QMessageBox::Yes) {
+        return;
+    }
+    // Either way it isn't offered again.
+    if (m_client->state() == DaemonClient::State::Connected)
+        m_client->rpc()->call(u"daemon.setupComplete"_s, QJsonValue(), nullptr, [](const QJsonValue &) {});
+    QWizard::done(result);
+}

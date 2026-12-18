@@ -67,6 +67,9 @@ private:
     void updateIndexSummary();
     void updateTransfersSummary();
     void copyMyCode();
+    // Offers the setup wizard once per connection to a daemon that isn't
+    // set up.
+    void maybeOfferSetup();
     bool localDaemonAvailable() const;
     void restoreSettings();
     void saveSettings() const;
@@ -109,4 +112,5 @@ private:
     QList<QAction *> m_pageActions;
     TrayIcon *m_tray;
     bool m_quitting = false;
+    QString m_setupOffered; // profile the wizard was last offered for
 };

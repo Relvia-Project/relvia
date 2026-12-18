@@ -845,8 +845,8 @@ Each phase ends with something runnable and tested.
     friend has the file. Free space (+64 MiB) is checked before a download starts.
   - The download folder (default `~/Downloads/Relvia`) becomes a share the first time it is
     used, visible to all friends or nobody (`shareDownloads`, default on). A folder inside
-    another share uses that share's visibility. There is no first-run checkbox yet; it's in
-    Settings ▸ Downloads. Completed downloads go straight into the index.
+    another share uses that share's visibility. The setup wizard asks (pre-ticked), and it's
+    also in Settings ▸ Downloads. Completed downloads go straight into the index.
   - Uploads: 32 slots (BUSY beyond), an LRU of 16 open handles closed after 30 s idle and
     opened with `FILE_SHARE_DELETE` on Windows, so users can still delete or rename shared
     files. A file whose size or mtime changed is not served, and its share is rescanned. The

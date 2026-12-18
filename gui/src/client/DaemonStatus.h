@@ -18,6 +18,9 @@ struct DaemonStatus
     qint64 uptimeSeconds = 0;
     QString dataDir;
     QString logDir;
+    // False until first-run setup is done; daemons from before setup existed
+    // don't report it, and count as set up.
+    bool setupDone = true;
     QString pathSeparator;
 
     bool isValid() const { return apiVersion > 0; }

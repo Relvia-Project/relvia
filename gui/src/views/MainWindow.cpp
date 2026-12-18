@@ -12,6 +12,7 @@
 #include "views/DisconnectedPage.h"
 #include "views/DownloadActions.h"
 #include "views/FileActions.h"
+#include "views/SetupWizard.h"
 #include "views/FriendsPage.h"
 #include "views/PairDialog.h"
 #include "views/SettingsDialog.h"
@@ -419,6 +420,36 @@ void MainWindow::onStateChanged()
     for (QAction *a : std::as_const(m_connectedActions))
         a->setEnabled(connected);
     updateFriendsSummary();
+    if (connected)
+        maybeOfferSetup();
+    else if (state == State::Disconnected)
+        m_setupOffered.clear();
+}
+
+void MainWindow::maybeOfferSetup()
+{
+    const QString profile = m_client->profile().id;
+    if (m_client->status().setupDone || m_setupOffered == profile)
+        return;
+    m_setupOffered = profile;
+    QTimer::singleShot(0, this, [this, profile] {
+        if (m_client->profile().id != profile || m_client->state() != DaemonClient::State::Connected)
+            return;
+        auto *wizard = new SetupWizard(m_client, m_friends, m_shares, m_transfers, this);
+        wizard->setAttribute(Qt::WA_DeleteOnClose);
+        connect(wizard, &QDialog::accepted, this, [this, wizard] {
+            if (wizard->addFriendRequested()) {
+                showFriendsPage();
+                m_friendsPage->addFriend();
+            }
+        });
+        // A wizard for one daemon makes no sense once connected to another.
+        connect(m_client, &DaemonClient::stateChanged, wizard, [this, wizard, profile] {
+            if (m_client->profile().id != profile)
+                wizard->close();
+        });
+        wizard->open();
+    });
 }
 
 bool MainWindow::localDaemonAvailable() const
