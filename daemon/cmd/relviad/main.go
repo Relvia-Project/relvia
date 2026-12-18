@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Command relviad is the Relvia daemon: it indexes shares, talks to friends
+// and runs transfers. It is controlled by the GUI or the relvia CLI over a
+// local JSON-RPC endpoint.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/daemon"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/instance"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/logging"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "relviad:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	var (
+		home        = flag.String("home", "", "use this directory for all daemon data (overrides "+config.HomeEnv+")")
+		endpoint    = flag.String("endpoint", "", "local control endpoint (default: platform-specific)")
+		logLevel    = flag.String("log-level", "", "log level: debug, info, warn, error (overrides config)")
+		quiet       = flag.Bool("quiet", false, "don't log to stderr")
+		showVersion = flag.Bool("version", false, "print version and exit")
+	)
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("relviad", buildinfo.Version)
+		return nil
+	}
+
+	paths, err := config.ResolvePaths(*home)
+	if err != nil {
+		return err
+	}
+	if err := paths.EnsureDirs(); err != nil {
+		return err
+	}
+
+	// Take the lock before touching the log file, so a second instance can't
+	// write into the running daemon's log.
+	lock, err := instance.Acquire(paths.LockFile())
+	if err != nil {
+		return fmt.Errorf("%w (data dir %s)", err, paths.DataDir)
+	}
+	defer lock.Release()
+
+	// Config warnings are collected until the logger exists.
+	var warnings [][]any
+	cfg, err := config.Load(paths.ConfigFile(), func(msg string, args ...any) {
+		warnings = append(warnings, append([]any{msg}, args...))
+	})
+	if err != nil {
+		return err
+	}
+	if *logLevel != "" {
+		cfg.Log.Level = *logLevel
+	}
+	level, err := config.ParseLevel(cfg.Log.Level)
+	if err != nil {
+		return err
+	}
+	log, logFile := logging.Setup(logging.Options{Level: level, LogDir: paths.LogDir, Stderr: !*quiet})
+	defer logFile.Close()
+	slog.SetDefault(log)
+	for _, w := range warnings {
+		log.Warn(w[0].(string), w[1:]...)
+	}
+
+	ep := *endpoint
+	if ep == "" {
+		ep = cfg.Control.Endpoint
+	}
+	if ep == "" {
+		ep = control.DefaultEndpoint(paths)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := daemon.Run(ctx, daemon.Options{Paths: paths, Config: cfg, Endpoint: ep, Log: log}); err != nil {
+		log.Error("daemon failed", "err", err)
+		return err
+	}
+	return nil
+}

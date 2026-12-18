@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package daemon wires the daemon's components together.
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"runtime"
+	"slices"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+)
+
+// shutdownDelay gives the daemon.shutdown reply time to reach the client
+// before sessions are closed.
+const shutdownDelay = 200 * time.Millisecond
+
+// Options configure Run.
+type Options struct {
+	Paths    config.Paths
+	Config   config.Config
+	Endpoint string // local control endpoint
+	Log      *slog.Logger
+
+	// Ready, if set, is called once the control endpoint is listening.
+	Ready func()
+}
+
+type daemon struct {
+	opts    Options
+	started time.Time
+	stop    context.CancelFunc
+}
+
+// Run starts the daemon and blocks until ctx is cancelled or a client calls
+// daemon.shutdown.
+func Run(ctx context.Context, opts Options) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	d := &daemon{opts: opts, started: time.Now(), stop: cancel}
+	srv := control.NewServer(opts.Log.With("component", "control"))
+	d.register(srv)
+
+	l, err := control.ListenLocal(opts.Endpoint)
+	if err != nil {
+		return err
+	}
+	opts.Log.Info("relviad started",
+		"version", buildinfo.Version, "pid", os.Getpid(),
+		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir)
+	if opts.Ready != nil {
+		opts.Ready()
+	}
+
+	err = srv.Serve(ctx, l)
+	srv.Wait()
+	if err != nil {
+		return fmt.Errorf("control server: %w", err)
+	}
+	opts.Log.Info("relviad stopped")
+	return nil
+}
+
+func (d *daemon) register(srv *control.Server) {
+	srv.Register("daemon.status", func(context.Context, *control.Session, json.RawMessage) (any, error) {
+		return d.status(), nil
+	})
+	srv.Register("daemon.shutdown", func(_ context.Context, s *control.Session, _ json.RawMessage) (any, error) {
+		d.opts.Log.Info("shutdown requested", "session", s.ID)
+		time.AfterFunc(shutdownDelay, d.stop)
+		return true, nil
+	})
+	srv.Register("daemon.subscribe", func(_ context.Context, s *control.Session, p json.RawMessage) (any, error) {
+		req, err := decodeSubscribe(p)
+		if err != nil {
+			return nil, err
+		}
+		return api.SubscribeResult{Topics: sorted(s.Subscribe(req.Topics))}, nil
+	})
+	srv.Register("daemon.unsubscribe", func(_ context.Context, s *control.Session, p json.RawMessage) (any, error) {
+		req, err := decodeSubscribe(p)
+		if err != nil {
+			return nil, err
+		}
+		return api.SubscribeResult{Topics: sorted(s.Unsubscribe(req.Topics))}, nil
+	})
+}
+
+func (d *daemon) status() api.Status {
+	host, _ := os.Hostname()
+	return api.Status{
+		Version:       buildinfo.Version,
+		APIVersion:    buildinfo.APIVersion,
+		OS:            runtime.GOOS,
+		Arch:          runtime.GOARCH,
+		Hostname:      host,
+		PID:           os.Getpid(),
+		StartedAt:     d.started.UTC().Truncate(time.Second),
+		UptimeSeconds: int64(time.Since(d.started).Seconds()),
+		DataDir:       d.opts.Paths.DataDir,
+		PathSeparator: string(os.PathSeparator),
+	}
+}
+
+func decodeSubscribe(p json.RawMessage) (api.SubscribeParams, error) {
+	var req api.SubscribeParams
+	if len(p) == 0 {
+		return req, control.InvalidParams("params required: {\"topics\": [...]}")
+	}
+	if err := json.Unmarshal(p, &req); err != nil {
+		return req, control.InvalidParams("invalid params: %v", err)
+	}
+	return req, nil
+}
+
+func sorted(s []string) []string {
+	slices.Sort(s)
+	return s
+}
