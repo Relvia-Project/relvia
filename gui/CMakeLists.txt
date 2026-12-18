@@ -46,14 +46,22 @@ target_compile_definitions(relvia_client PUBLIC
 # --- GUI executable ----------------------------------------------------------
 qt_add_executable(relvia-gui WIN32
     src/main.cpp
+    src/views/ConnectionsDialog.cpp
+    src/views/ConnectionsDialog.h
     src/views/DisconnectedPage.cpp
     src/views/DisconnectedPage.h
     src/views/MainWindow.cpp
     src/views/MainWindow.h
+    src/views/PairDialog.cpp
+    src/views/PairDialog.h
     src/views/PlaceholderPage.cpp
     src/views/PlaceholderPage.h
+    src/views/SettingsDialog.cpp
+    src/views/SettingsDialog.h
     src/views/UiHelpers.cpp
     src/views/UiHelpers.h
+    src/views/WelcomeDialog.cpp
+    src/views/WelcomeDialog.h
 )
 target_link_libraries(relvia-gui PRIVATE relvia_client Qt6::Widgets)
 target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${PROJECT_VERSION}")

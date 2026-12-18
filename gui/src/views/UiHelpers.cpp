@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/UiHelpers.h"
 
+#include <QFontDatabase>
 #include <QLabel>
 #include <QPainter>
 #include <QPixmap>
@@ -45,6 +46,15 @@ QIcon statusDot(const QColor &color, int size)
         icon.addPixmap(pm);
     }
     return icon;
+}
+
+QFont monospaceFont()
+{
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+#ifdef Q_OS_WIN
+    font.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas"), font.family()});
+#endif
+    return font;
 }
 
 } // namespace Ui

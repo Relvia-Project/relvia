@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QColor>
+#include <QFont>
 #include <QIcon>
 
 class QLabel;
@@ -17,6 +18,9 @@ void makeSecondary(QLabel *label);
 // centred multi-line labels get clipped to one line. Call again after
 // changing the text.
 void fixWrappedLabelWidth(QLabel *label, int width);
+// The system's fixed-width font, preferring the modern ones on Windows
+// (Qt's default there is Courier New).
+QFont monospaceFont();
 // A small filled circle, used as a status indicator.
 QIcon statusDot(const QColor &color, int size = 10);
 
