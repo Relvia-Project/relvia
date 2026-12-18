@@ -67,8 +67,8 @@ func discoverIGDs(ctx context.Context, loc *url.URL) []igd {
 	ctx, cancel := context.WithTimeout(ctx, upnpDiscoveryDeadline)
 	defer cancel()
 	var (
-		mu       sync.Mutex
-		wg       sync.WaitGroup
+		mu          sync.Mutex
+		wg          sync.WaitGroup
 		v2, v1, ppp []igd
 	)
 	wg.Add(3)

@@ -15,7 +15,7 @@ import (
 // deliberate choice), then the listening address or, when listening on all
 // interfaces, every usable interface address. Link-local addresses are
 // skipped because they need a zone that can't be shared.
-func advertisedAddresses(listen netip.AddrPort, manual []string) []string {
+func advertisedAddresses(listen netip.AddrPort, manual, external []string, local []netip.Addr) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(s string) {
@@ -24,7 +24,7 @@ func advertisedAddresses(listen netip.AddrPort, manual []string) []string {
 			out = append(out, s)
 		}
 	}
-	for _, a := range manual {
+	for _, a := range append(slices.Clone(manual), external...) {
 		if _, err := identity.ParseAddress(a); err == nil {
 			add(a)
 		}
@@ -39,6 +39,30 @@ func advertisedAddresses(listen netip.AddrPort, manual []string) []string {
 	}
 	v4only := ip.Is4()
 	var v4, v6 []netip.Addr
+	for _, ip := range local {
+		if ip.IsLinkLocalUnicast() {
+			continue
+		}
+		if ip.Is4() {
+			v4 = append(v4, ip)
+		} else if !v4only {
+			v6 = append(v6, ip)
+		}
+	}
+	// Private IPv4 first: the LAN is the most likely to work.
+	slices.SortStableFunc(v4, func(a, b netip.Addr) int {
+		return boolCmp(b.IsPrivate(), a.IsPrivate())
+	})
+	for _, ip := range append(v4, v6...) {
+		add(netip.AddrPortFrom(ip, port).String())
+	}
+	return out
+}
+
+// interfaceAddrs lists the addresses of the interfaces that are up, other
+// than loopback ones.
+func interfaceAddrs() []netip.Addr {
+	var out []netip.Addr
 	ifaces, _ := net.Interfaces()
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
@@ -51,22 +75,11 @@ func advertisedAddresses(listen netip.AddrPort, manual []string) []string {
 				continue
 			}
 			ip := pfx.Addr().Unmap()
-			if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+			if ip.IsLoopback() || ip.IsMulticast() || ip.IsUnspecified() {
 				continue
 			}
-			if ip.Is4() {
-				v4 = append(v4, ip)
-			} else if !v4only {
-				v6 = append(v6, ip)
-			}
+			out = append(out, ip)
 		}
-	}
-	// Private IPv4 first: the LAN is the most likely to work.
-	slices.SortStableFunc(v4, func(a, b netip.Addr) int {
-		return boolCmp(b.IsPrivate(), a.IsPrivate())
-	})
-	for _, ip := range append(v4, v6...) {
-		add(netip.AddrPortFrom(ip, port).String())
 	}
 	return out
 }
@@ -81,12 +94,13 @@ func boolCmp(a, b bool) int {
 	return -1
 }
 
-// dialTargets orders the addresses to try for a friend: the last address a
-// connection worked on, then the advertised ones.
-func dialTargets(lastAddr string, addrs []string) []string {
+// dialTargets orders the addresses to try for a friend: where LAN
+// discovery last heard them, the last address a connection worked on, then
+// the advertised ones.
+func dialTargets(lan, lastAddr string, addrs []string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, a := range append([]string{lastAddr}, addrs...) {
+	for _, a := range append([]string{lan, lastAddr}, addrs...) {
 		if a == "" || seen[a] {
 			continue
 		}

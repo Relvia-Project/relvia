@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +39,13 @@ type session struct {
 	features    []string     // from their Hello
 	connectedAt time.Time
 	remoteAddr  string
+	// observed is where they see our connection coming from (from their
+	// Hello); via and introducedBy say how the connection was made.
+	observed     netip.AddrPort
+	via          string
+	introducedBy identity.PeerID
+	// lastDialBack rate-limits their dial-back requests (reader only).
+	lastDialBack time.Time
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -64,6 +73,9 @@ func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.St
 	s.log = m.log.With("peer", peer.Fingerprint(), "addr", s.remoteAddr)
 	return s
 }
+
+// has reports whether the friend announced a feature.
+func (s *session) has(feature string) bool { return slices.Contains(s.features, feature) }
 
 // dialer is the peer that opened the connection.
 func (s *session) dialer() identity.PeerID {
@@ -126,6 +138,20 @@ func (s *session) run() {
 			s.m.profileReceived(s, msg.ProfileUpdate.DisplayName, msg.ProfileUpdate.Addresses)
 		case *pb.Envelope_Hello:
 			// Only valid as the first message; ignore repeats.
+		case *pb.Envelope_Reachability:
+			s.m.reachReceived(s, msg.Reachability)
+		case *pb.Envelope_DialBackRequest:
+			s.m.dialBackRequested(s, msg.DialBackRequest)
+		case *pb.Envelope_DialBackResult:
+			s.m.dialBackReported(s, msg.DialBackResult)
+		case *pb.Envelope_IntroRequest:
+			s.m.introRequested(s, msg.IntroRequest)
+		case *pb.Envelope_IntroOffer:
+			s.m.introOffered(s, msg.IntroOffer)
+		case *pb.Envelope_IntroAnswer:
+			s.m.introAnswered(s, msg.IntroAnswer)
+		case *pb.Envelope_IntroReply:
+			s.m.introReplied(s, msg.IntroReply)
 		default:
 			// Messages for other components (file lists, ...); unknown
 			// ones from a newer version are ignored there.

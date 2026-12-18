@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package peer
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"net"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/quic-go/quic-go"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+// Hello features for this file's and intro.go's messages.
+const (
+	FeatureReach = "reach/1"
+	FeatureIntro = "intro/1"
+)
+
+const (
+	reachDebounce = 300 * time.Millisecond
+	// How often to re-test the port, and how soon to retry a test nobody
+	// answered.
+	dialBackEvery = 30 * time.Minute
+	dialBackRetry = 2 * time.Minute
+	dialBackWait  = 20 * time.Second
+	dialBackDial  = 8 * time.Second
+	// A friend may ask us to dial back this often, to at most this many
+	// addresses.
+	dialBackMinInterval = 10 * time.Second
+	maxDialBackAddrs    = 4
+)
+
+type probeWait struct {
+	peer identity.PeerID
+	ch   chan dialBackOutcome
+}
+
+type dialBackOutcome struct {
+	ok      bool
+	err     string
+	arrived bool // our side saw the probe
+}
+
+func randUint64() uint64 {
+	var b [8]byte
+	rand.Read(b[:])
+	return binary.LittleEndian.Uint64(b[:])
+}
+
+// --- Settings ------------------------------------------------------------
+
+// SetAddresses replaces the manual addresses put first in our friend code.
+func (m *Manager) SetAddresses(addrs []string) {
+	m.mu.Lock()
+	m.manual = slices.Clone(addrs)
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+// ManualAddresses returns the manual addresses.
+func (m *Manager) ManualAddresses() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.manual)
+}
+
+// SetPortMapping turns automatic port mapping on or off.
+func (m *Manager) SetPortMapping(on bool) {
+	m.mu.Lock()
+	m.portMapping = on
+	if on {
+		m.startMapperLocked()
+	}
+	m.mu.Unlock()
+	if !on {
+		m.stopMapper()
+	}
+	m.reachChanged()
+}
+
+// SetLANDiscovery turns LAN discovery on or off.
+func (m *Manager) SetLANDiscovery(on bool) {
+	m.mu.Lock()
+	m.lanDiscovery = on
+	if on {
+		m.startLANLocked()
+	}
+	m.mu.Unlock()
+	if !on {
+		m.stopLAN()
+	}
+	m.reachChanged()
+}
+
+// SetIntroductions allows or refuses introductions, both ways.
+func (m *Manager) SetIntroductions(on bool) {
+	m.mu.Lock()
+	m.introductions = on
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+// Reachability returns our current diagnosis.
+func (m *Manager) Reachability() Reachability {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.reach
+	r.Observations = slices.Clone(r.Observations)
+	r.External = slices.Clone(r.External)
+	r.Suggestions = slices.Clone(r.Suggestions)
+	r.DialBack = m.dialBack
+	r.Mapping = m.mapping
+	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
+	return r
+}
+
+// CheckReachability re-tests the port now (if a friend can help).
+func (m *Manager) CheckReachability() {
+	m.mu.Lock()
+	mp := m.mapper
+	m.mu.Unlock()
+	if mp != nil {
+		mp.Refresh()
+	}
+	m.maybeDialBack(true)
+}
+
+// --- Port mapping ----------------------------------------------------------
+
+func (m *Manager) startMapperLocked() {
+	if m.mapper != nil || !m.portMapping || m.udp == nil || m.ctx == nil || m.ctx.Err() != nil {
+		return
+	}
+	ap := listenAddrPort(m.udp)
+	if ap.Addr().IsLoopback() {
+		return
+	}
+	opts := m.opts.PortMap
+	opts.Log = m.log.With("component", "portmap")
+	opts.Port = ap.Port()
+	opts.OnChange = m.mappingChanged
+	m.mapper = portmap.New(opts)
+	m.mapper.Start(m.ctx)
+}
+
+func (m *Manager) stopMapper() {
+	m.mu.Lock()
+	mp := m.mapper
+	m.mapper = nil
+	m.mu.Unlock()
+	if mp != nil {
+		mp.Stop()
+	}
+	m.mu.Lock()
+	m.mapping = portmap.Status{State: portmap.StateOff}
+	m.mu.Unlock()
+}
+
+func (m *Manager) mappingChanged(st portmap.Status) {
+	m.mu.Lock()
+	if m.mapper == nil && st.State != portmap.StateOff {
+		m.mu.Unlock()
+		return
+	}
+	m.mapping = st
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+// --- Diagnosis -------------------------------------------------------------
+
+// reachChanged recomputes reachability shortly (changes come in bursts).
+func (m *Manager) reachChanged() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx == nil || m.ctx.Err() != nil {
+		return
+	}
+	if m.reachTimer == nil {
+		m.reachTimer = time.AfterFunc(reachDebounce, m.updateReach)
+	} else {
+		m.reachTimer.Reset(reachDebounce)
+	}
+}
+
+func (m *Manager) updateReach() {
+	local := m.localAddrs()
+	localSet := map[netip.Addr]bool{}
+	var lanAddr string
+	for _, a := range local {
+		localSet[a] = true
+		if lanAddr == "" && a.Is4() && a.IsPrivate() {
+			lanAddr = a.String()
+		}
+	}
+	m.mu.Lock()
+	if m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	in := classInput{local: localSet, mapping: m.mapping, dialBack: m.dialBack}
+	if m.udp != nil {
+		in.listenPort = listenAddrPort(m.udp).Port()
+	}
+	for id, f := range m.friends {
+		if s := f.sess; s != nil && s.observed.IsValid() {
+			in.obs = append(in.obs, Observation{Friend: id, Addr: s.observed, Outside: m.isPublic(s.observed.Addr())})
+		}
+	}
+	slices.SortFunc(in.obs, func(a, b Observation) int { return a.Friend.Compare(b.Friend) })
+	r := classify(in)
+	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
+	manual := slices.Clone(m.manual)
+	udp := m.udp
+	m.mu.Unlock()
+
+	r.explain(lanAddr)
+	var addrs []string
+	if udp != nil {
+		addrs = advertisedAddresses(listenAddrPort(udp), manual, r.External, local)
+	} else {
+		addrs = manual
+	}
+
+	m.mu.Lock()
+	classChanged := r.Class != m.reach.Class || r.Port != m.reach.Port
+	addrsChanged := !slices.Equal(addrs, m.advertised)
+	if classChanged {
+		m.log.Info("reachability", "class", r.Class, "port", r.Port, "external", r.External)
+	}
+	m.reach, m.advertised = r, addrs
+	sessions := m.sessionsLocked()
+	m.mu.Unlock()
+
+	if classChanged {
+		env := m.reachMessage()
+		for _, s := range sessions {
+			if s.has(FeatureReach) {
+				go s.send(env)
+			}
+		}
+	}
+	if addrsChanged {
+		m.broadcastProfile(sessions)
+	}
+	m.emit(Event{Kind: ReachabilityChanged})
+	m.maybeDialBack(false)
+}
+
+func (m *Manager) reachMessage() *pb.Envelope {
+	m.mu.Lock()
+	r := m.reach
+	m.mu.Unlock()
+	return &pb.Envelope{Msg: &pb.Envelope_Reachability{Reachability: &pb.Reachability{
+		Class: classProto[r.Class], Port: portProto[r.Port],
+	}}}
+}
+
+// sessionReach runs when a friend connects: tell them our reachability
+// and account for where they see us.
+func (m *Manager) sessionReach(s *session) {
+	if s.has(FeatureReach) {
+		go s.send(m.reachMessage())
+	}
+	if s.has(FeatureIntro) {
+		// A friend who can introduce us came online: retry the friends we
+		// couldn't reach now rather than at the next introduction slot.
+		m.mu.Lock()
+		if m.introductions {
+			for id, f := range m.friends {
+				if id != s.peer && f.sess == nil && f.lastErr != "" && !f.requestSent {
+					f.introAt = time.Time{}
+					select {
+					case f.wake <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}
+		m.mu.Unlock()
+	}
+	m.reachChanged()
+}
+
+// reachReceived records a friend's reachability.
+func (m *Manager) reachReceived(s *session, msg *pb.Reachability) {
+	class, port := int(msg.Class), int(msg.Port)
+	m.mu.Lock()
+	f, ok := m.friends[s.peer]
+	if !ok || f.sess != s || (f.rec.ReachClass == class && f.rec.ReachPort == port) {
+		m.mu.Unlock()
+		return
+	}
+	f.rec.ReachClass, f.rec.ReachPort = class, port
+	m.mu.Unlock()
+	_ = m.opts.Store.SetFriendReach(m.ctx, s.peer, class, port)
+	m.emit(Event{Kind: FriendChanged, ID: s.peer})
+}
+
+// --- Dial-back ---------------------------------------------------------------
+
+// maybeDialBack asks a friend outside our network to test our port, when
+// a test is due (or forced) and one can help.
+func (m *Manager) maybeDialBack(force bool) {
+	m.mu.Lock()
+	if m.dialBack.Running || m.ctx == nil || m.ctx.Err() != nil || len(m.reach.External) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	target := m.reach.External[0]
+	db := m.dialBack
+	due := force || target != db.Address || time.Since(db.At) > dialBackEvery ||
+		(db.State == PortUnknown && time.Since(db.At) > dialBackRetry)
+	if !due {
+		m.mu.Unlock()
+		return
+	}
+	// A helper must see us from outside, or it would test the LAN path.
+	// Prefer a different friend from last time.
+	var helpers []*session
+	for _, f := range m.friends {
+		if s := f.sess; s != nil && s.has(FeatureReach) && s.observed.IsValid() && m.isPublic(s.observed.Addr()) {
+			helpers = append(helpers, s)
+		}
+	}
+	if len(helpers) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	slices.SortFunc(helpers, func(a, b *session) int {
+		return boolCmp(a.peer == db.Friend, b.peer == db.Friend)
+	})
+	helper := helpers[0]
+	mapped := m.mapping.State == portmap.StateMapped && target == m.mapping.External.String()
+	m.dialBack.Running = true
+	m.mu.Unlock()
+	m.emit(Event{Kind: ReachabilityChanged})
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.runDialBack(helper, target, mapped)
+	}()
+}
+
+func (m *Manager) runDialBack(helper *session, target string, mapped bool) {
+	nonce := randUint64()
+	ch := make(chan dialBackOutcome, 4)
+	m.mu.Lock()
+	m.probes[nonce] = &probeWait{peer: helper.peer, ch: ch}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.probes, nonce)
+		m.mu.Unlock()
+	}()
+
+	res := DialBack{State: PortUnknown, Address: target, Friend: helper.peer}
+	addr, err := identity.ParseAddress(target)
+	if err == nil {
+		err = helper.send(&pb.Envelope{Msg: &pb.Envelope_DialBackRequest{DialBackRequest: &pb.DialBackRequest{
+			Nonce: nonce, Addresses: []*pb.Address{addr},
+		}}})
+	}
+	if err != nil {
+		res.Error = err.Error()
+	} else {
+		t := time.NewTimer(dialBackWait)
+		select {
+		case o := <-ch:
+			switch {
+			case o.ok || o.arrived:
+				res.State = PortOpen
+				if mapped {
+					res.State = PortMapped
+				}
+			default:
+				res.State, res.Error = PortClosed, o.err
+			}
+		case <-t.C:
+			res.Error = "the friend asked didn't answer"
+		case <-m.ctx.Done():
+			t.Stop()
+			return
+		}
+		t.Stop()
+	}
+	res.At = time.Now()
+	m.log.Info("port test", "address", target, "by", helper.peer.Fingerprint(), "result", res.State, "err", res.Error)
+	m.mu.Lock()
+	m.dialBack = res
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+// probeArrived: a dial-back connection from a friend reached us.
+func (m *Manager) probeArrived(from identity.PeerID, nonce uint64) {
+	m.mu.Lock()
+	pw := m.probes[nonce]
+	m.mu.Unlock()
+	if pw != nil && pw.peer == from {
+		select {
+		case pw.ch <- dialBackOutcome{arrived: true}:
+		default:
+		}
+	}
+}
+
+func (m *Manager) dialBackReported(s *session, res *pb.DialBackResult) {
+	m.mu.Lock()
+	pw := m.probes[res.Nonce]
+	m.mu.Unlock()
+	if pw != nil && pw.peer == s.peer {
+		select {
+		case pw.ch <- dialBackOutcome{ok: res.Ok, err: res.Error}:
+		default:
+		}
+	}
+}
+
+// dialBackRequested: a friend asks us to connect to them from a fresh
+// socket. Only addresses at the IP their connection comes from are
+// dialed, so a friend can't use us to send packets elsewhere.
+func (m *Manager) dialBackRequested(s *session, req *pb.DialBackRequest) {
+	if time.Since(s.lastDialBack) < dialBackMinInterval {
+		return
+	}
+	s.lastDialBack = time.Now()
+	targets := dialBackTargets(s.remoteAddr, req.Addresses)
+	m.mu.Lock()
+	f, ok := m.friends[s.peer]
+	var pub ed25519.PublicKey
+	if ok {
+		pub = ed25519.PublicKey(f.rec.PublicKey)
+	}
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		for _, t := range targets {
+			err := m.dialBackTo(m.ctx, t, pub, req.Nonce)
+			res := &pb.DialBackResult{Nonce: req.Nonce, Ok: err == nil}
+			res.Address, _ = identity.ParseAddress(t.String())
+			if err != nil {
+				res.Error = closeReason(err).Error()
+			}
+			if s.send(&pb.Envelope{Msg: &pb.Envelope_DialBackResult{DialBackResult: res}}) != nil {
+				return
+			}
+		}
+	}()
+}
+
+// dialBackTargets keeps the requested addresses at the IP the friend's
+// connection comes from (IP literals only, at most maxDialBackAddrs).
+func dialBackTargets(remoteAddr string, addrs []*pb.Address) []netip.AddrPort {
+	remote, err := netip.ParseAddrPort(remoteAddr)
+	if err != nil {
+		return nil
+	}
+	var out []netip.AddrPort
+	for _, a := range addrs {
+		if len(a.Ip) == 0 {
+			continue
+		}
+		str, err := identity.FormatAddress(a)
+		if err != nil {
+			continue
+		}
+		ap, err := netip.ParseAddrPort(str)
+		if err != nil || ap.Port() == 0 || ap.Addr().Unmap() != remote.Addr().Unmap() {
+			continue
+		}
+		out = append(out, ap)
+		if len(out) == maxDialBackAddrs {
+			break
+		}
+	}
+	return out
+}
+
+// dialBackTo connects to a friend from a new socket, sends the probe and
+// waits for them to hang up.
+func (m *Manager) dialBackTo(ctx context.Context, addr netip.AddrPort, pub ed25519.PublicKey, nonce uint64) error {
+	bind := m.listenAddr().Addr()
+	if !bind.IsValid() {
+		return errors.New("not listening")
+	}
+	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(bind, 0)))
+	if err != nil {
+		return err
+	}
+	tr := &quic.Transport{Conn: udp}
+	defer func() {
+		tr.Close()
+		udp.Close()
+	}()
+	dctx, cancel := context.WithTimeout(ctx, dialBackDial)
+	defer cancel()
+	conn, err := tr.Dial(dctx, net.UDPAddrFromAddrPort(addr), m.clientTLS(pub), &quic.Config{
+		HandshakeIdleTimeout: dialBackDial,
+		MaxIdleTimeout:       dialBackDial,
+	})
+	if err != nil {
+		return err
+	}
+	defer conn.CloseWithError(codeNormal, "")
+	st, err := conn.OpenStreamSync(dctx)
+	if err != nil {
+		return err
+	}
+	if err := writeFrame(st, &pb.Envelope{Msg: &pb.Envelope_DialBackProbe{DialBackProbe: &pb.DialBackProbe{Nonce: nonce}}}); err != nil {
+		return err
+	}
+	select {
+	case <-conn.Context().Done():
+	case <-time.After(3 * time.Second):
+	case <-dctx.Done():
+	}
+	return nil
+}

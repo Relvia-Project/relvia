@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -68,6 +70,7 @@ func (n *node) start(name string, acceptRequests bool) {
 		Listen:         n.listen,
 		Name:           name,
 		AcceptRequests: acceptRequests,
+		Introductions:  true,
 		OnEvent: func(ev Event) {
 			select {
 			case events <- ev:
@@ -347,11 +350,17 @@ func TestAdvertisedAddresses(t *testing.T) {
 		}
 		return u
 	}
-	got := advertisedAddresses(ap("127.0.0.1:4000").(*net.UDPAddr).AddrPort(), []string{"my.ddns.net:4000", "bad"})
+	got := advertisedAddresses(ap("127.0.0.1:4000").(*net.UDPAddr).AddrPort(), []string{"my.ddns.net:4000", "bad"}, nil, nil)
 	if len(got) != 2 || got[0] != "my.ddns.net:4000" || got[1] != "127.0.0.1:4000" {
 		t.Fatalf("specific listen: %v", got)
 	}
-	for _, a := range advertisedAddresses(ap("0.0.0.0:4000").(*net.UDPAddr).AddrPort(), nil) {
+	got = advertisedAddresses(ap("0.0.0.0:4000").(*net.UDPAddr).AddrPort(), nil, []string{"203.0.113.5:4100"},
+		[]netip.Addr{netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("10.0.0.2"),
+			netip.MustParseAddr("192.0.2.9"), netip.MustParseAddr("fe80::1")})
+	if want := []string{"203.0.113.5:4100", "10.0.0.2:4000", "192.0.2.9:4000"}; !slices.Equal(got, want) {
+		t.Fatalf("all interfaces: %v, want %v", got, want)
+	}
+	for _, a := range advertisedAddresses(ap("0.0.0.0:4000").(*net.UDPAddr).AddrPort(), nil, nil, interfaceAddrs()) {
 		if _, err := identity.ParseAddress(a); err != nil {
 			t.Errorf("unparseable address %q", a)
 		}
@@ -360,7 +369,7 @@ func TestAdvertisedAddresses(t *testing.T) {
 	if got := addrString(mapped); got != "192.0.2.7:47530" {
 		t.Fatalf("addrString = %q", got)
 	}
-	if got := dialTargets("1.2.3.4:5", []string{"1.2.3.4:5", "x.example:5", "junk"}); len(got) != 2 {
+	if got := dialTargets("", "1.2.3.4:5", []string{"1.2.3.4:5", "x.example:5", "junk"}); len(got) != 2 {
 		t.Fatalf("dialTargets: %v", got)
 	}
 }

@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package peer
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+func ap(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
+func ip(s string) netip.Addr     { return netip.MustParseAddr(s) }
+
+func obs(addrs ...string) []Observation {
+	var out []Observation
+	for i, a := range addrs {
+		var id identity.PeerID
+		id[0] = byte(i + 1)
+		p := ap(a)
+		out = append(out, Observation{Friend: id, Addr: p, Outside: isPublicAddr(p.Addr())})
+	}
+	return out
+}
+
+func TestClassify(t *testing.T) {
+	local := map[netip.Addr]bool{ip("192.168.1.20"): true}
+	publicLocal := map[netip.Addr]bool{ip("203.0.113.7"): true}
+	mapped := portmap.Status{State: portmap.StateMapped, Protocol: portmap.UPnP,
+		External: ap("203.0.113.9:47530"), RouterExternalIP: ip("203.0.113.9")}
+	tests := []struct {
+		name      string
+		in        classInput
+		class     Class
+		port      PortState
+		external  []string
+		symmetric bool
+	}{
+		{name: "nobody to ask", in: classInput{local: local}, class: ClassUnknown, port: PortUnknown},
+		{name: "only LAN friends", in: classInput{local: local, obs: obs("192.168.1.30:47530")},
+			class: ClassUnknown, port: PortUnknown},
+		{name: "public address", in: classInput{local: publicLocal, obs: obs("203.0.113.7:47530")},
+			class: ClassPublic, port: PortUnknown, external: []string{"203.0.113.7:47530"}},
+		{name: "public but firewalled", in: classInput{local: publicLocal, obs: obs("203.0.113.7:47530"),
+			dialBack: DialBack{State: PortClosed}}, class: ClassPublic, port: PortClosed},
+		{name: "NAT, one friend", in: classInput{local: local, obs: obs("198.51.100.4:6000")},
+			class: ClassNAT, port: PortUnknown, external: []string{"198.51.100.4:6000"}},
+		{name: "NAT, friends agree", in: classInput{local: local,
+			obs:      obs("198.51.100.4:6000", "198.51.100.4:6000", "192.168.1.30:47530"),
+			dialBack: DialBack{State: PortClosed}}, class: ClassNAT, port: PortClosed,
+			external: []string{"198.51.100.4:6000"}},
+		{name: "symmetric", in: classInput{local: local, obs: obs("198.51.100.4:6000", "198.51.100.4:6001")},
+			class: ClassSymmetric, port: PortUnknown, symmetric: true},
+		{name: "forwarded by hand", in: classInput{local: local, obs: obs("198.51.100.4:47530"),
+			dialBack: DialBack{State: PortOpen}}, class: ClassPublic, port: PortOpen},
+		{name: "mapped, untested", in: classInput{local: local, mapping: mapped},
+			class: ClassMapped, port: PortMapped, external: []string{"203.0.113.9:47530"}},
+		{name: "mapped and confirmed", in: classInput{local: local, mapping: mapped,
+			obs: obs("203.0.113.9:47530"), dialBack: DialBack{State: PortMapped}},
+			class: ClassMapped, port: PortMapped, external: []string{"203.0.113.9:47530"}},
+		{name: "mapped but blocked", in: classInput{local: local, mapping: mapped,
+			obs: obs("203.0.113.9:47530"), dialBack: DialBack{State: PortClosed}},
+			class: ClassMapped, port: PortClosed},
+		{name: "CGNAT router address", in: classInput{local: local, obs: obs("198.51.100.4:6000"),
+			mapping: portmap.Status{State: portmap.StateMapped, RouterExternalIP: ip("100.70.1.2"),
+				External: ap("100.70.1.2:47530")}},
+			class: ClassCGNAT, port: PortUnknown, external: []string{"198.51.100.4:6000"}},
+		{name: "CGNAT without friends", in: classInput{local: local,
+			mapping: portmap.Status{State: portmap.StateFailed, RouterExternalIP: ip("100.70.1.2")}},
+			class: ClassCGNAT, port: PortUnknown},
+		{name: "router address differs from what friends see", in: classInput{local: local,
+			obs:     obs("198.51.100.4:6000"),
+			mapping: portmap.Status{State: portmap.StateFailed, RouterExternalIP: ip("203.0.113.50")}},
+			class: ClassCGNAT, port: PortUnknown},
+		{name: "double NAT", in: classInput{local: local, obs: obs("198.51.100.4:6000"),
+			mapping: portmap.Status{State: portmap.StateMapped, RouterExternalIP: ip("192.168.0.2"),
+				External: ap("192.168.0.2:47530")}}, class: ClassCGNAT},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.in.listenPort = 47530
+			r := classify(tc.in)
+			if r.Class != tc.class {
+				t.Errorf("class %s, want %s", r.Class, tc.class)
+			}
+			if tc.port != "" && r.Port != tc.port {
+				t.Errorf("port %s, want %s", r.Port, tc.port)
+			}
+			if tc.external != nil && strings.Join(r.External, ",") != strings.Join(tc.external, ",") {
+				t.Errorf("external %v, want %v", r.External, tc.external)
+			}
+			if r.Symmetric != tc.symmetric {
+				t.Errorf("symmetric %v", r.Symmetric)
+			}
+			r.explain("192.168.1.20")
+			if r.Summary == "" || r.Explanation == "" {
+				t.Errorf("no explanation: %+v", r)
+			}
+		})
+	}
+}
+
+func TestUnreachableReason(t *testing.T) {
+	cg := Reachability{Class: ClassCGNAT, Port: PortUnknown, ListenPort: 47530}
+	nat := Reachability{Class: ClassNAT, Port: PortClosed, ListenPort: 47530}
+	open := Reachability{Class: ClassMapped, Port: PortMapped, ListenPort: 47530}
+	for _, tc := range []struct {
+		ours        Reachability
+		class       Class
+		port        PortState
+		noAddr      bool
+		tried, made bool
+		want        string
+	}{
+		{ours: cg, class: ClassCGNAT, want: "Both of you are behind carrier-grade NAT"},
+		{ours: cg, class: ClassSymmetric, want: "they are behind a symmetric NAT"},
+		{ours: nat, class: ClassCGNAT, want: "Opening UDP port 47530"},
+		{ours: cg, class: ClassNAT, port: PortClosed, want: "They could open their port"},
+		{ours: nat, class: ClassNAT, port: PortClosed, tried: true, want: "none who is online could"},
+		{ours: nat, class: ClassUnknown, noAddr: true, want: "No address is known"},
+		{ours: open, class: ClassCGNAT, want: ""},
+		{ours: cg, class: ClassMapped, port: PortMapped, want: ""},
+	} {
+		got := unreachableReason(tc.ours, tc.class, tc.port, tc.noAddr, tc.tried, tc.made)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s/%s vs %s: %q, want %q", tc.ours.Class, tc.ours.Port, tc.class, got, tc.want)
+		}
+	}
+}
+
+func TestBeacon(t *testing.T) {
+	id, _ := identity.Generate()
+	other, _ := identity.Generate()
+	b := makeBeacon(id.Public, 47530)
+	port, nonce, tag, ok := parseBeacon(b)
+	if !ok || port != 47530 || beaconTag(id.Public, nonce) != tag || beaconTag(other.Public, nonce) == tag {
+		t.Fatal("beacon doesn't verify")
+	}
+	if b2 := makeBeacon(id.Public, 47530); string(b2[6:]) == string(b[6:]) {
+		t.Fatal("beacons repeat")
+	}
+	if _, _, _, ok := parseBeacon(b[:len(b)-1]); ok {
+		t.Fatal("short beacon accepted")
+	}
+}
+
+// loopbackPublic makes loopback addresses count as "outside" and gives the
+// node no interface addresses, so friends on 127.0.0.1 look like friends on
+// the internet and the node like one behind NAT.
+func loopbackPublic(o *Options) {
+	o.isPublic = func(a netip.Addr) bool { return a.IsLoopback() || isPublicAddr(a) }
+	o.localAddrs = func() []netip.Addr { return nil }
+}
+
+func online(a, b *node) bool { return a.state(b).State == Online && b.state(a).State == Online }
+
+func TestDialBackAndReachability(t *testing.T) {
+	a := newNodeWith(t, "Alice", false, loopbackPublic)
+	b := newNodeWith(t, "Bob", false, loopbackPublic)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool { return online(a, b) })
+	// Bob sees Alice at her socket's address; she asks him to dial it from
+	// a fresh socket, which reaches her.
+	waitFor(t, "port test", 15*time.Second, func() bool {
+		r := a.m.Reachability()
+		return r.DialBack.State == PortOpen && r.Class == ClassPublic
+	})
+	r := a.m.Reachability()
+	if r.DialBack.Friend != b.id.ID || r.DialBack.Address != a.m.ListenAddress() || len(r.External) == 0 {
+		t.Fatalf("reachability %+v", r)
+	}
+	// Bob learns Alice's class over the control stream.
+	waitFor(t, "class shared", 5*time.Second, func() bool {
+		st := b.state(a)
+		return st.Reach == ClassPublic && st.ReachPort == PortOpen
+	})
+	if f, _ := b.db.Friend(context.Background(), a.id.ID); f.ReachClass == 0 {
+		t.Fatal("friend's class not saved")
+	}
+}
+
+func TestDialBackTargets(t *testing.T) {
+	var in []*pb.Address
+	for _, a := range []string{"192.0.2.1:47530", "198.51.100.2:47530", "192.0.2.1:0", "host.example:1",
+		"192.0.2.1:1", "192.0.2.1:2", "192.0.2.1:3", "192.0.2.1:4"} {
+		pa, err := identity.ParseAddress(a)
+		if err != nil {
+			pa = &pb.Address{Ip: []byte{192, 0, 2, 1}}
+		}
+		in = append(in, pa)
+	}
+	got := dialBackTargets("192.0.2.1:5555", in)
+	// Only the requester's own IP, never port 0 or a host name, at most 4.
+	want := []netip.AddrPort{ap("192.0.2.1:47530"), ap("192.0.2.1:1"), ap("192.0.2.1:2"), ap("192.0.2.1:3")}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v", got)
+		}
+	}
+}
+
+// stripAddrs adds a friend without any address, so only LAN discovery or
+// an introduction can connect them.
+func (n *node) addNoAddr(other *node) {
+	n.t.Helper()
+	c := other.code()
+	c.Addresses = nil
+	if _, err := n.m.AddFriend(context.Background(), c, ""); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func TestIntroduction(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNode(t, "Bob", false)
+	c := newNode(t, "Carol", false)
+	// Alice and Carol know each other's keys but not addresses; Bob knows
+	// both.
+	a.addNoAddr(c)
+	c.addNoAddr(a)
+	waitFor(t, "Alice gives up on Carol", 10*time.Second, func() bool { return a.state(c).LastError != "" })
+	a.add(b)
+	b.add(a)
+	b.add(c)
+	c.add(b)
+	waitFor(t, "introduced", 20*time.Second, func() bool { return online(a, c) })
+	sa, sc := a.state(c), c.state(a)
+	if sa.Via != "introduced" && sc.Via != "introduced" {
+		t.Fatalf("via %q / %q", sa.Via, sc.Via)
+	}
+	if by := sa.IntroducedBy; sa.Via == "introduced" && by != b.id.ID {
+		t.Fatalf("introduced by %v", by)
+	}
+}
+
+func TestIntroductionRefused(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNode(t, "Bob", false)
+	c := newNodeWith(t, "Carol", false, func(o *Options) { o.Introductions = false })
+	a.addNoAddr(c)
+	c.addNoAddr(a)
+	a.add(b)
+	b.add(a)
+	b.add(c)
+	c.add(b)
+	waitFor(t, "all online with Bob", 10*time.Second, func() bool { return online(a, b) && online(b, c) })
+	waitFor(t, "introduction tried", 15*time.Second, func() bool {
+		a.m.mu.Lock()
+		defer a.m.mu.Unlock()
+		f := a.m.friends[c.id.ID]
+		return f.introTried && !f.introFound
+	})
+	if online(a, c) {
+		t.Fatal("connected although Carol refuses introductions")
+	}
+	if fails := a.state(c).ReachFails; fails == 0 {
+		t.Fatal("failure not counted")
+	}
+}
+
+func TestLANDiscoveryBeacon(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	c := newNode(t, "Carol", false)
+	a.addNoAddr(c)
+	c.addNoAddr(a)
+	waitFor(t, "Carol gives up", 10*time.Second, func() bool { return c.state(a).LastError != "" })
+	// A stranger's beacon and Carol's own are ignored.
+	stranger, _ := identity.Generate()
+	c.m.beaconReceived(makeBeacon(stranger.Public, 1), ip("127.0.0.1"))
+	c.m.beaconReceived(makeBeacon(c.id.Public, 1), ip("127.0.0.1"))
+	// Alice's beacon arrives from 127.0.0.1.
+	port := netip.MustParseAddrPort(a.m.ListenAddress()).Port()
+	c.m.beaconReceived(makeBeacon(a.id.Public, port), ip("127.0.0.1"))
+	waitFor(t, "online via LAN", 10*time.Second, func() bool { return online(a, c) })
+	if v := c.state(a).Via; v != "lan" {
+		t.Fatalf("via %q", v)
+	}
+}
+
+func TestRebind(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNode(t, "Bob", false)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool { return online(a, b) })
+	old := a.m.ListenAddress()
+	if err := a.m.Rebind("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	if a.m.ListenAddress() == old {
+		t.Fatal("still on the old port")
+	}
+	waitFor(t, "online again", 15*time.Second, func() bool { return online(a, b) })
+	// Bob learns the new address.
+	waitFor(t, "new address", 5*time.Second, func() bool {
+		for _, ad := range b.state(a).Addresses {
+			if ad == a.m.ListenAddress() {
+				return true
+			}
+		}
+		return false
+	})
+	// A port that's taken is refused and nothing changes.
+	cur := a.m.ListenAddress()
+	if err := a.m.Rebind(b.m.ListenAddress()); err == nil {
+		t.Fatal("rebind to a taken port succeeded")
+	}
+	if a.m.ListenAddress() != cur {
+		t.Fatal("failed rebind moved the port")
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/proto"
 )
@@ -91,12 +92,13 @@ const (
 type EventKind int
 
 const (
-	FriendChanged   EventKind = iota // a friend's state or profile
-	FriendsChanged                   // friends were added, removed or blocked
-	RequestsChanged                  // a friend request arrived or was handled
-	BlockedChanged                   // the deny list changed
-	SessionStarted                   // a friend connected (sent after FriendChanged)
-	SessionEnded                     // a friend's connection ended
+	FriendChanged       EventKind = iota // a friend's state or profile
+	FriendsChanged                       // friends were added, removed or blocked
+	RequestsChanged                      // a friend request arrived or was handled
+	BlockedChanged                       // the deny list changed
+	SessionStarted                       // a friend connected (sent after FriendChanged)
+	SessionEnded                         // a friend's connection ended
+	ReachabilityChanged                  // our reachability, addresses or network settings
 )
 
 // Event reports a change to the daemon (which forwards it to the GUI).
@@ -128,6 +130,25 @@ type Options struct {
 	// OnStream serves a stream a friend opened, given its first frame. It
 	// owns the stream and runs on its own goroutine.
 	OnStream func(peer identity.PeerID, first *pb.Envelope, st *quic.Stream)
+
+	// PortMapping asks the router to forward the peer port (UPnP, PCP,
+	// NAT-PMP). Never done for a loopback listen address.
+	PortMapping bool
+	// LANDiscovery finds friends on the local network by multicast
+	// beacons. Never done for a loopback listen address.
+	LANDiscovery bool
+	// LANPort is the discovery port (0: DefaultLANPort).
+	LANPort int
+	// Introductions lets mutual friends introduce us, and us them.
+	Introductions bool
+	// PortMap adjusts port mapping (tests); Port and OnChange are set by
+	// the manager.
+	PortMap portmap.Options
+
+	// For tests: which addresses count as public, and our interface
+	// addresses.
+	isPublic   func(netip.Addr) bool
+	localAddrs func() []netip.Addr
 }
 
 // FriendStatus is a friend with their live connection state.
@@ -137,10 +158,20 @@ type FriendStatus struct {
 	Address     string // remote address of the live connection
 	ConnectedAt time.Time
 	RTT         time.Duration
+	// Via says how the live connection was made: "direct", "incoming",
+	// "lan" or "introduced" (by IntroducedBy).
+	Via          string
+	IntroducedBy identity.PeerID
 	// RequestSent means our last attempt reached them but they haven't
 	// added us yet: it was recorded as a friend request.
 	RequestSent bool
 	LastError   string
+	// Their reachability, as they last told us.
+	Reach     Class
+	ReachPort PortState
+	// Unreachable explains, for a friend we can't reach, why a direct
+	// connection doesn't work ("" when there's nothing specific to say).
+	Unreachable string
 }
 
 type friend struct {
@@ -151,6 +182,17 @@ type friend struct {
 	lastErr     string
 	wake        chan struct{}
 	stop        context.CancelFunc
+
+	// LAN discovery: where a beacon from them came from.
+	lanAddr netip.AddrPort
+	lanAt   time.Time
+	// Introductions: our last attempt (A side) and whether a friend could
+	// introduce us; who introduced them to us last (C side).
+	introAt    time.Time
+	introTried bool
+	introFound bool
+	introBy    identity.PeerID
+	introByAt  time.Time
 }
 
 // Manager owns the peer endpoint and the in-memory trust state.
@@ -169,11 +211,32 @@ type Manager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	features   []string
+	isPublic   func(netip.Addr) bool
+	localAddrs func() []netip.Addr
+	introLimit *bucket
+
 	mu             sync.Mutex
 	name           string
 	acceptRequests bool
 	friends        map[identity.PeerID]*friend
 	blocked        map[identity.PeerID]bool
+
+	// Reachability (see reachmgr.go), under mu.
+	manual        []string
+	portMapping   bool
+	lanDiscovery  bool
+	introductions bool
+	mapper        *portmap.Mapper
+	mapping       portmap.Status
+	lan           *lanDiscovery
+	dialBack      DialBack
+	probes        map[uint64]*probeWait
+	reach         Reachability
+	advertised    []string
+	reachTimer    *time.Timer
+	relays        map[uint64]*introRelay
+	introWaits    map[uint64]chan introResponse
 }
 
 // New creates a manager; call Start to bring it up.
@@ -181,9 +244,21 @@ func New(opts Options) *Manager {
 	if opts.Listen == "" {
 		opts.Listen = DefaultListen
 	}
+	if opts.isPublic == nil {
+		opts.isPublic = isPublicAddr
+	}
+	if opts.localAddrs == nil {
+		opts.localAddrs = interfaceAddrs
+	}
+	features := slices.Clone(opts.Features)
+	features = append(features, FeatureReach, FeatureIntro)
 	return &Manager{
-		opts: opts,
-		log:  opts.Log,
+		opts:       opts,
+		log:        opts.Log,
+		features:   features,
+		isPublic:   opts.isPublic,
+		localAddrs: opts.localAddrs,
+		introLimit: newBucket(introBurst, introInterval),
 		quicConf: &quic.Config{
 			HandshakeIdleTimeout: dialTimeout,
 			MaxIdleTimeout:       60 * time.Second,
@@ -195,7 +270,22 @@ func New(opts Options) *Manager {
 		acceptRequests: opts.AcceptRequests,
 		friends:        make(map[identity.PeerID]*friend),
 		blocked:        make(map[identity.PeerID]bool),
+		manual:         slices.Clone(opts.Addresses),
+		portMapping:    opts.PortMapping,
+		lanDiscovery:   opts.LANDiscovery,
+		introductions:  opts.Introductions,
+		mapping:        portmap.Status{State: portmap.StateOff},
+		reach:          initialReach(),
+		probes:         make(map[uint64]*probeWait),
+		relays:         make(map[uint64]*introRelay),
+		introWaits:     make(map[uint64]chan introResponse),
 	}
+}
+
+func initialReach() Reachability {
+	r := Reachability{Class: ClassUnknown, Port: PortUnknown}
+	r.explain("")
+	return r
 }
 
 // Start loads friends, opens the UDP endpoint and starts connecting. A
@@ -225,44 +315,140 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
+	m.wg.Add(1)
+	go m.watchNetwork()
 	if err := m.listen(); err != nil {
+		m.mu.Lock()
 		m.listenErr = err
+		m.mu.Unlock()
 		m.log.Error("cannot open the peer port; friends can't connect", "listen", m.opts.Listen, "err", err)
 		return nil
 	}
-	m.log.Info("peer endpoint listening", "address", m.udp.LocalAddr().String(),
+	m.log.Info("peer endpoint listening", "address", m.ListenAddress(),
 		"id", m.opts.Identity.ID.Fingerprint())
+	m.startEndpoint()
+	return nil
+}
+
+// startEndpoint starts accepting, dialing friends and the reachability
+// helpers on a freshly opened socket.
+func (m *Manager) startEndpoint() {
+	ln := m.listener()
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		m.acceptLoop()
+		m.acceptLoop(ln)
 	}()
 	m.mu.Lock()
 	for _, f := range m.friends {
 		m.startLoopLocked(f)
 	}
+	m.startMapperLocked()
+	m.startLANLocked()
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+func (m *Manager) listen() error {
+	udp, tr, ln, err := m.open(m.opts.Listen)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.udp, m.tr, m.ln = udp, tr, ln
 	m.mu.Unlock()
 	return nil
 }
 
-func (m *Manager) listen() error {
-	addr, err := net.ResolveUDPAddr("udp", m.opts.Listen)
+func (m *Manager) open(listen string) (*net.UDPConn, *quic.Transport, *quic.Listener, error) {
+	addr, err := net.ResolveUDPAddr("udp", listen)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	udp, err := net.ListenUDP("udp", addr)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	tr := &quic.Transport{Conn: udp}
 	ln, err := tr.Listen(m.serverTLS(), m.quicConf)
 	if err != nil {
 		tr.Close()
 		udp.Close()
+		return nil, nil, nil, err
+	}
+	return udp, tr, ln, nil
+}
+
+// Rebind moves the peer endpoint to a new address. Live connections are
+// closed and friends are dialed again from the new port. If the new
+// address can't be opened, nothing changes.
+func (m *Manager) Rebind(listen string) error {
+	if listen == "" {
+		listen = DefaultListen
+	}
+	if m.ctx == nil || m.ctx.Err() != nil {
+		return errors.New("not running")
+	}
+	if cur := m.listenAddr(); cur.IsValid() {
+		if want, err := net.ResolveUDPAddr("udp", listen); err == nil && want.AddrPort() == cur {
+			return nil
+		}
+	}
+	udp, tr, ln, err := m.open(listen)
+	if err != nil {
 		return err
 	}
-	m.udp, m.tr, m.ln = udp, tr, ln
+	m.stopMapper()
+	m.stopLAN()
+	m.mu.Lock()
+	oldUDP, oldTR, oldLN := m.udp, m.tr, m.ln
+	m.udp, m.tr, m.ln, m.listenErr = udp, tr, ln, nil
+	m.opts.Listen = listen
+	var sessions []*session
+	for _, f := range m.friends {
+		if f.stop != nil {
+			f.stop()
+			f.stop = nil
+		}
+		if f.sess != nil {
+			sessions = append(sessions, f.sess)
+		}
+	}
+	m.dialBack = DialBack{State: PortUnknown}
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.close(codeNormal, "moving to a new port")
+	}
+	if oldLN != nil {
+		oldLN.Close()
+		oldTR.Close()
+		oldUDP.Close()
+	}
+	m.log.Info("peer endpoint moved", "address", m.ListenAddress())
+	m.startEndpoint()
 	return nil
+}
+
+func (m *Manager) listener() *quic.Listener {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ln
+}
+
+func (m *Manager) transport() *quic.Transport {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.tr
+}
+
+// listenAddr is the bound peer socket's address (invalid if none).
+func (m *Manager) listenAddr() netip.AddrPort {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.udp == nil {
+		return netip.AddrPort{}
+	}
+	return listenAddrPort(m.udp)
 }
 
 // Stop closes every connection (telling friends we're going) and the
@@ -272,7 +458,12 @@ func (m *Manager) Stop() {
 		return
 	}
 	m.cancel()
+	m.stopMapper()
+	m.stopLAN()
 	m.mu.Lock()
+	if m.reachTimer != nil {
+		m.reachTimer.Stop()
+	}
 	var sessions []*session
 	for _, f := range m.friends {
 		if f.stop != nil {
@@ -286,18 +477,23 @@ func (m *Manager) Stop() {
 	for _, s := range sessions {
 		s.close(codeShutdown, "shutting down")
 	}
-	if m.ln != nil {
-		m.ln.Close()
+	if ln := m.listener(); ln != nil {
+		ln.Close()
 	}
 	m.wg.Wait()
-	if m.tr != nil {
-		m.tr.Close()
-		m.udp.Close()
+	m.mu.Lock()
+	tr, udp := m.tr, m.udp
+	m.mu.Unlock()
+	if tr != nil {
+		tr.Close()
+		udp.Close()
 	}
 }
 
 // ListenAddress is the bound peer address ("" if not listening).
 func (m *Manager) ListenAddress() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.udp == nil {
 		return ""
 	}
@@ -305,14 +501,28 @@ func (m *Manager) ListenAddress() string {
 }
 
 // ListenError explains why the peer port isn't open (nil if it is).
-func (m *Manager) ListenError() error { return m.listenErr }
+func (m *Manager) ListenError() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listenErr
+}
 
-// Addresses lists the addresses put in our friend code and Hello.
+// Addresses lists the addresses put in our friend code and Hello: the
+// manual ones, then the public ones friends and the router see us at,
+// then our interface addresses.
 func (m *Manager) Addresses() []string {
-	if m.udp == nil {
-		return slices.Clone(m.opts.Addresses)
+	m.mu.Lock()
+	manual, external := slices.Clone(m.manual), slices.Clone(m.reach.External)
+	advertised := slices.Clone(m.advertised)
+	udp := m.udp
+	m.mu.Unlock()
+	if advertised != nil {
+		return advertised
 	}
-	return advertisedAddresses(listenAddrPort(m.udp), m.opts.Addresses)
+	if udp == nil {
+		return manual
+	}
+	return advertisedAddresses(listenAddrPort(udp), manual, external, m.localAddrs())
 }
 
 // Name is our display name.
@@ -443,15 +653,22 @@ func (m *Manager) Online() []identity.PeerID {
 func (m *Manager) statusLocked(f *friend) FriendStatus {
 	st := FriendStatus{Friend: f.rec, State: Offline, RequestSent: f.requestSent, LastError: f.lastErr}
 	st.Addresses = slices.Clone(f.rec.Addresses)
+	st.Reach = classFromProto(pb.ReachClass(f.rec.ReachClass))
+	st.ReachPort = portFromProto(pb.PortStatus(f.rec.ReachPort))
 	switch {
 	case f.sess != nil:
 		st.State = Online
 		st.Address = f.sess.remoteAddr
 		st.ConnectedAt = f.sess.connectedAt
 		st.RTT = f.sess.RTT()
+		st.Via, st.IntroducedBy = f.sess.via, f.sess.introducedBy
 		st.RequestSent, st.LastError = false, ""
 	case f.dialing:
 		st.State = Connecting
+	}
+	if f.sess == nil && f.lastErr != "" && !f.requestSent {
+		noAddrs := len(f.rec.Addresses) == 0 && !f.lanAddr.IsValid()
+		st.Unreachable = unreachableReason(m.reach, st.Reach, st.ReachPort, noAddrs, f.introTried, f.introFound)
 	}
 	return st
 }
@@ -768,7 +985,7 @@ func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
 		ProtocolVersion: ProtocolVersion,
 		DisplayName:     m.Name(),
 		Addresses:       identity.AddressesToProto(m.Addresses()),
-		Features:        m.opts.Features,
+		Features:        m.features,
 	}
 	if a, err := identity.ParseAddress(addrString(conn.RemoteAddr())); err == nil {
 		h.ObservedAddress = a
@@ -776,10 +993,15 @@ func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
 	return &pb.Envelope{Msg: &pb.Envelope_Hello{Hello: h}}
 }
 
-func readHello(st *quic.Stream) (*pb.Hello, error) {
+// readFirst reads the first frame on a connection's control stream.
+func readFirst(st *quic.Stream) (*pb.Envelope, error) {
 	st.SetReadDeadline(time.Now().Add(helloTimeout))
 	defer st.SetReadDeadline(time.Time{})
-	env, err := readFrame(st)
+	return readFrame(st)
+}
+
+func readHello(st *quic.Stream) (*pb.Hello, error) {
+	env, err := readFirst(st)
 	if err != nil {
 		return nil, err
 	}
@@ -812,9 +1034,9 @@ func closeReason(err error) error {
 
 // --- Incoming --------------------------------------------------------------
 
-func (m *Manager) acceptLoop() {
+func (m *Manager) acceptLoop(ln *quic.Listener) {
 	for {
-		conn, err := m.ln.Accept(m.ctx)
+		conn, err := ln.Accept(m.ctx)
 		if err != nil {
 			return
 		}
@@ -840,7 +1062,7 @@ func (m *Manager) handleIncoming(conn *quic.Conn) {
 		conn.CloseWithError(codeProtocol, "no control stream")
 		return
 	}
-	h, err := readHello(st)
+	env, err := readFirst(st)
 	if err != nil {
 		conn.CloseWithError(codeProtocol, "bad hello")
 		return
@@ -848,11 +1070,24 @@ func (m *Manager) handleIncoming(conn *quic.Conn) {
 	m.mu.Lock()
 	_, isFriend := m.friends[id]
 	m.mu.Unlock()
+	if p := env.GetDialBackProbe(); p != nil {
+		// A friend testing whether fresh connections reach us.
+		if isFriend {
+			m.probeArrived(id, p.Nonce)
+		}
+		conn.CloseWithError(codeNormal, "")
+		return
+	}
+	h := env.GetHello()
+	if h == nil {
+		conn.CloseWithError(codeProtocol, "expected Hello")
+		return
+	}
 	if !isFriend {
 		m.recordRequest(conn, pub, h)
 		return
 	}
-	_, _ = m.register(id, conn, st, h, false)
+	_, _ = m.register(id, conn, st, h, false, "incoming")
 }
 
 // recordRequest saves a stranger's connection as a friend request.
@@ -911,12 +1146,26 @@ func preferNew(newS, oldS *session) bool {
 
 // register turns an authenticated connection with a received Hello into
 // the friend's session. For incoming connections it sends our Hello reply.
-func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool) (*session, error) {
+func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool, via string) (*session, error) {
 	s := newSession(m, id, conn, st, outgoing, h.Features)
+	s.via = via
+	if h.ObservedAddress != nil {
+		if a, err := identity.FormatAddress(h.ObservedAddress); err == nil {
+			if ap, err := netip.ParseAddrPort(a); err == nil {
+				s.observed = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			}
+		}
+	}
 	name := identity.CleanName(h.DisplayName)
 	addrs := identity.AddressesFromProto(h.Addresses)
 
 	m.mu.Lock()
+	if m.ctx.Err() != nil {
+		// Stopping: Stop has already collected the sessions to close.
+		m.mu.Unlock()
+		conn.CloseWithError(codeShutdown, "shutting down")
+		return nil, m.ctx.Err()
+	}
 	f, ok := m.friends[id]
 	if !ok {
 		m.mu.Unlock()
@@ -931,6 +1180,11 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	}
 	f.sess = s
 	f.requestSent, f.lastErr = false, ""
+	if !outgoing && f.introBy != (identity.PeerID{}) && time.Since(f.introByAt) < 2*dialTimeout {
+		s.via, s.introducedBy = "introduced", f.introBy
+	}
+	fails := f.rec.ReachFails
+	f.rec.ReachFails = 0
 	if name != "" {
 		f.rec.Name = name
 	}
@@ -962,6 +1216,9 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	if err := m.opts.Store.TouchFriend(m.ctx, id, rec.LastAddr, rec.LastSeenAt); err != nil && m.ctx.Err() == nil {
 		s.log.Warn("save friend last seen", "err", err)
 	}
+	if fails != 0 {
+		_ = m.opts.Store.SetFriendFails(m.ctx, id, 0)
+	}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -970,6 +1227,7 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	}()
 	m.emit(Event{Kind: FriendChanged, ID: id})
 	m.emit(Event{Kind: SessionStarted, ID: id})
+	m.sessionReach(s)
 	return s, nil
 }
 
@@ -991,6 +1249,7 @@ func (m *Manager) sessionEnded(s *session) {
 	}
 	m.emit(Event{Kind: FriendChanged, ID: s.peer})
 	m.emit(Event{Kind: SessionEnded, ID: s.peer})
+	m.reachChanged() // one observation fewer
 }
 
 func (m *Manager) sessionUpdated(s *session) {
@@ -1021,7 +1280,7 @@ func (m *Manager) profileReceived(s *session, name string, addrs []*pb.Address) 
 // --- Outgoing --------------------------------------------------------------
 
 func (m *Manager) startLoopLocked(f *friend) {
-	if m.tr == nil || m.ctx == nil {
+	if m.tr == nil || m.ctx == nil || m.ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -1073,6 +1332,15 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 
 		m.setDialing(f, true, nil)
 		err := m.dialFriend(ctx, f)
+		if err != nil && introducible(err) {
+			if ierr, tried := m.tryIntroduction(ctx, f); tried {
+				if ierr == nil {
+					err = nil
+				} else {
+					m.countFailure(f)
+				}
+			}
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -1136,7 +1404,28 @@ type dialResult struct {
 // keeps the first connection that completes the handshake.
 func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
 	m.mu.Lock()
-	targets := dialTargets(f.rec.LastAddr, f.rec.Addresses)
+	var lan string
+	if f.lanAddr.IsValid() && time.Since(f.lanAt) < lanFresh {
+		lan = f.lanAddr.String()
+	}
+	targets := dialTargets(lan, f.rec.LastAddr, f.rec.Addresses)
+	m.mu.Unlock()
+	if len(targets) == 0 {
+		return errNoAddresses
+	}
+	via := "direct"
+	if lan != "" {
+		via = "lan" // when that address wins; see dialAddrs
+	}
+	return m.dialAddrs(ctx, f, targets, via, lan)
+}
+
+// dialAddrs tries the given addresses of a friend at once (staggered),
+// keeps the first connection that completes the handshake and registers
+// it. A connection made to lanTarget is recorded as via "lan", others as
+// via.
+func (m *Manager) dialAddrs(ctx context.Context, f *friend, targets []string, via, lanTarget string) error {
+	m.mu.Lock()
 	pub := ed25519.PublicKey(f.rec.PublicKey)
 	id := f.rec.ID
 	m.mu.Unlock()
@@ -1163,6 +1452,7 @@ func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
 		}()
 	}
 	var conn *quic.Conn
+	var connAddr string
 	var errs []error
 	got := 0
 	for got < len(targets) && conn == nil {
@@ -1172,7 +1462,7 @@ func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
 			errs = append(errs, fmt.Errorf("%s: %w", r.addr, closeReason(r.err)))
 			continue
 		}
-		conn = r.conn
+		conn, connAddr = r.conn, r.addr
 	}
 	cancel()
 	if remaining := len(targets) - got; remaining > 0 {
@@ -1186,6 +1476,15 @@ func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
 	}
 	if conn == nil {
 		return summarizeDialErrors(errs)
+	}
+	if lanTarget != "" && connAddr != lanTarget && via == "lan" {
+		via = "direct"
+	}
+	if m.session(id) != nil {
+		// A connection from them (or another attempt of ours) got there
+		// first; keep it rather than replace it.
+		conn.CloseWithError(codeNormal, "")
+		return nil
 	}
 
 	st, err := conn.OpenStreamSync(ctx)
@@ -1202,7 +1501,7 @@ func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
 		conn.CloseWithError(codeProtocol, "")
 		return closeReason(err)
 	}
-	_, err = m.register(id, conn, st, h, true)
+	_, err = m.register(id, conn, st, h, true, via)
 	return err
 }
 
@@ -1222,7 +1521,11 @@ func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) 
 	if err != nil {
 		return nil, err
 	}
-	return m.tr.Dial(ctx, net.UDPAddrFromAddrPort(ap), m.clientTLS(pub), m.quicConf)
+	tr := m.transport()
+	if tr == nil {
+		return nil, errors.New("not listening")
+	}
+	return tr.Dial(ctx, net.UDPAddrFromAddrPort(ap), m.clientTLS(pub), m.quicConf)
 }
 
 // summarizeDialErrors prefers a meaningful refusal over timeouts on other
