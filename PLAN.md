@@ -114,16 +114,27 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
      prints a short one-time **pairing code** (e.g. `7KQ2-MD4X-9HFA`), valid for 10 minutes and
      single use.
   2. In the desktop GUI choose *Connect to remote daemon* and enter host, port and pairing code.
-  3. The GUI generates its own Ed25519 **controller key** (one per GUI install) and opens a
-     TLS connection presenting it. **Both sides** prove they know the pairing code by
-     exchanging HMAC-SHA256(code, TLS exporter value from `ExportKeyingMaterial`). The proof is
-     bound to that exact TLS session, so a man-in-the-middle can't relay it. The code carries
-     ~60 bits of entropy, is single use and expires, so offline guessing isn't practical. Once
-     both proofs check out, the GUI's public key is registered.
-  4. The daemon adds the controller key to its **authorized controllers** list. The GUI pins
-     the daemon's certificate fingerprint. From then on, both sides authenticate with mutual
-     TLS using pinned keys, exactly like friend connections but on a separate port and trust
-     list. **Friends can never use the control API, and controllers are never peers.**
+  3. The daemon presents a long-lived self-signed **control certificate** (ECDSA P-256, separate
+     from its friend identity). The GUI opens TLS without CA checks and takes the certificate's
+     SHA-256 fingerprint. **Both sides** prove they know the pairing code with
+     HMAC-SHA256(code, label ‖ fingerprint), using different labels for each direction
+     (`relvia-pair-v1/controller `, `relvia-pair-v1/daemon `). A man-in-the-middle presents
+     a different certificate, so the controller's proof doesn't verify at the daemon, and it
+     can't forge the daemon's proof for the fingerprint the GUI saw. The code carries 60 bits of
+     entropy, is single use, expires after 10 minutes, and is not sent in the clear, so guessing
+     isn't practical.
+  4. The daemon then issues the GUI a random 256-bit **controller token** and stores only its
+     SHA-256 in its **authorized controllers** list. The GUI saves the token and pins the
+     daemon's certificate fingerprint. Later connections check the pin first, then send the
+     token with `auth.login`. Friends and controllers are separate trust lists on separate
+     ports. **Friends can never use the control API, and controllers are never peers.**
+  - *Why tokens rather than a controller keypair with mutual TLS:* Qt has no portable API for
+    generating keys, signing or TLS exporters, and Windows' Schannel can't use Ed25519. Since
+    the daemon is authenticated by the pin before the token is sent, a bearer token is as
+    strong here and keeps the GUI free of extra crypto libraries.
+  - Until a session logs in, only `pair.prove` and `auth.login` are allowed, and it is dropped
+    after 60 seconds. Five failed pairing proofs invalidate every outstanding code; failed
+    logins are limited to 10 per address per 5 minutes, with a 1 s delay on each failure.
 - **Management:** the daemon lists paired controllers (name, last seen, address). Any controller
   can be revoked from the GUI or with `relvia controllers revoke <id>`. Revoking one cuts its
   connection immediately.
@@ -536,7 +547,7 @@ daemon.status (incl. version, OS, path separator, profile name)
 daemon.shutdown / daemon.subscribe(topics)
 remote.status / remote.configure(enabled, listen) / remote.createPairingCode
 controllers.list / controllers.revoke(id) / controllers.rename(id)
-pair.begin / pair.prove          (only method set allowed before a controller is paired)
+pair.prove / auth.login          (the only methods allowed before a remote session logs in)
 identity.get / identity.setName / identity.friendCode / identity.export / identity.import
 friends.list / friends.add(code) / friends.remove(id) / friends.block(id)
 friends.requests / friends.acceptRequest / friends.rejectRequest / friends.setLimits
@@ -551,7 +562,8 @@ settings.get / settings.set
 fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
 log.tail
 Events: friend.status, friend.request, index.progress, download.progress, download.state,
-        upload.progress, settings.changed, net.reachability, controller.paired
+        upload.progress, settings.changed, net.reachability,
+        remote.statusChanged, remote.controllersChanged
 ```
 
 `fs.*` methods are available only to the local user or paired controllers, are read-only, and
@@ -570,10 +582,13 @@ list names, types and sizes only. They never return file contents.
 - Local IPC is restricted to the current OS user (socket permissions / pipe ACL).
 - Introductions and relays never reveal a node's address without that node's consent.
 - Protocol and friend-code parsing are fuzzed (Go native fuzzing, `go test -fuzz`); message sizes have hard limits.
-- The remote control port is off by default. It needs mutual TLS with a paired controller key;
-  pairing codes are single use, expire, and are bound to the TLS session. Failed pairing
-  attempts are rate-limited. Friend keys and controller keys are separate trust lists on
-  separate ports.
+- The remote control port is off by default. It needs TLS with a pinned daemon certificate
+  and a controller token issued at pairing (the daemon stores only its hash). Pairing codes are
+  single use, expire, and are bound to the daemon's certificate. Failed pairing and login
+  attempts are rate-limited. Friend keys and controllers are separate trust lists on separate
+  ports.
+- Controller tokens are stored in the GUI's settings (the per-user registry on Windows, an
+  owner-only file on Linux). Moving them to the OS keychain is a Phase 7 item.
 - Out of scope: hiding *that* you use Relvia from network observers, and protecting against a
   trusted friend misusing files you shared with them.
 
@@ -629,6 +644,16 @@ Each phase ends with something runnable and tested.
 - **Exit**: a desktop GUI pairs with a daemon on another machine (Linux VM or NAS), controls it
   exactly like a local one, and loses access as soon as it's revoked. A GUI installed on a
   machine with **no daemon installed** works fully against the remote daemon.
+- **Status: implemented (2026-12-17); the exit test on a second machine is still to do.**
+  Pairing, login, pinning and revocation are covered by daemon tests and by a GUI end-to-end
+  test against a real daemon on localhost. Notes:
+  - Pairing uses a certificate-bound HMAC and controller tokens instead of controller keypairs
+    and TLS exporters (see §2a for why).
+  - The remote folder picker moves to Phase 2, where shares are first added; `fs.roots` and
+    `fs.listDirectory` already exist. Per-profile window layout moves to Phase 7.
+  - Startup opens the last-used profile. There's no separate "default profile" in the UI yet.
+  - The daemon's `--remote-listen` option (or `RELVIA_REMOTE_LISTEN`) overrides the stored
+    setting, and the GUI then shows the listener as managed by the command line.
 
 ### Phase 1 — Identity and friends
 - Key generation and storage, fingerprints, friend code encode/decode/sign (with fuzz target).
@@ -698,7 +723,9 @@ Each phase ends with something runnable and tested.
 
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
-  identity export/import.
+  identity export/import, per-profile window layout.
+- Controller tokens in the OS keychain (Windows Credential Manager, Secret Service) instead of
+  the GUI's settings.
 - Fuzzing, multi-daemon soak tests, a test pass on spinning disks and network drives.
 - Packaging: Windows installer (Inno Setup or WiX, bundled Qt via `windeployqt`) with
   components **GUI**, **Daemon** and **Both** (default). "GUI only" installs no daemon, service
@@ -740,7 +767,7 @@ Each phase ends with something runnable and tested.
 | NAT traversal fails for some users (CGNAT, symmetric NAT) | Layered approach (§5), clear diagnostics, relay via friend as a stretch goal. |
 | UDP blocked on some networks | Optional TCP+TLS fallback transport later; the protocol is transport-agnostic above the stream layer. |
 | Two toolchains (Go + C++/Qt) complicate builds | Separate build systems, a single CI matrix, the daemon shipped as a sidecar binary, JSON-RPC as the only coupling. Go's cross-compilation keeps the daemon side simple. |
-| Remote control exposes an attack surface | Off by default, mutual TLS with pinned keys, single-use pairing codes, a VPN recommended for WAN access. |
+| Remote control exposes an attack surface | Off by default, TLS with a pinned certificate plus per-controller tokens, single-use pairing codes, rate limits, a VPN recommended for WAN access. |
 | Path mappings misconfigured (wrong file opened, or not found) | "Test mapping" check in the GUI; Open/Show actions disabled with a clear tooltip when no mapping applies. |
 | NAS platform diversity (old kernels, odd architectures, Docker-only systems) | Static Go binaries for amd64/arm64/armv7, an official Docker image, and documented volume/port setup. |
 | Very large shares (millions of files) | SQLite indexes, incremental deltas, streaming snapshot transfer, memory budget tests in Phase 3. |
