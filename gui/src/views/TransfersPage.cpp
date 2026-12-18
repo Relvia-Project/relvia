@@ -186,6 +186,8 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     auto *downloads = new DownloadsView(this);
     m_downloads = makeView(downloads, tr("Downloads"));
     m_downloads->setModel(m_downloadsModel);
+    m_downloads->setObjectName(u"downloads"_s);
+    m_downloadsSplit->setObjectName(u"downloadsSplit"_s);
     m_downloads->setItemDelegateForColumn(DownloadsModel::ProgressColumn, new ProgressDelegate(this));
     m_downloads->setDragEnabled(true);
     m_downloads->setDragDropMode(QAbstractItemView::DragOnly);
@@ -217,6 +219,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_uploadsProxy->setSortRole(UploadsModel::SortRole);
     m_uploads = makeView(new QTreeView(this), tr("Uploads"));
     m_uploads->setModel(m_uploadsProxy);
+    m_uploads->setObjectName(u"uploads"_s);
     m_uploads->setRootIsDecorated(false);
     m_uploads->setSortingEnabled(true);
     m_uploads->sortByColumn(UploadsModel::SpeedColumn, Qt::DescendingOrder);

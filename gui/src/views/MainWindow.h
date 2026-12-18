@@ -70,6 +70,10 @@ private:
     bool localDaemonAvailable() const;
     void restoreSettings();
     void saveSettings() const;
+    // The current profile's page, sidebar width, column widths and split
+    // positions.
+    void restoreLayout();
+    void saveLayout() const;
     void bringToFront();
 
     DaemonClient *m_client;

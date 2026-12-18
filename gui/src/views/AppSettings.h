@@ -36,6 +36,11 @@ public:
     // Whether the desktop has a notification area at all.
     static bool trayAvailable();
 
+    // Window layout is kept per connection profile: the settings key for
+    // name under the current profile.
+    void setCurrentProfile(const QString &id) { m_profile = id; }
+    QString layoutKey(const QString &name) const;
+
 Q_SIGNALS:
     void changed();
 
@@ -43,6 +48,8 @@ private:
     AppSettings() = default;
     bool value(const char *key, bool def) const;
     void setValue(const char *key, bool on);
+
+    QString m_profile;
 };
 
 // Starting the GUI when the user signs in (the Windows Run key, or an XDG

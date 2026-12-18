@@ -38,8 +38,10 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QHeaderView>
 #include <QTimer>
 #include <QToolBar>
+#include <QTreeView>
 
 using namespace Qt::StringLiterals;
 
@@ -463,7 +465,10 @@ void MainWindow::connectToProfile(const QString &id)
         return;
     m_profiles->setLastUsedId(id);
     m_profiles->save();
+    saveLayout();
     m_client->setProfile(*p);
+    AppSettings::instance()->setCurrentProfile(id);
+    restoreLayout();
     updateTitle();
     m_client->start();
 }
@@ -614,21 +619,59 @@ void MainWindow::quit()
 
 void MainWindow::restoreSettings()
 {
+    // Where the window is stays the same whichever daemon it shows.
     QSettings s;
     if (!restoreGeometry(s.value("mainWindow/geometry").toByteArray()))
         resize(1000, 640);
-    m_mainArea->restoreState(s.value("mainWindow/splitter").toByteArray());
     restoreState(s.value("mainWindow/state").toByteArray());
-    const int page = s.value("mainWindow/page", 0).toInt();
-    if (page >= 0 && page < m_nav->count())
-        m_nav->setCurrentRow(page);
+    AppSettings::instance()->setCurrentProfile(m_client->profile().id);
+    restoreLayout();
 }
 
 void MainWindow::saveSettings() const
 {
     QSettings s;
     s.setValue("mainWindow/geometry", saveGeometry());
-    s.setValue("mainWindow/splitter", m_mainArea->saveState());
-    s.setValue("mainWindow/page", m_nav->currentRow());
     s.setValue("mainWindow/state", saveState());
+    saveLayout();
+}
+
+void MainWindow::restoreLayout()
+{
+    QSettings s;
+    const AppSettings *app = AppSettings::instance();
+    // Before layouts were per profile, there was one for all (kept as the
+    // fallback).
+    const QVariant nav = s.value(app->layoutKey(u"nav"_s), s.value("mainWindow/splitter"));
+    if (nav.isValid())
+        m_mainArea->restoreState(nav.toByteArray());
+    const int page = s.value(app->layoutKey(u"page"_s), s.value("mainWindow/page", 0)).toInt();
+    if (page >= 0 && page < m_nav->count())
+        m_nav->setCurrentRow(page);
+    for (QTreeView *v : m_pages->findChildren<QTreeView *>()) {
+        const QVariant st = s.value(app->layoutKey(u"columns/"_s + v->objectName()));
+        if (!v->objectName().isEmpty() && st.isValid())
+            v->header()->restoreState(st.toByteArray());
+    }
+    for (QSplitter *sp : m_pages->findChildren<QSplitter *>()) {
+        const QVariant st = s.value(app->layoutKey(u"splits/"_s + sp->objectName()));
+        if (!sp->objectName().isEmpty() && st.isValid())
+            sp->restoreState(st.toByteArray());
+    }
+}
+
+void MainWindow::saveLayout() const
+{
+    QSettings s;
+    const AppSettings *app = AppSettings::instance();
+    s.setValue(app->layoutKey(u"nav"_s), m_mainArea->saveState());
+    s.setValue(app->layoutKey(u"page"_s), m_nav->currentRow());
+    for (QTreeView *v : m_pages->findChildren<QTreeView *>()) {
+        if (!v->objectName().isEmpty())
+            s.setValue(app->layoutKey(u"columns/"_s + v->objectName()), v->header()->saveState());
+    }
+    for (QSplitter *sp : m_pages->findChildren<QSplitter *>()) {
+        if (!sp->objectName().isEmpty())
+            s.setValue(app->layoutKey(u"splits/"_s + sp->objectName()), sp->saveState());
+    }
 }

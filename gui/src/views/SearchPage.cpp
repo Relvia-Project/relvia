@@ -118,6 +118,7 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     m_proxy->setSortRole(SearchModel::SortRole);
     m_proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
     m_view->setModel(m_proxy);
+    m_view->setObjectName(u"searchResults"_s);
     m_view->setUniformRowHeights(true);
     m_view->setAllColumnsShowFocus(true);
     m_view->setSortingEnabled(true);

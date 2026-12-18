@@ -44,6 +44,13 @@ void AppSettings::setStopDaemonOnQuit(bool on) { setValue("stopDaemonOnQuit", on
 bool AppSettings::trayHintShown() const { return value("trayHintShown", false); }
 void AppSettings::setTrayHintShown() { setValue("trayHintShown", true); }
 
+QString AppSettings::layoutKey(const QString &name) const
+{
+    QString id = m_profile.isEmpty() ? u"default"_s : m_profile;
+    id.replace(u'/', u'_').replace(u'\\', u'_');
+    return u"layout/"_s + id + u'/' + name;
+}
+
 bool AppSettings::trayAvailable()
 {
     return QSystemTrayIcon::isSystemTrayAvailable();

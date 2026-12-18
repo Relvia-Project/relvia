@@ -91,6 +91,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(FriendsModel::SortRole);
     m_view->setModel(m_proxy);
+    m_view->setObjectName(QStringLiteral("friends"));
     m_view->setRootIsDecorated(false);
     m_view->setUniformRowHeights(true);
     m_view->setAllColumnsShowFocus(true);

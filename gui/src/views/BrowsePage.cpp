@@ -3,6 +3,7 @@
 
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
+#include "views/AppSettings.h"
 #include "views/DownloadActions.h"
 #include "models/StatusIcon.h"
 #include "views/UiHelpers.h"
@@ -233,6 +234,9 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
     m_contentStack->addWidget(m_messagePage);
 
     auto *splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->setObjectName(u"browseSplit"_s);
+    m_tree->setObjectName(u"browseFolders"_s);
+    m_view->setObjectName(u"browseFiles"_s);
     splitter->addWidget(m_tree);
     splitter->addWidget(m_contentStack);
     splitter->setStretchFactor(1, 1);
@@ -282,7 +286,7 @@ void BrowsePage::rebuildFriends()
 
     QString want = m_friendId;
     if (want.isEmpty() || m_friendCombo->findData(want) < 0)
-        want = QSettings().value("browse/friend").toString();
+        want = QSettings().value(AppSettings::instance()->layoutKey(u"browseFriend"_s)).toString();
     int row = m_friendCombo->findData(want);
     if (row < 0 && m_friendCombo->count() > 0)
         row = 0;
@@ -311,7 +315,7 @@ void BrowsePage::updateFriendNames()
 void BrowsePage::onFriendChosen()
 {
     const QString id = m_friendCombo->currentData().toString();
-    QSettings().setValue("browse/friend", id);
+    QSettings().setValue(AppSettings::instance()->layoutKey(u"browseFriend"_s), id);
     if (id != m_friendId)
         setFriend(id);
 }
@@ -328,7 +332,7 @@ void BrowsePage::showLocation(const QString &friendId, qint64 shareId, const QSt
     if (row < 0)
         return;
     m_friendCombo->setCurrentIndex(row);
-    QSettings().setValue("browse/friend", friendId);
+    QSettings().setValue(AppSettings::instance()->layoutKey(u"browseFriend"_s), friendId);
     if (friendId != m_friendId)
         setFriend(friendId);
     navigate({shareId, path}, select);

@@ -88,6 +88,7 @@ SharesPage::SharesPage(DaemonClient *client, SharesService *shares, FriendsServi
     m_list->setUniformRowHeights(true);
     m_list->setAllColumnsShowFocus(true);
     m_list->setAccessibleName(tr("Shared folders"));
+    m_list->setObjectName(u"shares"_s);
     m_list->header()->setStretchLastSection(true);
     m_list->header()->resizeSection(0, 180);
     m_list->header()->resizeSection(1, 80);
