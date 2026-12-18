@@ -39,6 +39,8 @@ add_library(relvia_client STATIC
     src/client/JsonRpcConnection.h
     src/client/Pairing.cpp
     src/client/Pairing.h
+    src/client/PathMapping.cpp
+    src/client/PathMapping.h
     src/client/RpcError.h
     src/client/Shares.cpp
     src/client/Shares.h
