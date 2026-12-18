@@ -379,12 +379,15 @@ fit comfortably in memory.
 7. **Completion**: verify the root and move to the final path (resolving name collisions). The
    per-chunk hashes are already known, so the file is inserted straight into the local index
    without being re-read.
-8. **(added) Sharing downloads**: the download folder is an ordinary share, visible to all
-   friends and editable like any other share, if the user opts in. First-run setup shows a
-   checkbox, **pre-ticked**: *"Share files you download with your friends (recommended)"*.
-   Anything that lands in the download folder is shared, whether Relvia downloaded it or not.
-   Turning it off later just removes that share. Files the user doesn't want shared can be moved
-   out of the folder.
+8. **(added) Sharing downloads**: the download folder is always an ordinary share, indexed
+   like any other, so finished downloads are known and friends' copies of them show as
+   already had in Browse and Search. Sharing only decides who can see it. First-run setup
+   shows a checkbox, **pre-ticked**: *"Share files you download with your friends
+   (recommended)"*. Ticked, the share is visible to all friends; unticked, to nobody. Either
+   way it stays editable like any other share, and turning sharing off later only makes it
+   visible to nobody (it is not removed). When shared, anything that lands in the download
+   folder is shared, whether Relvia downloaded it or not; files the user doesn't want shared
+   can be moved out of the folder.
 
 ### Folder downloads
 Downloading a folder from browse creates one job per file, keeping the relative structure
@@ -788,6 +791,11 @@ Each phase ends with something runnable and tested.
     preference by file type; worth revisiting with real lists.
   - Downloading from Browse and Search, and double-click actions on files, come with
     Phase 4. Ctrl+F jumps to the Search field instead of a separate toolbar search box.
+  - Files we already have are marked: `browse.list` files and `search.query` results carry
+    `have` (our copy with the same hash and size, from any of our shares, including ones
+    visible to nobody), and the GUI draws them in a green tint of the text colour with a
+    tooltip naming our copy. Files outside our shares, or not yet hashed, aren't detected;
+    Phase 4 adds in-progress downloads (§8 keeps the download folder indexed either way).
 
 ### Phase 4 — Single-source transfers
 - Hash-list exchange and verification, chunk request streams, upload server, part files,
@@ -888,8 +896,9 @@ Each phase ends with something runnable and tested.
 1. ~~Stack~~ **Decided:** Go daemon + C++/Qt 6 Widgets GUI.
 2. ~~Friend requests~~ **Decided:** build it, **on by default**, with rate limiting and Block.
    Revisit (e.g. a time-limited "accepting requests" window) if spam becomes a problem.
-3. ~~Auto-share completed downloads~~ **Decided:** the download folder is a regular share,
-   offered in first-run setup as a pre-ticked checkbox (§8).
+3. ~~Auto-share completed downloads~~ **Decided:** the download folder is always a regular,
+   indexed share; a pre-ticked first-run checkbox chooses whether all friends or nobody can
+   see it (§8).
 4. ~~Relay through friends~~ **Decided:** stretch goal after v1. The protocol leaves room for it
    (feature flag in `Hello`, reserved message types). Phase 6 diagnostics must identify CGNAT and
    symmetric NAT precisely, so real deployment data decides whether to build it.
