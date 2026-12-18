@@ -1,31 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/JsonRpcConnection.h"
 
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
+#include <QSslConfiguration>
+#include <QSslSocket>
 
 using namespace Qt::StringLiterals;
 
 JsonRpcConnection::JsonRpcConnection(QObject *parent)
     : QObject(parent)
-    , m_socket(new QLocalSocket(this))
 {
-    connect(m_socket, &QLocalSocket::connected, this, [this] {
-        m_buffer.clear();
-        Q_EMIT connected();
-    });
-    connect(m_socket, &QLocalSocket::disconnected, this, [this] {
-        failAll({RpcError::ConnectionLost, tr("Connection to the daemon was lost."), {}});
-        Q_EMIT disconnected();
-    });
-    connect(m_socket, &QLocalSocket::errorOccurred, this,
-            [this](QLocalSocket::LocalSocketError err) {
-                Q_EMIT errorOccurred(err, m_socket->errorString());
-            });
-    connect(m_socket, &QLocalSocket::readyRead, this, &JsonRpcConnection::onReadyRead);
-
     m_timeoutTimer.setInterval(1000);
     connect(&m_timeoutTimer, &QTimer::timeout, this, &JsonRpcConnection::checkTimeouts);
+
+    m_connectTimer.setSingleShot(true);
+    connect(&m_connectTimer, &QTimer::timeout, this, [this] {
+        connectFailed(ConnectError::Timeout, tr("The connection timed out."));
+    });
 }
 
 JsonRpcConnection::~JsonRpcConnection()
@@ -33,24 +27,156 @@ JsonRpcConnection::~JsonRpcConnection()
     // Don't run handlers from the destructor: their contexts may be half
     // destroyed already.
     m_pending.clear();
-    m_socket->disconnect(this);
+    if (m_local)
+        m_local->disconnect(this);
+    if (m_tls)
+        m_tls->disconnect(this);
 }
 
-void JsonRpcConnection::connectToServer(const QString &endpoint)
+void JsonRpcConnection::resetTransport()
 {
-    if (m_socket->state() != QLocalSocket::UnconnectedState)
-        m_socket->abort();
-    m_socket->connectToServer(endpoint, QIODevice::ReadWrite);
+    m_connectTimer.stop();
+    const bool wasReady = m_ready;
+    m_ready = false;
+    m_buffer.clear();
+    m_peerFingerprint.clear();
+    for (QIODevice *d : {static_cast<QIODevice *>(m_local), static_cast<QIODevice *>(m_tls)}) {
+        if (!d)
+            continue;
+        d->disconnect(this);
+        if (auto *ls = qobject_cast<QLocalSocket *>(d))
+            ls->abort();
+        else if (auto *ts = qobject_cast<QSslSocket *>(d))
+            ts->abort();
+        d->deleteLater();
+    }
+    m_local = nullptr;
+    m_tls = nullptr;
+    m_device = nullptr;
+    if (wasReady) {
+        failAll({RpcError::ConnectionLost, tr("Connection to the daemon was lost."), {}});
+        Q_EMIT disconnected();
+    }
+}
+
+void JsonRpcConnection::connectLocal(const QString &endpoint)
+{
+    resetTransport();
+    m_local = new QLocalSocket(this);
+    m_device = m_local;
+    connect(m_local, &QLocalSocket::connected, this, &JsonRpcConnection::setReady);
+    connect(m_local, &QLocalSocket::disconnected, this, &JsonRpcConnection::onTransportClosed);
+    connect(m_local, &QLocalSocket::readyRead, this, &JsonRpcConnection::onReadyRead);
+    connect(m_local, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError e) {
+        if (m_ready)
+            return; // the disconnected signal handles a broken connection
+        const bool noListener = e == QLocalSocket::ServerNotFoundError
+                                || e == QLocalSocket::ConnectionRefusedError;
+        connectFailed(noListener ? ConnectError::NoListener : ConnectError::Other,
+                      m_local->errorString());
+    });
+    m_connectTimer.start(ConnectTimeoutMs);
+    m_local->connectToServer(endpoint, QIODevice::ReadWrite);
+}
+
+void JsonRpcConnection::connectTls(const QString &host, quint16 port, const QByteArray &pin)
+{
+    resetTransport();
+    m_pin = pin;
+    m_tls = new QSslSocket(this);
+    m_device = m_tls;
+
+    // The daemon's certificate is self-signed; it is authenticated by its
+    // fingerprint (checked in `encrypted` before anything is sent), not by
+    // a CA chain or host name.
+    QSslConfiguration cfg = QSslConfiguration::defaultConfiguration();
+    cfg.setPeerVerifyMode(QSslSocket::VerifyNone);
+    cfg.setProtocol(QSsl::TlsV1_2OrLater);
+    m_tls->setSslConfiguration(cfg);
+
+    connect(m_tls, &QSslSocket::encrypted, this, [this] {
+        const QSslCertificate cert = m_tls->peerCertificate();
+        m_peerFingerprint = cert.isNull() ? QByteArray() : cert.digest(QCryptographicHash::Sha256);
+        if (m_peerFingerprint.isEmpty()) {
+            connectFailed(ConnectError::Tls, tr("The daemon did not present a certificate."));
+            return;
+        }
+        if (!m_pin.isEmpty() && m_peerFingerprint != m_pin) {
+            connectFailed(ConnectError::PinMismatch,
+                          tr("The daemon's identity has changed. This can mean someone is "
+                             "intercepting the connection, or the daemon was reinstalled. "
+                             "Pair again only if you know why it changed."));
+            return;
+        }
+        setReady();
+    });
+    connect(m_tls, &QSslSocket::disconnected, this, &JsonRpcConnection::onTransportClosed);
+    connect(m_tls, &QSslSocket::readyRead, this, &JsonRpcConnection::onReadyRead);
+    connect(m_tls, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError e) {
+        if (m_ready)
+            return;
+        ConnectError ce = ConnectError::Other;
+        switch (e) {
+        case QAbstractSocket::ConnectionRefusedError:
+            ce = ConnectError::NoListener;
+            break;
+        case QAbstractSocket::HostNotFoundError:
+            ce = ConnectError::HostNotFound;
+            break;
+        case QAbstractSocket::SocketTimeoutError:
+            ce = ConnectError::Timeout;
+            break;
+        case QAbstractSocket::SslHandshakeFailedError:
+        case QAbstractSocket::SslInternalError:
+        case QAbstractSocket::SslInvalidUserDataError:
+            ce = ConnectError::Tls;
+            break;
+        case QAbstractSocket::RemoteHostClosedError:
+            // Closed during the handshake: typically not a Relvia daemon.
+            ce = ConnectError::Tls;
+            break;
+        default:
+            break;
+        }
+        connectFailed(ce, m_tls->errorString());
+    });
+    m_connectTimer.start(ConnectTimeoutMs);
+    m_tls->connectToHostEncrypted(host, port);
+}
+
+void JsonRpcConnection::setReady()
+{
+    m_connectTimer.stop();
+    m_buffer.clear();
+    m_ready = true;
+    Q_EMIT connected();
+}
+
+void JsonRpcConnection::onTransportClosed()
+{
+    if (m_ready)
+        resetTransport(); // emits disconnected()
+}
+
+void JsonRpcConnection::connectFailed(ConnectError error, const QString &message)
+{
+    if (m_ready || !m_device)
+        return;
+    resetTransport();
+    Q_EMIT errorOccurred(error, message);
 }
 
 void JsonRpcConnection::disconnectFromServer()
 {
-    m_socket->disconnectFromServer();
-}
-
-bool JsonRpcConnection::isConnected() const
-{
-    return m_socket->state() == QLocalSocket::ConnectedState;
+    if (!m_device)
+        return;
+    if (m_ready) {
+        resetTransport();
+        return;
+    }
+    // Still connecting: just drop it quietly.
+    m_ready = false;
+    resetTransport();
 }
 
 void JsonRpcConnection::call(const QString &method, const QJsonValue &params, QObject *context,
@@ -63,7 +189,7 @@ void JsonRpcConnection::call(const QString &method, const QJsonValue &params, QO
     p.onError = std::move(onError);
     p.deadline = QDeadlineTimer(m_callTimeoutMs);
 
-    if (!isConnected()) {
+    if (!m_ready) {
         // Keep handlers asynchronous even on immediate failure.
         QTimer::singleShot(0, this, [p] {
             RpcError e{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}};
@@ -84,14 +210,17 @@ void JsonRpcConnection::call(const QString &method, const QJsonValue &params, QO
     QByteArray line = QJsonDocument(req).toJson(QJsonDocument::Compact);
     line.append('\n');
     m_pending.insert(id, std::move(p));
-    m_socket->write(line);
+    m_device->write(line);
     if (!m_timeoutTimer.isActive())
         m_timeoutTimer.start();
 }
 
 void JsonRpcConnection::onReadyRead()
 {
-    m_buffer.append(m_socket->readAll());
+    if (!m_device)
+        return;
+    QIODevice *dev = m_device;
+    m_buffer.append(dev->readAll());
     qsizetype start = 0;
     for (;;) {
         const qsizetype nl = m_buffer.indexOf('\n', start);
@@ -101,15 +230,14 @@ void JsonRpcConnection::onReadyRead()
         start = nl + 1;
         if (!line.isEmpty())
             handleLine(line);
-        // A handler may have disconnected us (which clears the buffer).
-        if (!isConnected())
+        // A handler may have closed or replaced the connection.
+        if (m_device != dev || !m_ready)
             return;
     }
     m_buffer.remove(0, start);
     if (m_buffer.size() > MaxMessageSize) {
         // A peer that never sends a newline: protect our memory.
-        m_buffer.clear();
-        m_socket->abort();
+        resetTransport();
     }
 }
 

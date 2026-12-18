@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-foreach(name endpoint jsonrpc daemonclient)
+foreach(name endpoint jsonrpc daemonclient pairing)
     qt_add_executable(tst_${name} tst_${name}.cpp)
     target_link_libraries(tst_${name} PRIVATE relvia_client Qt6::Test)
     add_test(NAME ${name} COMMAND tst_${name})

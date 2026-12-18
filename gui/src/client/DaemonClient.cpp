@@ -24,19 +24,29 @@ constexpr int InitialRetryMs = 1000;
 constexpr int MaxRetryMs = 30000;
 constexpr int LaunchPollMs = 250;
 constexpr int LaunchTimeoutMs = 15000;
+constexpr int CodeUnauthorized = -32010; // control.CodeUnauthorized
 } // namespace
 
 DaemonClient::DaemonClient(QObject *parent)
     : QObject(parent)
     , m_rpc(new JsonRpcConnection(this))
-    , m_endpoint(Endpoint::defaultLocal())
+    , m_profile(ConnectionProfile::makeLocal())
     , m_retryDelayMs(InitialRetryMs)
 {
     m_retryTimer.setSingleShot(true);
     connect(&m_retryTimer, &QTimer::timeout, this, &DaemonClient::attemptConnect);
     connect(m_rpc, &JsonRpcConnection::connected, this, &DaemonClient::onConnected);
     connect(m_rpc, &JsonRpcConnection::disconnected, this, &DaemonClient::onDisconnected);
-    connect(m_rpc, &JsonRpcConnection::errorOccurred, this, &DaemonClient::onSocketError);
+    connect(m_rpc, &JsonRpcConnection::errorOccurred, this, &DaemonClient::onConnectError);
+}
+
+void DaemonClient::setProfile(const ConnectionProfile &profile)
+{
+    disconnectFromDaemon();
+    m_profile = profile;
+    m_launched = false;
+    m_problem = Problem::None;
+    m_lastError.clear();
 }
 
 void DaemonClient::start()
@@ -49,7 +59,20 @@ void DaemonClient::reconnectNow()
     m_retryTimer.stop();
     m_retryDelayMs = InitialRetryMs;
     m_launched = false;
+    m_problem = Problem::None;
     attemptConnect();
+}
+
+void DaemonClient::disconnectFromDaemon()
+{
+    m_retryTimer.stop();
+    const bool wasConnected = m_state == State::Connected;
+    setState(State::Disconnected); // before disconnecting: not a "lost" connection
+    m_rpc->disconnectFromServer();
+    if (wasConnected) {
+        m_status = {};
+        Q_EMIT statusChanged();
+    }
 }
 
 int DaemonClient::secondsUntilRetry() const
@@ -61,12 +84,37 @@ void DaemonClient::attemptConnect()
 {
     if (m_state != State::StartingDaemon)
         setState(State::Connecting);
-    m_rpc->connectToServer(m_endpoint);
+    if (m_profile.isLocal()) {
+        m_rpc->connectLocal(m_profile.target());
+    } else {
+        m_rpc->connectTls(m_profile.host, m_profile.port, m_profile.certPin);
+    }
 }
 
 void DaemonClient::onConnected()
 {
     m_retryDelayMs = InitialRetryMs;
+    if (m_profile.isLocal()) {
+        requestStatus();
+        return;
+    }
+    const QJsonObject params{
+        {u"controllerId"_s, m_profile.controllerId},
+        {u"token"_s, m_profile.token},
+    };
+    m_rpc->call(
+        u"auth.login"_s, params, this, [this](const QJsonValue &) { requestStatus(); },
+        [this](const RpcError &e) {
+            if (e.code == CodeUnauthorized)
+                fail(e.message, Problem::NotAuthorized);
+            else
+                fail(tr("Logging in to the daemon failed: %1").arg(e.message));
+            m_rpc->disconnectFromServer();
+        });
+}
+
+void DaemonClient::requestStatus()
+{
     m_rpc->call(
         u"daemon.status"_s, {}, this,
         [this](const QJsonValue &result) {
@@ -77,6 +125,7 @@ void DaemonClient::onConnected()
                 return;
             }
             m_lastError.clear();
+            m_problem = Problem::None;
             setState(State::Connected);
             Q_EMIT statusChanged();
         },
@@ -88,53 +137,78 @@ void DaemonClient::onConnected()
 
 void DaemonClient::onDisconnected()
 {
-    if (m_state == State::Connected) {
-        m_status = {};
-        Q_EMIT statusChanged();
-        // The daemon went away (crash, shutdown, upgrade). Allow launching
-        // it again, but only if the last launch wasn't moments ago, to avoid
-        // a restart loop with a daemon that dies on startup.
-        if (!m_launchClock.isValid() || m_launchClock.elapsed() > 30000)
-            m_launched = false;
-        fail(tr("The connection to the daemon was lost."));
-    }
+    if (m_state != State::Connected)
+        return;
+    m_status = {};
+    Q_EMIT statusChanged();
+    // The daemon went away (crash, shutdown, upgrade, revoked us). Allow
+    // launching a local daemon again, but not if the last launch was
+    // moments ago, to avoid a restart loop with a daemon that dies on start.
+    if (!m_launchClock.isValid() || m_launchClock.elapsed() > 30000)
+        m_launched = false;
+    fail(tr("The connection to the daemon was lost."));
 }
 
-void DaemonClient::onSocketError(QLocalSocket::LocalSocketError error, const QString &message)
+void DaemonClient::onConnectError(JsonRpcConnection::ConnectError error, const QString &message)
 {
-    if (m_state == State::Connected)
-        return; // onDisconnected handles a broken connection
+    using CE = JsonRpcConnection::ConnectError;
+    if (m_state == State::Disconnected)
+        return; // we disconnected on purpose
+    const bool nobodyListening = error == CE::NoListener;
 
-    const bool nobodyListening = error == QLocalSocket::ServerNotFoundError
-                                 || error == QLocalSocket::ConnectionRefusedError;
-
-    if (m_state == State::StartingDaemon) {
-        if (nobodyListening && m_launchClock.elapsed() < LaunchTimeoutMs) {
-            m_retryTimer.start(LaunchPollMs);
+    if (m_profile.isLocal()) {
+        if (m_state == State::StartingDaemon) {
+            if (nobodyListening && m_launchClock.elapsed() < LaunchTimeoutMs) {
+                m_retryTimer.start(LaunchPollMs);
+                return;
+            }
+            fail(tr("The daemon was started but did not become reachable: %1").arg(message));
             return;
         }
-        fail(tr("The daemon was started but did not become reachable: %1").arg(message));
+        if (nobodyListening && !m_launched && !m_daemonExe.isEmpty()) {
+            if (launchDaemon()) {
+                setState(State::StartingDaemon);
+                m_retryTimer.start(LaunchPollMs);
+                return;
+            }
+            fail(tr("Could not start the daemon (%1).").arg(QDir::toNativeSeparators(m_daemonExe)));
+            return;
+        }
+        fail(nobodyListening ? tr("The Relvia daemon is not running.") : message);
         return;
     }
 
-    if (nobodyListening && !m_launched && !m_daemonExe.isEmpty()) {
-        if (launchDaemon()) {
-            setState(State::StartingDaemon);
-            m_retryTimer.start(LaunchPollMs);
-            return;
-        }
-        fail(tr("Could not start the daemon (%1).").arg(QDir::toNativeSeparators(m_daemonExe)));
-        return;
+    switch (error) {
+    case CE::PinMismatch:
+        fail(message, Problem::IdentityChanged);
+        break;
+    case CE::NoListener:
+        fail(tr("%1 is not accepting connections. The daemon may be stopped, or remote control "
+                "turned off.")
+                 .arg(m_profile.target()));
+        break;
+    case CE::HostNotFound:
+        fail(tr("The address “%1” could not be found.").arg(m_profile.host));
+        break;
+    case CE::Timeout:
+        fail(tr("Connecting to %1 timed out.").arg(m_profile.target()));
+        break;
+    default:
+        fail(message);
+        break;
     }
-
-    fail(nobodyListening ? tr("The Relvia daemon is not running.") : message);
 }
 
-void DaemonClient::fail(const QString &message)
+void DaemonClient::fail(const QString &message, Problem problem)
 {
     m_lastError = message;
-    m_retryTimer.start(m_retryDelayMs);
-    m_retryDelayMs = qMin(m_retryDelayMs * 2, MaxRetryMs);
+    m_problem = problem;
+    if (problem == Problem::None) {
+        m_retryTimer.start(m_retryDelayMs);
+        m_retryDelayMs = qMin(m_retryDelayMs * 2, MaxRetryMs);
+    } else {
+        m_retryTimer.stop(); // retrying won't help; the user must act
+    }
     setState(State::Disconnected);
 }
 
@@ -146,8 +220,8 @@ bool DaemonClient::launchDaemon()
     QProcess proc;
     proc.setProgram(m_daemonExe);
     QStringList args{u"--quiet"_s};
-    if (m_endpoint != Endpoint::defaultLocal())
-        args << u"--endpoint"_s << m_endpoint;
+    if (!m_profile.endpoint.isEmpty() && m_profile.endpoint != Endpoint::defaultLocal())
+        args << u"--endpoint"_s << m_profile.endpoint;
     args << m_daemonArgs;
     proc.setArguments(args);
     proc.setStandardInputFile(QProcess::nullDevice());

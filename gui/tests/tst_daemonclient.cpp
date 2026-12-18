@@ -29,7 +29,7 @@ private Q_SLOTS:
         QVERIFY(d.listen());
 
         DaemonClient c;
-        c.setEndpoint(d.name());
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
         c.start();
         QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
         QCOMPARE(c.status().version, QStringLiteral("9.9.9"));
@@ -44,7 +44,7 @@ private Q_SLOTS:
         QVERIFY(d.listen());
 
         DaemonClient c;
-        c.setEndpoint(d.name());
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
         c.start();
         QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
 
@@ -60,7 +60,7 @@ private Q_SLOTS:
     void noDaemonNoLaunch()
     {
         DaemonClient c;
-        c.setEndpoint(QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128));
+        c.setProfile(ConnectionProfile::makeLocal(QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128)));
         c.setDaemonExecutable({});
         c.start();
         QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
@@ -74,7 +74,7 @@ private Q_SLOTS:
         d.on("daemon.status", [](const QJsonValue &, bool &) { return QJsonObject{{"version", "x"}}; });
         QVERIFY(d.listen());
         DaemonClient c;
-        c.setEndpoint(d.name());
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
         c.start();
         QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
         QVERIFY(c.lastError().contains(QStringLiteral("invalid")));
@@ -92,9 +92,9 @@ private Q_SLOTS:
         QVERIFY(home.isValid());
         DaemonClient c;
 #ifdef Q_OS_WIN
-        c.setEndpoint(QStringLiteral("relvia-test-") + QUuid::createUuid().toString(QUuid::Id128));
+        c.setProfile(ConnectionProfile::makeLocal(QStringLiteral("relvia-test-") + QUuid::createUuid().toString(QUuid::Id128)));
 #else
-        c.setEndpoint(home.filePath(QStringLiteral("d.sock")));
+        c.setProfile(ConnectionProfile::makeLocal(home.filePath(QStringLiteral("d.sock"))));
 #endif
         c.setDaemonExecutable(exe);
         c.setDaemonArguments({QStringLiteral("--home"), home.path()});

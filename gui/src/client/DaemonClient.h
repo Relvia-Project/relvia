@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "client/ConnectionProfile.h"
 #include "client/DaemonStatus.h"
 #include "client/JsonRpcConnection.h"
 
@@ -8,8 +9,9 @@
 #include <QObject>
 #include <QTimer>
 
-// Manages the connection to one daemon: connects, optionally starts a local
-// daemon, reconnects with backoff, and keeps the daemon's status.
+// Manages the connection to one daemon (a connection profile): connects,
+// authenticates remote sessions, optionally starts a local daemon,
+// reconnects with backoff, and keeps the daemon's status.
 class DaemonClient : public QObject
 {
     Q_OBJECT
@@ -19,29 +21,41 @@ public:
         Disconnected,   // not connected; a retry may be scheduled
         Connecting,     // connection attempt in progress
         StartingDaemon, // we launched a local daemon and are waiting for it
-        Connected,      // connected and daemon.status received
+        Connected,      // connected, authenticated and daemon.status received
     };
     Q_ENUM(State)
 
+    // Why the last attempt failed, when it needs the user's attention
+    // rather than a retry.
+    enum class Problem {
+        None,
+        NotAuthorized, // the daemon rejected our token (revoked): pair again
+        IdentityChanged, // the certificate no longer matches the pin
+    };
+    Q_ENUM(Problem)
+
     explicit DaemonClient(QObject *parent = nullptr);
 
-    QString endpoint() const { return m_endpoint; }
-    void setEndpoint(const QString &endpoint) { m_endpoint = endpoint; }
+    const ConnectionProfile &profile() const { return m_profile; }
+    // Switches to another daemon (disconnects from the current one). Call
+    // start() or reconnectNow() afterwards.
+    void setProfile(const ConnectionProfile &profile);
 
-    // Local daemon binary to launch when nothing is listening. Empty means
-    // never launch one (GUI-only use).
+    // Local daemon binary to launch when nothing is listening on a local
+    // profile. Empty means never launch one.
     QString daemonExecutable() const { return m_daemonExe; }
     void setDaemonExecutable(const QString &path) { m_daemonExe = path; }
-
     // Extra arguments passed to a launched daemon.
     void setDaemonArguments(const QStringList &args) { m_daemonArgs = args; }
 
     void start();
     // Retry immediately (e.g. the user clicked "Retry"); also re-allows
-    // launching the daemon.
+    // launching the daemon and clears a Problem.
     void reconnectNow();
+    void disconnectFromDaemon();
 
     State state() const { return m_state; }
+    Problem problem() const { return m_problem; }
     QString lastError() const { return m_lastError; }
     const DaemonStatus &status() const { return m_status; }
     // Seconds until the next automatic retry (0 if none scheduled).
@@ -61,16 +75,19 @@ private:
     void attemptConnect();
     void onConnected();
     void onDisconnected();
-    void onSocketError(QLocalSocket::LocalSocketError error, const QString &message);
-    void fail(const QString &message);
+    void onConnectError(JsonRpcConnection::ConnectError error, const QString &message);
+    void requestStatus();
+    // Schedules a retry unless `problem` needs the user.
+    void fail(const QString &message, Problem problem = Problem::None);
     bool launchDaemon();
     void setState(State s);
 
     JsonRpcConnection *m_rpc;
-    QString m_endpoint;
+    ConnectionProfile m_profile;
     QString m_daemonExe;
     QStringList m_daemonArgs;
     State m_state = State::Disconnected;
+    Problem m_problem = Problem::None;
     QString m_lastError;
     DaemonStatus m_status;
 

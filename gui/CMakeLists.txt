@@ -23,6 +23,8 @@ endif()
 
 # --- Daemon client library (no widgets; unit-tested) ------------------------
 add_library(relvia_client STATIC
+    src/client/ConnectionProfile.cpp
+    src/client/ConnectionProfile.h
     src/client/DaemonClient.cpp
     src/client/DaemonClient.h
     src/client/DaemonStatus.cpp
@@ -31,6 +33,8 @@ add_library(relvia_client STATIC
     src/client/Endpoint.h
     src/client/JsonRpcConnection.cpp
     src/client/JsonRpcConnection.h
+    src/client/Pairing.cpp
+    src/client/Pairing.h
     src/client/RpcError.h
 )
 target_include_directories(relvia_client PUBLIC src)

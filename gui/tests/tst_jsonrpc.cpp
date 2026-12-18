@@ -16,7 +16,7 @@ private:
     static void connectTo(JsonRpcConnection &c, FakeDaemon &d)
     {
         QSignalSpy spy(&c, &JsonRpcConnection::connected);
-        c.connectToServer(d.name());
+        c.connectLocal(d.name());
         // On Windows the connection may complete synchronously.
         QVERIFY(spy.count() > 0 || spy.wait(5000));
     }

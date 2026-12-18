@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+#include <QString>
+
+class QSettings;
+
+// A daemon the GUI can connect to: the local one, or a paired remote one.
+struct ConnectionProfile
+{
+    enum class Kind { Local, Remote };
+
+    static constexpr quint16 DefaultRemotePort = 47531;
+
+    QString id;
+    QString name;
+    Kind kind = Kind::Local;
+
+    // Local: control endpoint; empty means the platform default.
+    QString endpoint;
+
+    // Remote.
+    QString host;
+    quint16 port = DefaultRemotePort;
+    QByteArray certPin; // SHA-256 of the daemon's certificate
+    QString controllerId;
+    QString token;
+
+    bool isLocal() const { return kind == Kind::Local; }
+    bool isValid() const;
+    // Where it connects to, for display: "relvia-drakia" or "nas:47531".
+    QString target() const;
+
+    static ConnectionProfile makeLocal(const QString &endpoint = {});
+    static QString newId();
+};
+
+// Persists connection profiles in QSettings (group "connections").
+//
+// Tokens are stored here too. On Windows QSettings uses the per-user
+// registry; on Linux the settings file is made readable by the owner only.
+class ProfileStore
+{
+public:
+    // Uses `settings` if given (tests), else the application's QSettings.
+    explicit ProfileStore(QSettings *settings = nullptr);
+    ~ProfileStore();
+
+    void load();
+    void save();
+
+    const QList<ConnectionProfile> &profiles() const { return m_profiles; }
+    bool isEmpty() const { return m_profiles.isEmpty(); }
+    const ConnectionProfile *find(const QString &id) const;
+    bool hasLocal() const;
+
+    // Adds or replaces (by id).
+    void upsert(const ConnectionProfile &p);
+    void remove(const QString &id);
+
+    QString defaultId() const { return m_defaultId; }
+    void setDefaultId(const QString &id) { m_defaultId = id; }
+    QString lastUsedId() const { return m_lastUsedId; }
+    void setLastUsedId(const QString &id) { m_lastUsedId = id; }
+
+    // Whether a local profile was ever created automatically; if the user
+    // removed it, don't add it back.
+    bool localOffered() const { return m_localOffered; }
+    void setLocalOffered(bool v) { m_localOffered = v; }
+
+    // The profile to open at startup: last used, else default, else first.
+    // Returns nullptr if there are none.
+    const ConnectionProfile *startupProfile() const;
+
+private:
+    QSettings *m_settings;
+    bool m_ownsSettings;
+    QList<ConnectionProfile> m_profiles;
+    QString m_defaultId;
+    QString m_lastUsedId;
+    bool m_localOffered = false;
+};
