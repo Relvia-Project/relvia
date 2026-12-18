@@ -220,7 +220,10 @@ func (s *swarm) refresh(now time.Time) {
 		}
 	}
 	friends := m.opts.Friends()
-	if now.Sub(j.holdersAt) >= holdersTTL {
+	m.mu.Lock()
+	stale := now.Sub(j.holdersAt) >= holdersTTL // ListsChanged clears it
+	m.mu.Unlock()
+	if stale {
 		if h, err := m.opts.Store.RemoteHolders(s.ctx, s.root, s.size); err == nil {
 			m.mu.Lock()
 			j.holders, j.holdersAt = h, now
