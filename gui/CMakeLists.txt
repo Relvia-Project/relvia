@@ -81,6 +81,10 @@ qt_add_executable(relvia-gui WIN32
     src/main.cpp
     src/views/AddFriendDialog.cpp
     src/views/AddFriendDialog.h
+    src/views/AppIcon.cpp
+    src/views/AppIcon.h
+    src/views/AppSettings.cpp
+    src/views/AppSettings.h
     src/views/BrowsePage.cpp
     src/views/BrowsePage.h
     src/views/ConnectionsDialog.cpp
@@ -119,6 +123,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/SettingsDialog.h
     src/views/TransfersPage.cpp
     src/views/TransfersPage.h
+    src/views/TrayIcon.cpp
+    src/views/TrayIcon.h
     src/views/UiHelpers.cpp
     src/views/UiHelpers.h
     src/views/WelcomeDialog.cpp

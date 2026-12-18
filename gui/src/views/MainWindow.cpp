@@ -19,6 +19,9 @@
 #include "views/SearchPage.h"
 #include "views/SharesPage.h"
 #include "views/TransfersPage.h"
+#include "views/TrayIcon.h"
+#include "views/AppIcon.h"
+#include "views/AppSettings.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -35,6 +38,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolBar>
 
 using namespace Qt::StringLiterals;
@@ -68,8 +72,13 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_friendsText(new QLabel(this))
     , m_indexText(new QLabel(this))
     , m_transferText(new QLabel(this))
+    , m_tray(nullptr)
 {
     setMinimumSize(720, 480);
+    setWindowIcon(AppIcon::icon());
+    // The notification area keeps the GUI running with no window open; quit()
+    // ends it.
+    QApplication::setQuitOnLastWindowClosed(false);
 
     m_nav->setIconSize(QSize(20, 20));
     m_nav->setUniformItemSizes(true);
@@ -129,6 +138,21 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
             });
     connect(m_friends, &FriendsService::loadedChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_friends, &FriendsService::requestsChanged, this, &MainWindow::updateFriendsSummary);
+
+    m_tray = new TrayIcon(m_client, m_friends, m_transfers, m_files, this);
+    connect(m_tray, &TrayIcon::showWindowRequested, this, &MainWindow::bringToFront);
+    connect(m_tray, &TrayIcon::showFriendsRequested, this, [this] {
+        bringToFront();
+        showFriendsPage();
+    });
+    connect(m_tray, &TrayIcon::showTransfersRequested, this, [this](qint64 id) {
+        bringToFront();
+        showPage(m_transfersPage);
+        m_transfersPage->showDownload(id);
+    });
+    connect(m_tray, &TrayIcon::quitRequested, this, &MainWindow::quit);
+    // Signing out or shutting down quits without asking anything.
+    connect(qApp, &QGuiApplication::commitDataRequest, this, [this] { saveSettings(); });
     onStateChanged();
     updateFriendsSummary();
     updateTitle();
@@ -191,7 +215,7 @@ void MainWindow::createMenus()
     m_settingsAction->setIcon(themeIcon(QIcon::ThemeIcon::DocumentProperties));
     m_settingsAction->setMenuRole(QAction::PreferencesRole);
     file->addSeparator();
-    QAction *quit = file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::quit);
+    QAction *quit = file->addAction(tr("&Quit"), QKeySequence::Quit, this, &MainWindow::quit);
     quit->setIcon(themeIcon(QIcon::ThemeIcon::ApplicationExit));
     quit->setMenuRole(QAction::QuitRole);
 
@@ -529,7 +553,63 @@ void MainWindow::showAbout()
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     saveSettings();
+    if (!m_quitting && m_tray->isVisible() && AppSettings::instance()->closeToTray()) {
+        // Keep running in the notification area.
+        event->ignore();
+        hide();
+        if (!AppSettings::instance()->trayHintShown()) {
+            AppSettings::instance()->setTrayHintShown();
+            m_tray->showMessage(tr("Relvia is still running"),
+                                tr("It keeps running here so it can tell you about finished "
+                                   "downloads and friend requests. Quit it from this icon's menu."));
+        }
+        return;
+    }
     event->accept();
+    if (!m_quitting)
+        quit();
+}
+
+void MainWindow::showAtStartup(bool minimized)
+{
+    if (!minimized) {
+        show();
+        return;
+    }
+    if (m_tray->isVisible())
+        return; // in the notification area only
+    showMinimized();
+}
+
+void MainWindow::bringToFront()
+{
+    if (isMinimized())
+        showNormal();
+    else
+        show();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::quit()
+{
+    if (m_quitting)
+        return;
+    m_quitting = true;
+    saveSettings();
+    const bool stopDaemon = AppSettings::instance()->stopDaemonOnQuit() && m_client->profile().isLocal()
+                            && m_client->state() == DaemonClient::State::Connected;
+    if (!stopDaemon) {
+        QApplication::quit();
+        return;
+    }
+    // Stop the local daemon first; don't wait long if it doesn't answer.
+    hide();
+    m_client->setDaemonExecutable({}); // no relaunch when it goes away
+    m_client->rpc()->call(
+        u"daemon.shutdown"_s, QJsonValue(), this, [](const QJsonValue &) { QApplication::quit(); },
+        [](const RpcError &) { QApplication::quit(); });
+    QTimer::singleShot(3000, qApp, &QApplication::quit);
 }
 
 void MainWindow::restoreSettings()

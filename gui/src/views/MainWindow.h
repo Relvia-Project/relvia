@@ -18,6 +18,7 @@ class SharesPage;
 class SharesService;
 class TransfersPage;
 class TransfersService;
+class TrayIcon;
 class ProfileStore;
 class QLabel;
 class QListWidget;
@@ -33,6 +34,12 @@ public:
 
     // Disconnects from the current daemon and connects to the saved profile.
     void connectToProfile(const QString &id);
+    // Shows the window, or (minimized: true) starts in the notification
+    // area if there is one, else minimized.
+    void showAtStartup(bool minimized);
+    // Quits the GUI, first stopping a daemon on this computer if the user
+    // asked for that.
+    void quit();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -63,6 +70,7 @@ private:
     bool localDaemonAvailable() const;
     void restoreSettings();
     void saveSettings() const;
+    void bringToFront();
 
     DaemonClient *m_client;
     ProfileStore *m_profiles;
@@ -95,4 +103,6 @@ private:
     QLabel *m_indexText;
     QLabel *m_transferText;
     QList<QAction *> m_pageActions;
+    TrayIcon *m_tray;
+    bool m_quitting = false;
 };

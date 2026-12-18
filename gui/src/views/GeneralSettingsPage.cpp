@@ -3,6 +3,7 @@
 
 #include "client/DaemonClient.h"
 #include "client/FriendsService.h"
+#include "views/AppSettings.h"
 #include "views/UiHelpers.h"
 
 #include <QCheckBox>
@@ -21,6 +22,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
@@ -139,6 +141,7 @@ GeneralSettingsPage::GeneralSettingsPage(DaemonClient *client, FriendsService *f
     idLayout->addLayout(buttons);
 
     auto *layout = new QVBoxLayout(this);
+    layout->addWidget(createAppBox());
     layout->addWidget(idBox);
     layout->addStretch();
 
@@ -147,6 +150,95 @@ GeneralSettingsPage::GeneralSettingsPage(DaemonClient *client, FriendsService *f
     connect(m_friends, &FriendsService::identityChanged, this, &GeneralSettingsPage::refresh);
     connect(m_client, &DaemonClient::stateChanged, this, &GeneralSettingsPage::refresh);
     refresh();
+}
+
+QWidget *GeneralSettingsPage::createAppBox()
+{
+    auto *box = new QGroupBox(tr("On This Computer"), this);
+    m_autostart = new QCheckBox(tr("&Start Relvia when I sign in"), box);
+    m_autostart->setToolTip(tr("Relvia starts in the notification area, so it can tell you about "
+                               "finished downloads and friend requests"));
+    m_showTray = new QCheckBox(tr("Show Relvia in the &notification area"), box);
+    m_closeToTray = new QCheckBox(tr("&Keep running there when the window is closed"), box);
+    m_trayNote = new QLabel(tr("This desktop has no notification area."), box);
+    m_trayNote->setWordWrap(true);
+    Ui::makeSecondary(m_trayNote);
+    m_notifyDownloads = new QCheckBox(tr("A &download finishes"), box);
+    m_notifyRequests = new QCheckBox(tr("Someone sends a friend &request"), box);
+    m_notifyOnline = new QCheckBox(tr("A friend comes &online"), box);
+    m_stopDaemon = new QCheckBox(tr("S&top the daemon on this computer when I quit Relvia"), box);
+    m_stopDaemon->setToolTip(tr("Otherwise it keeps sharing and downloading after you quit, until "
+                                "you sign out"));
+    auto *closeRow = new QHBoxLayout;
+    closeRow->addSpacing(22);
+    closeRow->addWidget(m_closeToTray);
+    auto *notifyLabel = new QLabel(tr("Tell me when:"), box);
+    auto *notify = new QVBoxLayout;
+    notify->setContentsMargins(22, 0, 0, 0);
+    notify->addWidget(m_notifyDownloads);
+    notify->addWidget(m_notifyRequests);
+    notify->addWidget(m_notifyOnline);
+    auto *help = new QLabel(tr("These settings are for this computer, whichever daemon Relvia is "
+                               "connected to."),
+                            box);
+    help->setWordWrap(true);
+    Ui::makeSecondary(help);
+
+    auto *l = new QVBoxLayout(box);
+    l->addWidget(m_autostart);
+    l->addWidget(m_showTray);
+    l->addLayout(closeRow);
+    l->addWidget(m_trayNote);
+    l->addSpacing(4);
+    l->addWidget(notifyLabel);
+    l->addLayout(notify);
+    l->addSpacing(4);
+    l->addWidget(m_stopDaemon);
+    l->addWidget(help);
+
+    AppSettings *s = AppSettings::instance();
+    connect(m_autostart, &QCheckBox::toggled, this, [this](bool on) {
+        QString error;
+        if (!Autostart::setEnabled(on, &error)) {
+            QMessageBox::warning(this, tr("Start Relvia when I sign in"), error);
+            refreshApp();
+        }
+    });
+    connect(m_showTray, &QCheckBox::toggled, s, &AppSettings::setShowTray);
+    connect(m_closeToTray, &QCheckBox::toggled, s, &AppSettings::setCloseToTray);
+    connect(m_notifyDownloads, &QCheckBox::toggled, s, &AppSettings::setNotifyDownloads);
+    connect(m_notifyRequests, &QCheckBox::toggled, s, &AppSettings::setNotifyRequests);
+    connect(m_notifyOnline, &QCheckBox::toggled, s, &AppSettings::setNotifyOnline);
+    connect(m_stopDaemon, &QCheckBox::toggled, s, &AppSettings::setStopDaemonOnQuit);
+    connect(s, &AppSettings::changed, this, &GeneralSettingsPage::refreshApp);
+    refreshApp();
+    return box;
+}
+
+void GeneralSettingsPage::refreshApp()
+{
+    const AppSettings *s = AppSettings::instance();
+    const bool tray = AppSettings::trayAvailable();
+    const QSignalBlocker b1(m_autostart), b2(m_showTray), b3(m_closeToTray), b4(m_notifyDownloads),
+        b5(m_notifyRequests), b6(m_notifyOnline), b7(m_stopDaemon);
+    m_autostart->setVisible(Autostart::isSupported());
+    m_autostart->setChecked(Autostart::isEnabled());
+    m_showTray->setEnabled(tray);
+    m_showTray->setChecked(tray && s->showTray());
+    m_closeToTray->setEnabled(tray && s->showTray());
+    m_closeToTray->setChecked(s->closeToTray());
+    m_trayNote->setVisible(!tray);
+    const bool notifications = tray && s->showTray();
+    for (QCheckBox *c : {m_notifyDownloads, m_notifyRequests, m_notifyOnline})
+        c->setEnabled(notifications);
+    m_notifyDownloads->setChecked(s->notifyDownloads());
+    m_notifyRequests->setChecked(s->notifyRequests());
+    m_notifyOnline->setChecked(s->notifyOnline());
+    m_stopDaemon->setChecked(s->stopDaemonOnQuit());
+    m_stopDaemon->setEnabled(m_client->profile().isLocal());
+    if (!m_client->profile().isLocal())
+        m_stopDaemon->setToolTip(tr("Relvia is connected to a daemon on another computer, which "
+                                    "keeps running either way"));
 }
 
 void GeneralSettingsPage::refresh()

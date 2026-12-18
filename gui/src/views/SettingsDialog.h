@@ -126,7 +126,9 @@ private:
     void applySchedule();
 };
 
-// Settings ▸ General: the identity (export and import).
+// Settings ▸ General: this computer's GUI preferences (start at sign-in,
+// notification area, notifications, quitting) and the identity (export and
+// import).
 class GeneralSettingsPage : public QWidget
 {
     Q_OBJECT
@@ -140,9 +142,19 @@ private:
     void importIdentity();
     void readBackup(const QByteArray &data, const QString &passphrase);
     void confirmImport(const QByteArray &data, const QString &passphrase, const IdentityImport &r);
+    QWidget *createAppBox();
+    void refreshApp();
 
     DaemonClient *m_client;
     FriendsService *m_friends;
+    QCheckBox *m_autostart = nullptr;
+    QCheckBox *m_showTray = nullptr;
+    QCheckBox *m_closeToTray = nullptr;
+    QCheckBox *m_notifyDownloads = nullptr;
+    QCheckBox *m_notifyRequests = nullptr;
+    QCheckBox *m_notifyOnline = nullptr;
+    QCheckBox *m_stopDaemon = nullptr;
+    QLabel *m_trayNote = nullptr;
     QLabel *m_identity;
     QPushButton *m_export;
     QPushButton *m_import;

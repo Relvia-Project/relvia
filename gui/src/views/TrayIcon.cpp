@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/TrayIcon.h"
+
+#include "client/DaemonClient.h"
+#include "client/FriendsService.h"
+#include "client/TransfersService.h"
+#include "models/TransfersModel.h"
+#include "views/AppIcon.h"
+#include "views/AppSettings.h"
+#include "views/FileActions.h"
+
+#include <QMenu>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+// Friends coming online this soon after connecting to the daemon are the
+// daemon (re)connecting to everyone, not news.
+constexpr qint64 QuietAfterConnectMs = 30000;
+} // namespace
+
+TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersService *transfers,
+                   FileActions *files, QObject *parent)
+    : QObject(parent)
+    , m_client(client)
+    , m_friends(friends)
+    , m_transfers(transfers)
+    , m_files(files)
+    , m_tray(new QSystemTrayIcon(this))
+    , m_menu(new QMenu)
+    , m_icon(AppIcon::icon())
+    , m_dimmed(AppIcon::icon(true))
+{
+    m_menu->addAction(tr("&Open Relvia"), this, &TrayIcon::showWindowRequested);
+    m_menu->addSeparator();
+    m_pause = m_menu->addAction(tr("&Pause All Downloads"), this, [this] { pauseAll(true); });
+    m_resume = m_menu->addAction(tr("&Resume All Downloads"), this, [this] { pauseAll(false); });
+    m_menu->addSeparator();
+    m_menu->addAction(tr("&Quit Relvia"), this, &TrayIcon::quitRequested);
+    connect(m_menu, &QMenu::aboutToShow, this, &TrayIcon::updateMenu);
+    m_tray->setContextMenu(m_menu);
+    connect(this, &QObject::destroyed, m_menu, &QObject::deleteLater);
+
+    connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
+        if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick)
+            Q_EMIT showWindowRequested();
+    });
+    connect(m_tray, &QSystemTrayIcon::messageClicked, this, &TrayIcon::onMessageClicked);
+
+    connect(m_client, &DaemonClient::stateChanged, this, [this] {
+        if (m_client->state() == DaemonClient::State::Connected) {
+            m_connectedFor.start();
+        } else {
+            m_online.clear();
+            m_requests.clear();
+            m_requestsKnown = false;
+        }
+        updateState();
+    });
+    connect(m_transfers, &TransfersService::ratesChanged, this, &TrayIcon::updateState);
+    connect(m_transfers, &TransfersService::downloadCompleted, this, &TrayIcon::onDownloadCompleted);
+    connect(m_friends, &FriendsService::summaryChanged, this, &TrayIcon::updateState);
+    connect(m_friends, &FriendsService::friendsReset, this, &TrayIcon::onFriendsReset);
+    connect(m_friends, &FriendsService::friendUpdated, this, &TrayIcon::onFriendUpdated);
+    connect(m_friends, &FriendsService::requestsChanged, this, &TrayIcon::onRequestsChanged);
+    connect(AppSettings::instance(), &AppSettings::changed, this, &TrayIcon::updateVisibility);
+
+    if (m_client->state() == DaemonClient::State::Connected)
+        m_connectedFor.start();
+    updateState();
+    updateVisibility();
+}
+
+void TrayIcon::updateVisibility()
+{
+    m_tray->setVisible(AppSettings::trayAvailable() && AppSettings::instance()->showTray());
+}
+
+void TrayIcon::updateState()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    m_tray->setIcon(connected ? m_icon : m_dimmed);
+    QStringList lines{u"Relvia — "_s + m_client->profile().name};
+    if (!connected) {
+        lines.append(tr("Not connected"));
+    } else {
+        QStringList speed;
+        if (m_transfers->downloadRate() > 0)
+            speed.append(u"↓ "_s + TransferFormat::rate(m_transfers->downloadRate()));
+        if (m_transfers->uploadRate() > 0)
+            speed.append(u"↑ "_s + TransferFormat::rate(m_transfers->uploadRate()));
+        if (!speed.isEmpty())
+            lines.append(speed.join(u"  "_s));
+        if (m_friends->isLoaded()) {
+            const int total = int(m_friends->friends().size());
+            lines.append(total == 0 ? tr("No friends yet")
+                                    : tr("%1 of %n friend(s) online", nullptr, total).arg(m_friends->onlineCount()));
+        }
+        if (!m_friends->requests().isEmpty())
+            lines.append(tr("%n friend request(s)", nullptr, int(m_friends->requests().size())));
+    }
+    m_tray->setToolTip(lines.join(u'\n'));
+}
+
+void TrayIcon::updateMenu()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    bool canPause = false, canResume = false;
+    for (const Download &d : m_transfers->downloads()) {
+        canPause |= d.isActive() || d.isQueued();
+        canResume |= d.isPaused();
+    }
+    m_pause->setEnabled(connected && canPause);
+    m_resume->setEnabled(connected && canResume);
+}
+
+void TrayIcon::pauseAll(bool pause)
+{
+    QList<qint64> ids;
+    for (const Download &d : m_transfers->downloads()) {
+        if (pause ? (d.isActive() || d.isQueued()) : d.isPaused())
+            ids.append(d.id);
+    }
+    if (ids.isEmpty())
+        return;
+    if (pause)
+        m_transfers->pause(ids, {}, this, {});
+    else
+        m_transfers->resume(ids, {}, this, {});
+}
+
+void TrayIcon::showMessage(const QString &title, const QString &text)
+{
+    if (!m_tray->isVisible())
+        return;
+    m_clicked = Clicked::Nothing;
+    m_tray->showMessage(title, text, m_icon);
+}
+
+void TrayIcon::notify(Clicked what, const QString &title, const QString &text, qint64 downloadId,
+                      const QString &path)
+{
+    if (!m_tray->isVisible() || !QSystemTrayIcon::supportsMessages())
+        return;
+    m_clicked = what;
+    m_clickedDownload = downloadId;
+    m_clickedPath = path;
+    m_tray->showMessage(title, text, m_icon);
+}
+
+void TrayIcon::onDownloadCompleted(const Download &d)
+{
+    if (!AppSettings::instance()->notifyDownloads())
+        return;
+    QString text = d.name;
+    if (m_files->isMapped(d.path))
+        text += u'\n' + tr("Click to show it in its folder.");
+    notify(Clicked::Download, tr("Download finished"), text, d.id, d.path);
+}
+
+void TrayIcon::onFriendsReset()
+{
+    // A reload: remember who's online without announcing anyone.
+    m_online.clear();
+    for (const Friend &f : m_friends->friends()) {
+        if (f.isOnline())
+            m_online.insert(f.id);
+    }
+    updateState();
+}
+
+void TrayIcon::onFriendUpdated(int index)
+{
+    if (index < 0 || index >= m_friends->friends().size())
+        return;
+    const Friend &f = m_friends->friends().at(index);
+    if (!f.isOnline()) {
+        m_online.remove(f.id);
+        return;
+    }
+    if (m_online.contains(f.id))
+        return;
+    m_online.insert(f.id);
+    const bool quiet = !m_connectedFor.isValid() || m_connectedFor.elapsed() < QuietAfterConnectMs;
+    if (!quiet && AppSettings::instance()->notifyOnline())
+        notify(Clicked::Friend, tr("%1 is online").arg(f.displayName()), tr("Relvia"));
+}
+
+void TrayIcon::onRequestsChanged()
+{
+    QSet<QString> now;
+    QStringList fresh;
+    for (const FriendRequest &r : m_friends->requests()) {
+        now.insert(r.id);
+        if (m_requestsKnown && !m_requests.contains(r.id))
+            fresh.append(r.name);
+    }
+    m_requests = now;
+    m_requestsKnown = true;
+    updateState();
+    if (fresh.isEmpty() || !AppSettings::instance()->notifyRequests())
+        return;
+    notify(Clicked::Request, tr("Friend request"),
+           fresh.size() == 1 ? tr("%1 wants to be your friend.").arg(fresh.first())
+                             : tr("%n people want to be your friend.", nullptr, int(fresh.size())));
+}
+
+void TrayIcon::onMessageClicked()
+{
+    switch (m_clicked) {
+    case Clicked::Download:
+        if (m_files->isMapped(m_clickedPath))
+            m_files->showInFolder(m_clickedPath, nullptr);
+        else
+            Q_EMIT showTransfersRequested(m_clickedDownload);
+        break;
+    case Clicked::Request:
+    case Clicked::Friend:
+        Q_EMIT showFriendsRequested();
+        break;
+    case Clicked::Nothing:
+        Q_EMIT showWindowRequested();
+        break;
+    }
+}

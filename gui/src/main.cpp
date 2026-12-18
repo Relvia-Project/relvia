@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/ConnectionProfile.h"
 #include "client/DaemonClient.h"
+#include "views/AppSettings.h"
 #include "views/MainWindow.h"
 #include "views/PairDialog.h"
 #include "views/WelcomeDialog.h"
@@ -77,7 +78,10 @@ int main(int argc, char *argv[])
         u"daemon"_s, u"Path of the relviad binary to start if no daemon is running."_s, u"path"_s);
     const QCommandLineOption noStartOpt(
         u"no-start-daemon"_s, u"Never start a local daemon."_s);
-    parser.addOptions({endpointOpt, daemonOpt, noStartOpt});
+    const QCommandLineOption minimizedOpt(
+        QString::fromLatin1(Autostart::MinimizedOption),
+        u"Start in the notification area (or minimized) instead of opening the window."_s);
+    parser.addOptions({endpointOpt, daemonOpt, noStartOpt, minimizedOpt});
     parser.process(app);
 
     DaemonClient client;
@@ -104,7 +108,7 @@ int main(int argc, char *argv[])
 
     client.setProfile(startup);
     MainWindow window(&client, &store);
-    window.show();
+    window.showAtStartup(parser.isSet(minimizedOpt));
     client.start();
     return app.exec();
 }
