@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeebo/blake3"
@@ -100,6 +101,8 @@ type Request struct {
 	Dir      string // absolute folder to put it in
 	PartDir  string // absolute folder to assemble it in
 	Source   identity.PeerID
+	// Sequential fetches the file in order (see store.Download).
+	Sequential bool
 }
 
 // Info is a download as the API shows it.
@@ -166,11 +169,16 @@ type job struct {
 	holders   []identity.PeerID
 	holdersAt time.Time
 	avail     map[identity.PeerID]*peerHave // what friends said they have
+	// sequential mirrors rec.Sequential for the swarm, which reads it
+	// without m.mu.
+	sequential atomic.Bool
 }
 
 func newJob(d store.Download) *job {
-	return &job{rec: d, avoid: map[identity.PeerID]time.Time{}, strikes: map[identity.PeerID]int{},
+	j := &job{rec: d, avoid: map[identity.PeerID]time.Time{}, strikes: map[identity.PeerID]int{},
 		wake: make(chan struct{}, 1)}
+	j.sequential.Store(d.Sequential)
+	return j
 }
 
 func (j *job) running() bool { return j.cancel != nil }
@@ -347,7 +355,7 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 		}
 		taken[part] = true
 		dls[i] = store.Download{RootHash: r.RootHash, Size: r.Size, Name: r.Name, RelDir: r.RelDir, Dir: r.Dir,
-			PartPath: part, Source: r.Source, State: StateQueued, AddedAt: now}
+			PartPath: part, Source: r.Source, State: StateQueued, Sequential: r.Sequential, AddedAt: now}
 	}
 	if err := m.opts.Store.AddDownloads(ctx, group, dls); err != nil {
 		return nil, err
@@ -600,6 +608,43 @@ func (m *Manager) Pause(ids []int64) error {
 	wait(waits)
 	m.changed(changed, false)
 	m.Schedule()
+	return nil
+}
+
+// SetSequential switches in-order fetching on or off. A running download
+// changes how it picks its next chunks at once.
+func (m *Manager) SetSequential(ids []int64, on bool) error {
+	m.mu.Lock()
+	for _, id := range ids {
+		if _, ok := m.jobs[id]; !ok {
+			m.mu.Unlock()
+			return ErrUnknown
+		}
+	}
+	m.mu.Unlock()
+	var changed []int64
+	for _, id := range ids {
+		m.mu.Lock()
+		j, ok := m.jobs[id]
+		skip := !ok || j.rec.Sequential == on || j.rec.State == StateCompleted
+		m.mu.Unlock()
+		if skip {
+			continue
+		}
+		if err := m.opts.Store.SetDownloadSequential(m.ctx, id, on); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		j.rec.Sequential = on
+		j.sequential.Store(on)
+		m.mu.Unlock()
+		select {
+		case j.wake <- struct{}{}:
+		default:
+		}
+		changed = append(changed, id)
+	}
+	m.changed(changed, false)
 	return nil
 }
 

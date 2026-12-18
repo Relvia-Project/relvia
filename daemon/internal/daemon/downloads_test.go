@@ -187,8 +187,11 @@ func TestDownloadsEndToEnd(t *testing.T) {
 	// Queued, then the daemon restarts: it carries on afterwards. Adding
 	// the same file again returns the same download.
 	g := fileByName(t, browse(t, bob, aID.ID, sid, ""), "second.bin")
-	add := api.DownloadAddParams{Friend: aID.ID, Hash: g.Hash, Size: g.Size, Name: g.Name}
+	add := api.DownloadAddParams{Friend: aID.ID, Hash: g.Hash, Size: g.Size, Name: g.Name, Sequential: true}
 	d3 := call[api.Download](t, bob, "downloads.add", add)
+	if !d3.Sequential {
+		t.Fatal("not sequential")
+	}
 	if again := call[api.Download](t, bob, "downloads.add", add); again.ID != d3.ID {
 		if again.State != api.DownloadCompleted || d3.State != api.DownloadCompleted {
 			t.Fatalf("added twice: %d and %d", d3.ID, again.ID)
@@ -198,6 +201,10 @@ func TestDownloadsEndToEnd(t *testing.T) {
 	bob, _ = startDaemonIn(t, bobHome, "")
 	d3 = waitDownload(t, bob, d3.ID, api.DownloadCompleted)
 	sameContent(t, d3.Path, second)
+	if !d3.Sequential {
+		t.Fatal("sequential lost on restart")
+	}
+	call[bool](t, bob, "downloads.setSequential", api.DownloadSequentialParams{IDs: []int64{d3.ID}})
 
 	// Errors.
 	if err := bob.Call(ctxT(t), "downloads.pause", api.DownloadIDsParams{IDs: []int64{999}}, nil); rpcCode(err) != control.CodeNotFound {

@@ -136,6 +136,9 @@ func downloadState(d api.Download) string {
 	if d.Status != "" && d.Status != "downloading" {
 		s += " (" + d.Status + ")"
 	}
+	if d.Sequential && d.State != api.DownloadCompleted {
+		s += " [in order]"
+	}
 	if d.Error != "" {
 		s += ": " + d.Error
 	}
@@ -208,6 +211,16 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 			return err
 		}
 		return call(g, "downloads.move", api.DownloadMoveParams{IDs: ids, To: args[len(args)-1]}, nil)
+	case "order":
+		if len(args) < 2 || (args[len(args)-1] != "on" && args[len(args)-1] != "off") {
+			return errors.New("usage: relvia downloads order ID[,ID...] on|off")
+		}
+		ids, err := parseIDs(args[:len(args)-1])
+		if err != nil {
+			return err
+		}
+		return call(g, "downloads.setSequential", api.DownloadSequentialParams{IDs: ids,
+			Sequential: args[len(args)-1] == "on"}, nil)
 	case "clear":
 		return call(g, "downloads.clear", nil, nil)
 	case "show":

@@ -372,8 +372,9 @@ func (s *swarm) pick(src *source, srcs []*source, now time.Time) int64 {
 			break
 		}
 	}
-	if allComplete {
-		// Everyone has everything: lowest first.
+	if allComplete || s.j.sequential.Load() {
+		// Everyone has everything, or the file is wanted in order: lowest
+		// first.
 		for k := s.cursor; k < len(s.missing); k++ {
 			i := s.missing[k]
 			if s.had(i) {
@@ -382,7 +383,7 @@ func (s *swarm) pick(src *source, srcs []*source, now time.Time) int64 {
 				}
 				continue
 			}
-			if len(s.inflight[i]) == 0 {
+			if len(s.inflight[i]) == 0 && src.has(i) {
 				return i
 			}
 		}

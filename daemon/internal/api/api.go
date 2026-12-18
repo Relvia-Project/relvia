@@ -502,13 +502,15 @@ type Download struct {
 	// the file is online), connecting, checking, downloading or finishing.
 	Status string `json:"status,omitempty"`
 	// Error is why it's paused or failed, or the last problem while queued.
-	Error       string     `json:"error,omitempty"`
-	DoneBytes   int64      `json:"doneBytes"`
-	BytesPerSec float64    `json:"bytesPerSec"`
-	EtaSeconds  int64      `json:"etaSeconds"` // -1: unknown
-	Chunks      int64      `json:"chunks"`
-	ChunksDone  int64      `json:"chunksDone"`
-	Position    int64      `json:"position"` // in the queue, from 1
+	Error       string  `json:"error,omitempty"`
+	DoneBytes   int64   `json:"doneBytes"`
+	BytesPerSec float64 `json:"bytesPerSec"`
+	EtaSeconds  int64   `json:"etaSeconds"` // -1: unknown
+	Chunks      int64   `json:"chunks"`
+	ChunksDone  int64   `json:"chunksDone"`
+	Position    int64   `json:"position"` // in the queue, from 1
+	// Sequential fetches the file in order, so media can be previewed.
+	Sequential  bool       `json:"sequential,omitempty"`
 	AddedAt     time.Time  `json:"addedAt"`
 	CompletedAt *time.Time `json:"completedAt,omitempty"`
 }
@@ -537,6 +539,8 @@ type DownloadAddParams struct {
 	// Dir is the daemon-side folder to save it in (default: the download
 	// folder).
 	Dir string `json:"dir,omitempty"`
+	// Sequential fetches it in order (see Download).
+	Sequential bool `json:"sequential,omitempty"`
 }
 
 // DownloadAddFolderParams is the request of downloads.addFolder: a folder
@@ -569,6 +573,13 @@ type DownloadMoveParams struct {
 	IDs    []int64 `json:"ids,omitempty"`
 	Groups []int64 `json:"groups,omitempty"`
 	To     string  `json:"to"` // top, up, down or bottom
+}
+
+// DownloadSequentialParams is the request of downloads.setSequential.
+type DownloadSequentialParams struct {
+	IDs        []int64 `json:"ids,omitempty"`
+	Groups     []int64 `json:"groups,omitempty"`
+	Sequential bool    `json:"sequential"`
 }
 
 // DownloadProgress is one running download in a download.progress event.

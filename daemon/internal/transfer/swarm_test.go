@@ -287,3 +287,45 @@ func TestLimits(t *testing.T) {
 		t.Fatalf("512 KiB at 1 MiB/s took %v", el)
 	}
 }
+
+// TestSequentialPick: rarest-first normally, lowest first in sequential
+// mode, also when a source has only part of the file.
+func TestSequentialPick(t *testing.T) {
+	const n = 16
+	j := newJob(store.Download{})
+	j.have = newBitfield(n)
+	s := &swarm{j: j, n: n, left: n, inflight: map[int64][]*chunkReq{}}
+	for i := range int64(n) {
+		s.missing = append(s.missing, i)
+	}
+	full := &source{complete: true}
+	half := &source{bits: newBitfield(n)}
+	for i := range int64(n / 2) {
+		half.bits.set(i)
+	}
+	srcs := []*source{full, half}
+	now := time.Now()
+	if i := s.pick(full, srcs, now); i < n/2 {
+		t.Fatalf("rarest first picked %d", i)
+	}
+	j.sequential.Store(true)
+	if i := s.pick(full, srcs, now); i != 0 {
+		t.Fatalf("sequential picked %d", i)
+	}
+	s.inflight[0] = []*chunkReq{{src: full, start: now}}
+	j.have.set(1)
+	if i := s.pick(half, srcs, now); i != 2 {
+		t.Fatalf("sequential picked %d after 0 requested and 1 had", i)
+	}
+	// A partial source skips chunks it doesn't have.
+	for i := range int64(n / 2) {
+		j.have.set(i)
+	}
+	delete(s.inflight, 0)
+	if i := s.pick(half, srcs, now); i != -1 {
+		t.Fatalf("partial source picked %d", i)
+	}
+	if i := s.pick(full, srcs, now); i != n/2 {
+		t.Fatalf("sequential picked %d after the first half", i)
+	}
+}

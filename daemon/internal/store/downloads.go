@@ -33,6 +33,9 @@ type Download struct {
 	Source   identity.PeerID
 	State    string
 	Position int64 // queue order, lowest first
+	// Sequential fetches chunks in order, so the start of a media file
+	// can be played before it finishes.
+	Sequential bool
 	// HasHashes says the chunk hashes were fetched (load them with
 	// DownloadHashes).
 	HasHashes   bool
@@ -81,9 +84,9 @@ func (s *Store) AddDownloads(ctx context.Context, group *DownloadGroup, dls []Do
 			}
 			res, err := tx.ExecContext(ctx,
 				`INSERT INTO downloads (group_id, root_hash, size, name, rel_dir, dir, part_path, source, state,
-				   position, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				   position, sequential, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				gid, d.RootHash, d.Size, d.Name, d.RelDir, d.Dir, d.PartPath, d.Source[:], d.State, d.Position,
-				d.AddedAt.Unix())
+				d.Sequential, d.AddedAt.Unix())
 			if err != nil {
 				return err
 			}
@@ -98,7 +101,7 @@ func (s *Store) AddDownloads(ctx context.Context, group *DownloadGroup, dls []Do
 // Downloads returns every download in queue order (without chunk hashes).
 func (s *Store) Downloads(ctx context.Context) ([]Download, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, group_id, root_hash, size, name, rel_dir, dir, part_path, source, state, position,
+		`SELECT id, group_id, root_hash, size, name, rel_dir, dir, part_path, source, state, position, sequential,
 		   chunk_hashes IS NOT NULL, have, done_bytes, path, error, added_at, completed_at
 		 FROM downloads ORDER BY position`)
 	if err != nil {
@@ -111,7 +114,7 @@ func (s *Store) Downloads(ctx context.Context) ([]Download, error) {
 		var src []byte
 		var added, completed int64
 		if err := rows.Scan(&d.ID, &d.GroupID, &d.RootHash, &d.Size, &d.Name, &d.RelDir, &d.Dir, &d.PartPath,
-			&src, &d.State, &d.Position, &d.HasHashes, &d.Have, &d.DoneBytes, &d.Path, &d.Error, &added,
+			&src, &d.State, &d.Position, &d.Sequential, &d.HasHashes, &d.Have, &d.DoneBytes, &d.Path, &d.Error, &added,
 			&completed); err != nil {
 			return nil, err
 		}
@@ -171,6 +174,12 @@ func (s *Store) SaveDownloadProgress(ctx context.Context, id int64, have []byte,
 // SetDownloadState stores a download's state and error message.
 func (s *Store) SetDownloadState(ctx context.Context, id int64, state, errMsg string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET state = ?, error = ? WHERE id = ?`, state, errMsg, id)
+	return err
+}
+
+// SetDownloadSequential switches in-order fetching on or off.
+func (s *Store) SetDownloadSequential(ctx context.Context, id int64, on bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET sequential = ? WHERE id = ?`, on, id)
 	return err
 }
 

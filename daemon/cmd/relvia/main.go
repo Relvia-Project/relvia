@@ -65,6 +65,8 @@ Commands:
   downloads cancel [--keep] ID...  cancel downloads (finished ones are only
                                 removed from the list)
   downloads move ID... top|up|down|bottom  change the queue order
+  downloads order ID... on|off  fetch in order (to preview media while it
+                                downloads) or in the usual swarming order
   downloads clear               remove finished downloads from the list
   downloads show ID             show a download's sources and chunk map
   downloads settings [--dir D] [--share on|off] [--max N] [--up RATE]

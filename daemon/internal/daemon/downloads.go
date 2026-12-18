@@ -155,6 +155,7 @@ func (d *downloads) register(srv *control.Server) {
 	srv.Register("downloads.cancel", d.cancel)
 	srv.Register("downloads.clear", d.clear)
 	srv.Register("downloads.move", d.move)
+	srv.Register("downloads.setSequential", d.setSequential)
 	srv.Register("downloads.getSettings", d.getSettings)
 	srv.Register("downloads.setSettings", d.setSettings)
 	srv.Register("downloads.detail", d.detail)
@@ -327,7 +328,7 @@ func toAPIDownload(in transfer.Info) api.Download {
 		RelDir: in.RelDir, Dir: in.Dir, Path: in.Path, Friend: in.Source.String(), State: in.State,
 		Status: in.Status, Error: in.Error, DoneBytes: in.DoneBytes, BytesPerSec: in.BytesPerSec,
 		EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec), Chunks: in.Chunks, ChunksDone: in.ChunksDone,
-		Sources: in.Sources, Position: in.Position, AddedAt: in.AddedAt.UTC(),
+		Sources: in.Sources, Position: in.Position, Sequential: in.Sequential, AddedAt: in.AddedAt.UTC(),
 	}
 	if !in.CompletedAt.IsZero() {
 		t := in.CompletedAt.UTC()
@@ -399,7 +400,7 @@ func (d *downloads) add(ctx context.Context, _ *control.Session, p json.RawMessa
 		return toAPIDownload(in), nil
 	}
 	dls, err := d.m.Add(ctx, nil, []transfer.Request{{RootHash: hash, Size: req.Size, Name: req.Name, Dir: dir,
-		PartDir: partDir, Source: src}})
+		PartDir: partDir, Source: src, Sequential: req.Sequential}})
 	if err != nil {
 		return nil, err
 	}
@@ -520,6 +521,21 @@ func (d *downloads) move(_ context.Context, _ *control.Session, p json.RawMessag
 		return nil, err
 	}
 	if err := d.m.Move(ids, req.To); err != nil {
+		return nil, managerError(err)
+	}
+	return true, nil
+}
+
+func (d *downloads) setSequential(_ context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.DownloadSequentialParams](p)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := d.selected(req.IDs, req.Groups)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.m.SetSequential(ids, req.Sequential); err != nil {
 		return nil, managerError(err)
 	}
 	return true, nil

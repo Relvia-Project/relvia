@@ -178,6 +178,9 @@ var migrations = []string{
 	`ALTER TABLE friends ADD COLUMN reach_class INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE friends ADD COLUMN reach_port INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE friends ADD COLUMN reach_fails INTEGER NOT NULL DEFAULT 0;`,
+
+	// 10: downloads fetched in order (for previewing media).
+	`ALTER TABLE downloads ADD COLUMN sequential INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
