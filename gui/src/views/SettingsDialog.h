@@ -20,6 +20,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 class QTimer;
 class QTreeWidget;
@@ -159,6 +160,29 @@ private:
     QLabel *m_identity;
     QPushButton *m_export;
     QPushButton *m_import;
+};
+
+// Settings ▸ Sharing: names never shared and how often shares are fully
+// rescanned (index.getSettings / index.setSettings).
+class SharingSettingsPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit SharingSettingsPage(DaemonClient *client, QWidget *parent = nullptr);
+
+private:
+    void refresh();
+    void showSettings(const QJsonObject &settings);
+    void apply(const QJsonObject &change);
+
+    DaemonClient *m_client;
+    QPlainTextEdit *m_ignore;
+    QPushButton *m_applyIgnore;
+    QLabel *m_defaults;
+    QSpinBox *m_rescan;
+    QStringList m_savedIgnore;
+    bool m_updating = false;
 };
 
 // Settings ▸ Advanced: where the daemon keeps its data and logs, the log

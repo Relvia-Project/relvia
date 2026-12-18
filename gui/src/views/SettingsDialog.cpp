@@ -755,6 +755,7 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
     auto *tabs = new QTabWidget(this);
     tabs->addTab(new GeneralSettingsPage(client, friends, tabs), tr("General"));
     tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Transfers"));
+    tabs->addTab(new SharingSettingsPage(client, tabs), tr("Sharing"));
     tabs->addTab(new NetworkSettingsPage(client, tabs), tr("Network"));
     tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
     tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));

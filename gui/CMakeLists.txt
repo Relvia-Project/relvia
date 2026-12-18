@@ -137,6 +137,7 @@ qt_add_executable(relvia-gui WIN32
     src/views/ShareDialog.h
     src/views/SetupWizard.cpp
     src/views/SetupWizard.h
+    src/views/SharingSettingsPage.cpp
     src/views/SharesPage.cpp
     src/views/SharesPage.h
     src/views/SettingsDialog.cpp
