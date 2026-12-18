@@ -24,9 +24,16 @@ import (
 const usage = `Usage: relvia [global flags] <command> [command flags]
 
 Commands:
-  status     show daemon status (--json for machine-readable output)
-  shutdown   stop the daemon
-  version    print the CLI version
+  status                        show daemon status (--json for machine-readable output)
+  shutdown                      stop the daemon
+  pair                          create a one-time code to pair a remote GUI
+  remote status                 show the remote control listener
+  remote enable [--listen ADDR] allow remote control (default :47531)
+  remote disable                stop allowing remote control
+  controllers list              list paired GUIs
+  controllers revoke ID         unpair a GUI and disconnect it
+  controllers rename ID NAME    rename a paired GUI
+  version                       print the CLI version
 
 Global flags:
 `
@@ -72,6 +79,12 @@ func run(args []string, out io.Writer) error {
 		return cmdStatus(g, rest, out)
 	case "shutdown":
 		return cmdShutdown(g, out)
+	case "pair":
+		return cmdPair(g, out)
+	case "remote":
+		return cmdRemote(g, rest, out)
+	case "controllers":
+		return cmdControllers(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil

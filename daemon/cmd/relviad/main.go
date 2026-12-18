@@ -22,6 +22,9 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/logging"
 )
 
+// remoteListenEnv forces remote control on, e.g. in a Docker image.
+const remoteListenEnv = "RELVIA_REMOTE_LISTEN"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "relviad:", err)
@@ -34,6 +37,7 @@ func run() error {
 		home        = flag.String("home", "", "use this directory for all daemon data (overrides "+config.HomeEnv+")")
 		endpoint    = flag.String("endpoint", "", "local control endpoint (default: platform-specific)")
 		logLevel    = flag.String("log-level", "", "log level: debug, info, warn, error (overrides config)")
+		remoteAddr  = flag.String("remote-listen", "", "enable remote control on this address (e.g. :47531), overriding the saved setting (also "+remoteListenEnv+")")
 		quiet       = flag.Bool("quiet", false, "don't log to stderr")
 		showVersion = flag.Bool("version", false, "print version and exit")
 	)
@@ -91,7 +95,11 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := daemon.Run(ctx, daemon.Options{Paths: paths, Config: cfg, Endpoint: ep, Log: log}); err != nil {
+	rl := *remoteAddr
+	if rl == "" {
+		rl = os.Getenv(remoteListenEnv)
+	}
+	if err := daemon.Run(ctx, daemon.Options{Paths: paths, Config: cfg, Endpoint: ep, Log: log, RemoteListen: rl}); err != nil {
 		log.Error("daemon failed", "err", err)
 		return err
 	}

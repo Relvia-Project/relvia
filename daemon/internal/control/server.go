@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -24,14 +25,25 @@ const (
 	sessionQueueSize   = 256              // outbound messages buffered per session
 	maxInFlightPerConn = 32               // concurrently executing requests per session
 	writeTimeout       = 30 * time.Second // a client that stops reading is dropped
+	handshakeTimeout   = 10 * time.Second // TLS handshake on remote sessions
+	// A remote session that hasn't authenticated by then is closed.
+	unauthenticatedTimeout = 60 * time.Second
 )
+
+// CodeUnauthorized is returned for methods that need an authorized session.
+const CodeUnauthorized = -32010
+
+type method struct {
+	h      Handler
+	public bool // callable before the session is authorized
+}
 
 // Server is a JSON-RPC 2.0 server over newline-delimited streams.
 type Server struct {
 	log *slog.Logger
 
 	mu       sync.RWMutex
-	methods  map[string]Handler
+	methods  map[string]method
 	sessions map[*Session]struct{}
 	nextID   atomic.Uint64
 
@@ -42,24 +54,56 @@ type Server struct {
 func NewServer(log *slog.Logger) *Server {
 	return &Server{
 		log:      log,
-		methods:  make(map[string]Handler),
+		methods:  make(map[string]method),
 		sessions: make(map[*Session]struct{}),
 	}
 }
 
-// Register adds a method. Registering the same name twice panics.
-func (s *Server) Register(method string, h Handler) {
+// Register adds a method that requires an authorized session (always true
+// for local sessions). Registering the same name twice panics.
+func (s *Server) Register(name string, h Handler) { s.register(name, h, false) }
+
+// RegisterPublic adds a method that unauthenticated remote sessions may
+// call (pairing and login).
+func (s *Server) RegisterPublic(name string, h Handler) { s.register(name, h, true) }
+
+func (s *Server) register(name string, h Handler, public bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, dup := s.methods[method]; dup {
-		panic("control: duplicate method " + method)
+	if _, dup := s.methods[name]; dup {
+		panic("control: duplicate method " + name)
 	}
-	s.methods[method] = h
+	s.methods[name] = method{h: h, public: public}
+}
+
+// CloseSessions closes every session for which match returns true, e.g. all
+// sessions of a revoked controller.
+func (s *Server) CloseSessions(match func(*Session) bool) {
+	s.mu.RLock()
+	var victims []*Session
+	for sess := range s.sessions {
+		if match(sess) {
+			victims = append(victims, sess)
+		}
+	}
+	s.mu.RUnlock()
+	for _, sess := range victims {
+		sess.close()
+	}
+}
+
+// ServeOptions describe a listener.
+type ServeOptions struct {
+	// Remote marks connections from the network: they start unauthorized,
+	// may only call public methods until authorized, and are closed if they
+	// don't authorize in time. Local connections are authorized by the OS
+	// (socket permissions / pipe ACL).
+	Remote bool
 }
 
 // Serve accepts connections on l until ctx is cancelled or l fails. It
 // returns nil on cancellation. Use Wait to wait for sessions to finish.
-func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+func (s *Server) Serve(ctx context.Context, l net.Listener, opts ServeOptions) error {
 	stop := context.AfterFunc(ctx, func() { l.Close() })
 	defer stop()
 	for {
@@ -73,7 +117,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.serveConn(ctx, conn)
+			s.serveConn(ctx, conn, opts.Remote)
 		}()
 	}
 }
@@ -109,21 +153,45 @@ func (s *Server) Broadcast(method string, params any) {
 	}
 }
 
-func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
+func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	sess := &Session{
-		ID:     s.nextID.Add(1),
-		conn:   conn,
-		out:    make(chan []byte, sessionQueueSize),
-		done:   make(chan struct{}),
-		topics: make(map[string]bool),
+		ID:         s.nextID.Add(1),
+		Remote:     remote,
+		RemoteAddr: conn.RemoteAddr().String(),
+		conn:       conn,
+		out:        make(chan []byte, sessionQueueSize),
+		done:       make(chan struct{}),
+		topics:     make(map[string]bool),
+		authorized: !remote,
+	}
+	log := s.log.With("session", sess.ID)
+	if remote {
+		log = log.With("remote", sess.RemoteAddr)
+		if tc, ok := conn.(*tls.Conn); ok {
+			hctx, hcancel := context.WithTimeout(ctx, handshakeTimeout)
+			err := tc.HandshakeContext(hctx)
+			hcancel()
+			if err != nil {
+				log.Debug("TLS handshake failed", "err", err)
+				conn.Close()
+				return
+			}
+		}
+		// Unauthenticated sessions don't get to linger.
+		t := time.AfterFunc(unauthenticatedTimeout, func() {
+			if !sess.Authorized() {
+				log.Debug("closing unauthenticated session")
+				sess.close()
+			}
+		})
+		defer t.Stop()
 	}
 	s.mu.Lock()
 	s.sessions[sess] = struct{}{}
 	s.mu.Unlock()
-	log := s.log.With("session", sess.ID)
 	log.Debug("control session opened")
 
 	defer func() {
@@ -192,16 +260,23 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 
 func (s *Server) dispatch(ctx context.Context, sess *Session, log *slog.Logger, msg message) {
 	s.mu.RLock()
-	h := s.methods[msg.Method]
+	m, found := s.methods[msg.Method]
 	s.mu.RUnlock()
 	isNotification := msg.ID == nil
 
-	if h == nil {
+	if !found {
 		if !isNotification {
 			sess.respond(msg.ID, nil, &Error{Code: CodeMethodNotFound, Message: "method not found: " + msg.Method})
 		}
 		return
 	}
+	if !m.public && !sess.Authorized() {
+		if !isNotification {
+			sess.respond(msg.ID, nil, &Error{Code: CodeUnauthorized, Message: "not authorized"})
+		}
+		return
+	}
+	h := m.h
 
 	result, err := func() (res any, err error) {
 		defer func() {
@@ -234,16 +309,46 @@ func (s *Server) dispatch(ctx context.Context, sess *Session, log *slog.Logger, 
 
 // Session is one connected control client.
 type Session struct {
-	ID uint64
+	ID         uint64
+	Remote     bool   // connected over the network (TLS) rather than locally
+	RemoteAddr string // peer address (meaningful for remote sessions)
 
 	conn      net.Conn
 	out       chan []byte
 	done      chan struct{}
 	closeOnce sync.Once
 
-	mu     sync.Mutex
-	topics map[string]bool
+	mu           sync.Mutex
+	topics       map[string]bool
+	authorized   bool
+	controllerID string
 }
+
+// Authorized reports whether the session may call non-public methods.
+func (s *Session) Authorized() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.authorized
+}
+
+// Authorize marks a remote session as belonging to a paired controller.
+func (s *Session) Authorize(controllerID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authorized = true
+	s.controllerID = controllerID
+}
+
+// ControllerID is the paired controller of an authorized remote session
+// ("" for local sessions).
+func (s *Session) ControllerID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.controllerID
+}
+
+// Close ends the session (after flushing queued replies).
+func (s *Session) Close() { s.close() }
 
 // Subscribe adds event topics ("*" means all) and returns the current set.
 func (s *Session) Subscribe(topics []string) []string {
@@ -358,4 +463,27 @@ func (s *Session) isClosed() bool {
 	default:
 		return false
 	}
+}
+
+// Sessions returns the currently connected sessions.
+func (s *Server) Sessions() []*Session {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*Session, 0, len(s.sessions))
+	for sess := range s.sessions {
+		out = append(out, sess)
+	}
+	return out
+}
+
+// DecodeParams unmarshals required params into v, returning an
+// InvalidParams error on failure.
+func DecodeParams(p json.RawMessage, v any) error {
+	if len(p) == 0 || string(p) == "null" {
+		return InvalidParams("params required")
+	}
+	if err := json.Unmarshal(p, v); err != nil {
+		return InvalidParams("invalid params: %v", err)
+	}
+	return nil
 }

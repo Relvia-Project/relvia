@@ -65,7 +65,7 @@ func startServer(t *testing.T) (*Server, *Client, string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ctx, l) }()
+	go func() { served <- srv.Serve(ctx, l, ServeOptions{}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-served; err != nil {
@@ -230,7 +230,7 @@ func TestServerShutdownClosesClients(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ctx, l) }()
+	go func() { served <- srv.Serve(ctx, l, ServeOptions{}) }()
 
 	c := dial(t, endpoint)
 	cancel()

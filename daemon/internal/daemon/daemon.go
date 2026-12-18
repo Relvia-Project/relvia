@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"time"
@@ -17,6 +18,9 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/remote"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/tlsutil"
 )
 
 // shutdownDelay gives the daemon.shutdown reply time to reach the client
@@ -29,6 +33,10 @@ type Options struct {
 	Config   config.Config
 	Endpoint string // local control endpoint
 	Log      *slog.Logger
+
+	// RemoteListen, if set, forces remote control on at this address
+	// (--remote-listen / RELVIA_REMOTE_LISTEN, e.g. for Docker).
+	RemoteListen string
 
 	// Ready, if set, is called once the control endpoint is listening.
 	Ready func()
@@ -46,12 +54,39 @@ func Run(ctx context.Context, opts Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	db, err := store.Open(ctx, filepath.Join(opts.Paths.DataDir, "relvia.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	cert, err := tlsutil.LoadOrCreate(
+		filepath.Join(opts.Paths.DataDir, "control-cert.pem"),
+		filepath.Join(opts.Paths.DataDir, "control-key.pem"),
+		"relvia-daemon")
+	if err != nil {
+		return fmt.Errorf("control certificate: %w", err)
+	}
+
 	d := &daemon{opts: opts, started: time.Now(), stop: cancel}
 	srv := control.NewServer(opts.Log.With("component", "control"))
 	d.register(srv)
+	registerFS(srv)
+	rm := remote.New(remote.Options{
+		Log:          opts.Log.With("component", "remote"),
+		Store:        db,
+		Server:       srv,
+		Cert:         cert,
+		ForcedListen: opts.RemoteListen,
+	})
+	rm.Register(srv)
 
 	l, err := control.ListenLocal(opts.Endpoint)
 	if err != nil {
+		return err
+	}
+	if err := rm.Start(ctx); err != nil {
+		l.Close()
 		return err
 	}
 	opts.Log.Info("relviad started",
@@ -61,7 +96,8 @@ func Run(ctx context.Context, opts Options) error {
 		opts.Ready()
 	}
 
-	err = srv.Serve(ctx, l)
+	err = srv.Serve(ctx, l, control.ServeOptions{})
+	rm.Stop()
 	srv.Wait()
 	if err != nil {
 		return fmt.Errorf("control server: %w", err)
