@@ -4,10 +4,12 @@
 package logging
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -19,19 +21,104 @@ type Options struct {
 	Stderr bool   // also log to stderr (foreground runs)
 }
 
-// Setup returns a logger writing to a rotating file (and optionally stderr),
-// plus a closer for the file.
-func Setup(o Options) (*slog.Logger, io.Closer) {
+// Log is a running logger: its level can change, and its recent lines are
+// kept for log.tail.
+type Log struct {
+	*slog.Logger
+	Level *slog.LevelVar
+	Tail  *Ring
+	file  io.Closer
+}
+
+// Close closes the log file.
+func (l *Log) Close() error { return l.file.Close() }
+
+// Setup returns a logger writing to a rotating file (and optionally
+// stderr), keeping its last lines in memory.
+func Setup(o Options) *Log {
 	file := &lumberjack.Logger{
 		Filename:   filepath.Join(o.LogDir, "relviad.log"),
 		MaxSize:    10, // MiB
 		MaxBackups: 5,
 		Compress:   true,
 	}
-	var w io.Writer = file
+	ring := NewRing(RingLines)
+	ws := []io.Writer{file, ring}
 	if o.Stderr {
-		w = io.MultiWriter(file, os.Stderr)
+		ws = append(ws, os.Stderr)
 	}
-	h := slog.NewTextHandler(w, &slog.HandlerOptions{Level: o.Level})
-	return slog.New(h), file
+	level := new(slog.LevelVar)
+	level.Set(o.Level)
+	h := slog.NewTextHandler(io.MultiWriter(ws...), &slog.HandlerOptions{Level: level})
+	return &Log{Logger: slog.New(h), Level: level, Tail: ring, file: file}
+}
+
+// RingLines is how many lines a log's Ring keeps.
+const RingLines = 1000
+
+// maxLine caps one kept line.
+const maxLine = 4096
+
+// Line is one kept log line; Seq counts lines since the daemon started,
+// from 1.
+type Line struct {
+	Seq  int64
+	Text string
+}
+
+// Ring keeps the last lines written to it.
+type Ring struct {
+	mu      sync.Mutex
+	lines   []Line
+	size    int
+	next    int64
+	partial []byte
+}
+
+// NewRing keeps at most n lines.
+func NewRing(n int) *Ring { return &Ring{size: n, next: 1} }
+
+// Write splits p into lines (slog writes one record per call).
+func (r *Ring) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	data := append(r.partial, p...)
+	for {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			break
+		}
+		line := data[:i]
+		if len(line) > maxLine {
+			line = line[:maxLine]
+		}
+		r.lines = append(r.lines, Line{Seq: r.next, Text: string(bytes.TrimRight(line, "\r"))})
+		r.next++
+		if len(r.lines) > r.size {
+			r.lines = append(r.lines[:0], r.lines[len(r.lines)-r.size:]...)
+		}
+		data = data[i+1:]
+	}
+	if len(data) > maxLine {
+		data = data[:maxLine]
+	}
+	r.partial = append([]byte(nil), data...)
+	return len(p), nil
+}
+
+// After returns up to max kept lines after seq (the newest if there are
+// more), and the sequence number to ask from next.
+func (r *Ring) After(seq int64, max int) ([]Line, int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []Line
+	for _, l := range r.lines {
+		if l.Seq > seq {
+			out = append(out, l)
+		}
+	}
+	if max > 0 && len(out) > max {
+		out = out[len(out)-max:]
+	}
+	return append([]Line(nil), out...), r.next - 1
 }

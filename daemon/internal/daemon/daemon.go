@@ -23,6 +23,7 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/filelist"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/logging"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/remote"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
@@ -44,6 +45,13 @@ type Options struct {
 	Config   config.Config
 	Endpoint string // local control endpoint
 	Log      *slog.Logger
+	// LogLevel and LogTail, if set, let clients change the log level and
+	// read recent lines (log.setLevel, log.tail).
+	LogLevel *slog.LevelVar
+	LogTail  *logging.Ring
+	// LogLevelForced means the level was given on the command line, so a
+	// level stored by log.setLevel is not applied at start.
+	LogLevelForced bool
 
 	// RemoteListen, if set, forces remote control on at this address
 	// (--remote-listen / RELVIA_REMOTE_LISTEN, e.g. for Docker).
@@ -72,6 +80,12 @@ const identityKeyFile = "identity-key.pem"
 // Run starts the daemon and blocks until ctx is cancelled or a client calls
 // daemon.shutdown.
 func Run(ctx context.Context, opts Options) error {
+	if opts.LogLevel == nil {
+		opts.LogLevel = new(slog.LevelVar)
+	}
+	if opts.LogTail == nil {
+		opts.LogTail = logging.NewRing(logging.RingLines)
+	}
 	for {
 		restart, err := run(ctx, opts)
 		if err != nil || !restart || ctx.Err() != nil {
@@ -115,6 +129,9 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	d := &daemon{opts: opts, started: time.Now(), stop: cancel}
 	srv := control.NewServer(opts.Log.With("component", "control"))
 	d.register(srv)
+	if err := d.registerLog(ctx, srv, db); err != nil {
+		return false, err
+	}
 	registerFS(srv)
 
 	name, acceptRequests, err := loadFriendSettings(ctx, db)
@@ -337,6 +354,7 @@ func (d *daemon) status() api.Status {
 		StartedAt:     d.started.UTC().Truncate(time.Second),
 		UptimeSeconds: int64(time.Since(d.started).Seconds()),
 		DataDir:       d.opts.Paths.DataDir,
+		LogDir:        d.opts.Paths.LogDir,
 		PathSeparator: string(os.PathSeparator),
 	}
 }

@@ -22,7 +22,7 @@ const passphraseEnv = "RELVIA_PASSPHRASE"
 // cmdIdentity backs up and restores the identity.
 func cmdIdentity(g globals, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: relvia identity export|import ...")
+		return errors.New("usage: relvia identity export|import FILE")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {

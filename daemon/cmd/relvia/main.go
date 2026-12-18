@@ -90,6 +90,9 @@ Commands:
                                 LAN discovery, introductions, the extra
                                 addresses in your friend code (e.g. a DDNS name)
                                 and the STUN servers asked for your address
+  log [-n N] [-f]               show the daemon's recent log lines (-f: follow)
+  log level [debug|info|warn|error]
+                                show or change the daemon's log level
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
@@ -170,6 +173,8 @@ func run(args []string, out io.Writer) error {
 		return cmdUploads(g, out)
 	case "net":
 		return cmdNet(g, rest, out)
+	case "log":
+		return cmdLog(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil

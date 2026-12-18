@@ -82,8 +82,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	log, logFile := logging.Setup(logging.Options{Level: level, LogDir: paths.LogDir, Stderr: !*quiet})
-	defer logFile.Close()
+	lg := logging.Setup(logging.Options{Level: level, LogDir: paths.LogDir, Stderr: !*quiet})
+	defer lg.Close()
+	log := lg.Logger
 	slog.SetDefault(log)
 	for _, w := range warnings {
 		log.Warn(w[0].(string), w[1:]...)
@@ -108,7 +109,8 @@ func run() error {
 		pl = os.Getenv(peerListenEnv)
 	}
 	if err := daemon.Run(ctx, daemon.Options{
-		Paths: paths, Config: cfg, Endpoint: ep, Log: log, RemoteListen: rl, PeerListen: pl,
+		Paths: paths, Config: cfg, Endpoint: ep, Log: log, LogLevel: lg.Level, LogTail: lg.Tail, LogLevelForced: *logLevel != "",
+		RemoteListen: rl, PeerListen: pl,
 	}); err != nil {
 		log.Error("daemon failed", "err", err)
 		return err

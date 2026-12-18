@@ -19,7 +19,35 @@ type Status struct {
 	StartedAt     time.Time `json:"startedAt"`
 	UptimeSeconds int64     `json:"uptimeSeconds"`
 	DataDir       string    `json:"dataDir"`
+	LogDir        string    `json:"logDir"`
 	PathSeparator string    `json:"pathSeparator"`
+}
+
+// LogTailParams is the request of log.tail.
+type LogTailParams struct {
+	// After is the last line already seen (0 for the start).
+	After int64 `json:"after,omitempty"`
+	// Max is the most lines wanted (default and at most 1000).
+	Max int `json:"max,omitempty"`
+}
+
+// LogTail is the result of log.tail: recent lines of the daemon's log.
+type LogTail struct {
+	Lines []LogLine `json:"lines"`
+	Next  int64     `json:"next"` // pass as After next time
+	// Level is the current log level: debug, info, warn or error.
+	Level string `json:"level"`
+}
+
+// LogLine is one line of the daemon's log.
+type LogLine struct {
+	Seq  int64  `json:"seq"`
+	Text string `json:"text"`
+}
+
+// LogLevelParams is the request of log.setLevel.
+type LogLevelParams struct {
+	Level string `json:"level"` // debug, info, warn or error
 }
 
 // SubscribeParams is the request of daemon.subscribe / daemon.unsubscribe.
