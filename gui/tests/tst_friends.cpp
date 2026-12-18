@@ -113,8 +113,10 @@ private Q_SLOTS:
         QCOMPARE(b.requests().first().name, u"Alice"_s);
         QVERIFY(wait([&](auto done) { b.acceptRequest(b.requests().first().id, nullptr, done); }));
 
-        QVERIFY(QTest::qWaitFor([&] { return a.onlineCount() == 1 && b.onlineCount() == 1; }, 10000));
-        QVERIFY(b.requests().isEmpty());
+        // The request list refreshes separately from the friend list.
+        QVERIFY(QTest::qWaitFor(
+            [&] { return a.onlineCount() == 1 && b.onlineCount() == 1 && b.requests().isEmpty(); },
+            10000));
         QCOMPARE(bModel.rowCount(), 1);
         QCOMPARE(bModel.data(bModel.index(0, FriendsModel::StatusColumn)).toString(), u"Online"_s);
         QVERIFY(bModel.data(bModel.index(0, 0), FriendsModel::OnlineRole).toBool());
