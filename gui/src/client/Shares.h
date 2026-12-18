@@ -20,6 +20,7 @@ struct Share
     qint64 files = 0;
     qint64 bytes = 0;
     QString error; // set when the share can't be scanned
+    QString watch; // watching, tooManyFolders, unavailable
     QDateTime createdAt;
 
     static Share fromJson(const QJsonObject &o);

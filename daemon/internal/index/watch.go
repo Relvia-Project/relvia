@@ -33,6 +33,8 @@ type backend interface {
 	addShare(id int64, root string)
 	removeShare(id int64)
 	addDir(id int64, dir string)
+	// state reports why a share isn't watched ("" if it is).
+	state(id int64) string
 	events() <-chan event
 	close()
 }
@@ -50,7 +52,7 @@ type Watcher struct {
 // rescans still catch changes).
 func NewWatcher(ix *Indexer, share func(id int64) (store.Share, bool)) *Watcher {
 	w := &Watcher{ix: ix, share: share}
-	b, err := newBackend(ix.opts.Log)
+	b, err := newBackend(ix.opts.Log, ix.opts.MaxWatches)
 	if err != nil {
 		ix.opts.Log.Warn("filesystem watcher unavailable; relying on periodic rescans", "err", err)
 		return w
@@ -72,6 +74,24 @@ func (w *Watcher) Add(shareID int64, dir string) {
 	if w.b != nil {
 		w.b.addDir(shareID, dir)
 	}
+}
+
+// Watch states of a share.
+const (
+	WatchActive         = "watching"
+	WatchTooManyFolders = "tooManyFolders" // over the watch budget (Linux)
+	WatchUnavailable    = "unavailable"    // the OS watcher failed
+)
+
+// State returns a share's watch state.
+func (w *Watcher) State(shareID int64) string {
+	if w.b == nil {
+		return WatchUnavailable
+	}
+	if s := w.b.state(shareID); s != "" {
+		return s
+	}
+	return WatchActive
 }
 
 // RemoveShare stops watching a share.

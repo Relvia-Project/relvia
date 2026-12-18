@@ -40,13 +40,14 @@ type shares struct {
 }
 
 func newShares(ctx context.Context, db *store.Store, srv *control.Server, fr *friends, log *slog.Logger,
-	ignore []string, rescan time.Duration) *shares {
+	ignore []string, maxWatches int, rescan time.Duration) *shares {
 	s := &shares{db: db, srv: srv, fr: fr, log: log, rescan: rescan, cache: map[int64]store.Share{}}
 	s.ix = index.New(ctx, index.Options{
-		Store:  db,
-		Log:    log,
-		Ignore: ignore,
-		OnDir:  func(id int64, dir string) { s.w.Add(id, dir) },
+		Store:      db,
+		Log:        log,
+		Ignore:     ignore,
+		MaxWatches: maxWatches,
+		OnDir:      func(id int64, dir string) { s.w.Add(id, dir) },
 	})
 	s.w = index.NewWatcher(s.ix, s.share)
 	return s
@@ -198,7 +199,7 @@ func (s *shares) list(ctx context.Context, _ *control.Session, _ json.RawMessage
 		t := totals[sh.ID]
 		out = append(out, api.Share{
 			ID: sh.ID, Path: sh.Path, Name: sh.Name, AllFriends: sh.AllFriends, Friends: friends,
-			Threads: sh.Threads, Files: t.Files, Bytes: t.Bytes, Error: errs[sh.ID],
+			Threads: sh.Threads, Files: t.Files, Bytes: t.Bytes, Error: errs[sh.ID], Watch: s.w.State(sh.ID),
 			CreatedAt: sh.CreatedAt.UTC(),
 		})
 	}

@@ -72,6 +72,12 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 			if s.Error != "" {
 				path += "  (" + s.Error + ")"
 			}
+			switch s.Watch {
+			case "tooManyFolders":
+				path += "  (too many folders to watch; changes found by rescans)"
+			case "unavailable":
+				path += "  (not watched for changes)"
+			}
 			fmt.Fprintf(tw, "%d\t%s\t%d\t%s\t%s\t%s\n", s.ID, s.Name, s.Files, formatBytes(s.Bytes), vis, path)
 		}
 		return tw.Flush()

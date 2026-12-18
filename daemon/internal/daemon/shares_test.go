@@ -59,6 +59,10 @@ func TestSharesEndToEnd(t *testing.T) {
 		})
 	})
 
+	if s, _ := shareByID(t, c, sh.ID); s.Watch != "watching" {
+		t.Fatalf("watch state %q", s.Watch)
+	}
+
 	// Live edits: a new file in a subfolder, a new folder, a deletion.
 	os.WriteFile(filepath.Join(root, "sub", "c.txt"), []byte("c"), 0o644)
 	os.MkdirAll(filepath.Join(root, "new", "deeper"), 0o755)

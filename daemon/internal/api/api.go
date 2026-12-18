@@ -258,7 +258,10 @@ type Share struct {
 	Files      int64    `json:"files"`   // fully indexed files
 	Bytes      int64    `json:"bytes"`
 	// Error is set when the share can't be scanned (e.g. folder missing).
-	Error     string    `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Watch is whether changes are seen live: "watching",
+	// "tooManyFolders" (found by rescans instead) or "unavailable".
+	Watch     string    `json:"watch"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 

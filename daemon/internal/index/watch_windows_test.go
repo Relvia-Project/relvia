@@ -13,7 +13,7 @@ import (
 func TestWindowsRecursiveWatch(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "a", "b", "c"), 0o755)
-	b, err := newBackend(slog.New(slog.DiscardHandler))
+	b, err := newBackend(slog.New(slog.DiscardHandler), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

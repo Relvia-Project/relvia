@@ -33,6 +33,10 @@ type IndexConfig struct {
 	// Ignore adds file and folder name patterns (glob, case-insensitive)
 	// that are never shared.
 	Ignore []string `toml:"ignore"`
+	// MaxWatches caps how many folders are watched for changes on Linux
+	// (one inotify watch each). 0 = half the system's per-user limit. A
+	// share that doesn't fit isn't watched and relies on rescans.
+	MaxWatches int `toml:"max_watches"`
 }
 
 // DefaultRescanInterval is the default periodic full-rescan interval.
@@ -98,6 +102,9 @@ rescan_interval = "6h"
 # Extra file/folder name patterns never to share (dotfiles, hidden/system
 # files and partial downloads are always skipped):
 # ignore = ["*.nfo", "Sample"]
+# Linux: most folders to watch for changes (0 = half the system limit,
+# fs.inotify.max_user_watches). Shares that don't fit rely on rescans.
+# max_watches = 0
 `
 
 // Load reads the config file at path. If it does not exist, a commented

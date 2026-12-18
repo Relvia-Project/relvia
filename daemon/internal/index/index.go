@@ -52,6 +52,9 @@ type Options struct {
 	// OnDir, if set, is called for every directory a scan walks (absolute
 	// path, the share root included), so a watcher can follow it.
 	OnDir func(shareID int64, dir string)
+	// MaxWatches caps the folders watched with per-folder watches
+	// (inotify); 0 = half the system limit.
+	MaxWatches int
 	// NoLowPriority keeps hashing threads at normal priority (tests).
 	NoLowPriority bool
 }

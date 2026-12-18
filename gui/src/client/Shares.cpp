@@ -18,6 +18,7 @@ Share Share::fromJson(const QJsonObject &o)
     s.files = o.value("files"_L1).toInteger();
     s.bytes = o.value("bytes"_L1).toInteger();
     s.error = o.value("error"_L1).toString();
+    s.watch = o.value("watch"_L1).toString();
     s.createdAt = QDateTime::fromString(o.value("createdAt"_L1).toString(), Qt::ISODateWithMs);
     return s;
 }

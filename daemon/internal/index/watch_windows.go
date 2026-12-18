@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -25,8 +26,9 @@ type winBackend struct {
 }
 
 type winShare struct {
-	stop windows.Handle // manual-reset event, set to stop watching
-	done chan struct{}
+	stop   windows.Handle // manual-reset event, set to stop watching
+	done   chan struct{}
+	failed atomic.Bool // the last attempt to watch failed
 }
 
 const (
@@ -38,7 +40,7 @@ const (
 
 var errStopped = errors.New("watch stopped")
 
-func newBackend(log *slog.Logger) (backend, error) {
+func newBackend(log *slog.Logger, _ int) (backend, error) {
 	return &winBackend{log: log, ev: make(chan event, 256), shares: map[int64]*winShare{}}, nil
 }
 
@@ -73,6 +75,15 @@ func (b *winBackend) removeShare(id int64) {
 }
 
 func (b *winBackend) events() <-chan event { return b.ev }
+
+func (b *winBackend) state(id int64) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := b.shares[id]; s != nil && s.failed.Load() {
+		return WatchUnavailable
+	}
+	return ""
+}
 
 func (b *winBackend) close() {
 	b.mu.Lock()
@@ -111,6 +122,7 @@ func (b *winBackend) run(id int64, root string, s *winShare) {
 			return
 		}
 		b.log.Debug("share watch interrupted; retrying", "path", root, "err", err)
+		s.failed.Store(true)
 		reopened = true
 		if r, _ := windows.WaitForSingleObject(s.stop, uint32(winRetryDelay/time.Millisecond)); r == windows.WAIT_OBJECT_0 {
 			return
@@ -135,6 +147,7 @@ func (b *winBackend) watch(id int64, root string, s *winShare, rescan bool) erro
 		return err
 	}
 	defer windows.CloseHandle(done)
+	s.failed.Store(false)
 	if rescan && !b.send(s, event{shareID: id, overflow: true}) {
 		return errStopped
 	}

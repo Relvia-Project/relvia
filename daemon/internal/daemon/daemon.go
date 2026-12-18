@@ -108,7 +108,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("config: index.rescan_interval: %w", err)
 	}
-	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, rescan)
+	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, opts.Config.Index.MaxWatches, rescan)
 	sh.register(srv)
 	rm := remote.New(remote.Options{
 		Log:          opts.Log.With("component", "remote"),

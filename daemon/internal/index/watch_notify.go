@@ -5,9 +5,11 @@
 package index
 
 import (
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"github.com/fsnotify/fsnotify"
 )
@@ -20,15 +22,28 @@ type notifyBackend struct {
 	ev     chan event
 	mu     sync.Mutex
 	dirs   map[string]int64 // watched folder → share ID
-	warned bool
+	budget int              // most folders to watch
+	over   map[int64]string // shares not watched, and why
 }
 
-func newBackend(log *slog.Logger) (backend, error) {
+// defaultWatchBudget is used where the system limit can't be read.
+const defaultWatchBudget = 4096
+
+func newBackend(log *slog.Logger, maxWatches int) (backend, error) {
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
-	b := &notifyBackend{log: log, fw: fw, ev: make(chan event, 256), dirs: map[string]int64{}}
+	budget := maxWatches
+	if budget <= 0 {
+		// Leave half of the per-user limit to other programs.
+		budget = defaultWatchBudget
+		if lim := systemWatchLimit(); lim > 0 {
+			budget = lim / 2
+		}
+	}
+	b := &notifyBackend{log: log, fw: fw, ev: make(chan event, 256), dirs: map[string]int64{},
+		budget: budget, over: map[int64]string{}}
 	go b.pump()
 	return b, nil
 }
@@ -38,23 +53,55 @@ func (b *notifyBackend) addShare(int64, string) {}
 func (b *notifyBackend) addDir(id int64, dir string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.over[id] != "" {
+		return
+	}
 	if _, ok := b.dirs[dir]; ok {
 		return
 	}
+	if len(b.dirs) >= b.budget {
+		b.drop(id, WatchTooManyFolders, "share has too many folders to watch; changes are found by rescans",
+			"budget", b.budget)
+		return
+	}
 	if err := b.fw.Add(dir); err != nil {
-		if !b.warned {
-			b.warned = true
-			b.log.Warn("can't watch some folders; changes there are found by periodic rescans",
-				"dir", dir, "err", err)
+		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EMFILE) {
+			// The per-user limit is used up (by us and other programs).
+			b.drop(id, WatchTooManyFolders, "system watch limit reached; changes in this share are found by rescans",
+				"err", err)
+		} else {
+			b.log.Debug("can't watch folder", "dir", dir, "err", err)
 		}
 		return
 	}
 	b.dirs[dir] = id
 }
 
+// drop stops watching a share entirely (a partly watched share would miss
+// changes silently). Called with b.mu held.
+func (b *notifyBackend) drop(id int64, state, msg string, args ...any) {
+	b.over[id] = state
+	n := 0
+	for d, sid := range b.dirs {
+		if sid == id {
+			b.fw.Remove(d)
+			delete(b.dirs, d)
+			n++
+		}
+	}
+	b.log.Warn(msg, append([]any{"share", id, "watchesFreed", n}, args...)...)
+}
+
+func (b *notifyBackend) state(id int64) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.over[id]
+}
+
 func (b *notifyBackend) removeShare(id int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	delete(b.over, id)
 	for d, sid := range b.dirs {
 		if sid == id {
 			b.fw.Remove(d)
