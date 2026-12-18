@@ -21,6 +21,7 @@ class QLineEdit;
 class QPushButton;
 class QTimer;
 class QTreeWidget;
+class QTimeEdit;
 
 // Settings ▸ Remote Control: lets other computers control this daemon.
 class RemoteControlPage : public QWidget
@@ -110,7 +111,18 @@ private:
     QSpinBox *m_uploadLimit;
     QSpinBox *m_downloadLimit;
     QSpinBox *m_uploadSlots;
+    // Alternate limits on a schedule.
+    QCheckBox *m_scheduled;
+    QSpinBox *m_altUpload;
+    QSpinBox *m_altDownload;
+    QTimeEdit *m_from;
+    QTimeEdit *m_to;
+    QList<QCheckBox *> m_days; // index = day, 0 for Sunday
+    QLabel *m_altState;
     bool m_updating = false;
+
+    LimitSchedule scheduleFromUi() const;
+    void applySchedule();
 };
 
 // Settings ▸ Network: the peer port, port mapping, LAN discovery,

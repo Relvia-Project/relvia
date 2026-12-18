@@ -26,6 +26,7 @@
 #include <QSpinBox>
 #include <QStyle>
 #include <QTabWidget>
+#include <QTimeEdit>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -497,6 +498,12 @@ DownloadsSettingsPage::DownloadsSettingsPage(DaemonClient *client, TransfersServ
     , m_uploadLimit(Ui::limitSpinBox(this))
     , m_downloadLimit(Ui::limitSpinBox(this))
     , m_uploadSlots(new QSpinBox(this))
+    , m_scheduled(new QCheckBox(tr("Use &alternate limits at these times:"), this))
+    , m_altUpload(Ui::limitSpinBox(this))
+    , m_altDownload(Ui::limitSpinBox(this))
+    , m_from(new QTimeEdit(this))
+    , m_to(new QTimeEdit(this))
+    , m_altState(new QLabel(this))
 {
     auto *box = new QGroupBox(tr("Downloads"), this);
     m_dir->setReadOnly(true);
@@ -554,10 +561,74 @@ DownloadsSettingsPage::DownloadsSettingsPage(DaemonClient *client, TransfersServ
     Ui::makeSecondary(speedHelp);
     speedForm->addRow(QString(), speedHelp);
 
+    // Alternate limits: e.g. slower while working, or overnight only.
+    auto *altBox = new QGroupBox(tr("Alternate Limits"), this);
+    m_altUpload->setToolTip(tr("Upload limit while the alternate limits apply"));
+    m_altDownload->setToolTip(tr("Download limit while the alternate limits apply"));
+    m_from->setDisplayFormat(QLocale().timeFormat(QLocale::ShortFormat));
+    m_to->setDisplayFormat(QLocale().timeFormat(QLocale::ShortFormat));
+    m_from->setAccessibleName(tr("From"));
+    m_to->setAccessibleName(tr("Until"));
+    auto *timeRow = new QHBoxLayout;
+    auto *fromLabel = new QLabel(tr("&From"), this);
+    fromLabel->setBuddy(m_from);
+    auto *toLabel = new QLabel(tr("unti&l"), this);
+    toLabel->setBuddy(m_to);
+    timeRow->addWidget(fromLabel);
+    timeRow->addWidget(m_from);
+    timeRow->addWidget(toLabel);
+    timeRow->addWidget(m_to);
+    timeRow->addStretch();
+    // Days in the locale's order, starting at its first day of the week.
+    auto *dayRow = new QHBoxLayout;
+    for (int n = 0; n < 7; ++n)
+        m_days.append(nullptr);
+    const int first = QLocale().firstDayOfWeek() % 7; // Qt: Monday = 1 … Sunday = 7
+    for (int k = 0; k < 7; ++k) {
+        const int n = (first + k) % 7;
+        auto *day = new QCheckBox(QLocale().dayName(n == 0 ? 7 : n, QLocale::ShortFormat), this);
+        day->setToolTip(QLocale().dayName(n == 0 ? 7 : n));
+        m_days[n] = day;
+        dayRow->addWidget(day);
+    }
+    dayRow->addStretch();
+    auto *altForm = new QFormLayout(altBox);
+    altForm->addRow(m_scheduled);
+    altForm->addRow(QString(), timeRow);
+    altForm->addRow(QString(), dayRow);
+    auto addAltRow = [&](const QString &text, QSpinBox *spin) {
+        auto *label = new QLabel(text, this);
+        label->setBuddy(spin);
+        auto *row = new QHBoxLayout;
+        row->addWidget(spin);
+        row->addStretch();
+        altForm->addRow(label, row);
+    };
+    addAltRow(tr("U&pload limit:"), m_altUpload);
+    addAltRow(tr("Do&wnload limit:"), m_altDownload);
+    m_altState->setWordWrap(true);
+    Ui::makeSecondary(m_altState);
+    altForm->addRow(QString(), m_altState);
+
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(box);
     layout->addWidget(speedBox);
+    layout->addWidget(altBox);
     layout->addStretch();
+
+    connect(m_scheduled, &QCheckBox::toggled, this, &DownloadsSettingsPage::applySchedule);
+    connect(m_from, &QTimeEdit::editingFinished, this, &DownloadsSettingsPage::applySchedule);
+    connect(m_to, &QTimeEdit::editingFinished, this, &DownloadsSettingsPage::applySchedule);
+    for (QCheckBox *day : std::as_const(m_days))
+        connect(day, &QCheckBox::toggled, this, &DownloadsSettingsPage::applySchedule);
+    connect(m_altUpload, &QSpinBox::editingFinished, this, [this] {
+        if (!m_updating && Ui::limitValue(m_altUpload) != m_transfers->settings().altUploadLimit)
+            apply({.altUploadLimit = Ui::limitValue(m_altUpload)});
+    });
+    connect(m_altDownload, &QSpinBox::editingFinished, this, [this] {
+        if (!m_updating && Ui::limitValue(m_altDownload) != m_transfers->settings().altDownloadLimit)
+            apply({.altDownloadLimit = Ui::limitValue(m_altDownload)});
+    });
 
     connect(m_change, &QPushButton::clicked, this, &DownloadsSettingsPage::chooseFolder);
     connect(m_share, &QCheckBox::toggled, this, [this](bool on) {
@@ -597,6 +668,30 @@ void DownloadsSettingsPage::refresh()
     Ui::setLimitValue(m_uploadLimit, s.uploadLimit);
     Ui::setLimitValue(m_downloadLimit, s.downloadLimit);
     m_uploadSlots->setValue(s.uploadSlots);
+    m_scheduled->setChecked(s.schedule.enabled);
+    m_from->setTime(QTime(s.schedule.from / 60, s.schedule.from % 60));
+    m_to->setTime(QTime(s.schedule.to / 60, s.schedule.to % 60));
+    for (int n = 0; n < 7; ++n)
+        m_days[n]->setChecked(s.schedule.days & (1 << n));
+    Ui::setLimitValue(m_altUpload, s.altUploadLimit);
+    Ui::setLimitValue(m_altDownload, s.altDownloadLimit);
+    for (QWidget *w : {static_cast<QWidget *>(m_from), static_cast<QWidget *>(m_to)})
+        w->setEnabled(s.schedule.enabled);
+    for (QCheckBox *day : std::as_const(m_days))
+        day->setEnabled(s.schedule.enabled);
+    QString state;
+    if (s.schedule.enabled) {
+        state = s.altActive ? tr("The alternate limits apply now.")
+                            : tr("The normal limits apply now.");
+        if (s.schedule.from == s.schedule.to)
+            state += u' ' + tr("The same start and end time means all day.");
+        else if (s.schedule.to < s.schedule.from)
+            state += u' ' + tr("The times run past midnight, into the next day.");
+        if (!m_client->profile().isLocal())
+            state += u' ' + tr("Times are in the time zone of the computer the daemon runs on.");
+    }
+    m_altState->setText(state);
+    m_altState->setVisible(!state.isEmpty());
     QString note;
     if (!s.shareError.isEmpty())
         note = tr("Couldn't index the folder: %1").arg(Ui::sentence(s.shareError));
@@ -608,6 +703,29 @@ void DownloadsSettingsPage::refresh()
     m_shareNote->setText(note);
     m_shareNote->setVisible(!note.isEmpty());
     m_share->setEnabled(s.sharePath.isEmpty() || s.sharePath == s.dir);
+}
+
+LimitSchedule DownloadsSettingsPage::scheduleFromUi() const
+{
+    LimitSchedule s;
+    s.enabled = m_scheduled->isChecked();
+    s.from = m_from->time().hour() * 60 + m_from->time().minute();
+    s.to = m_to->time().hour() * 60 + m_to->time().minute();
+    s.days = 0;
+    for (int n = 0; n < 7; ++n) {
+        if (m_days[n]->isChecked())
+            s.days |= 1 << n;
+    }
+    return s;
+}
+
+void DownloadsSettingsPage::applySchedule()
+{
+    if (m_updating)
+        return;
+    const LimitSchedule s = scheduleFromUi();
+    if (s != m_transfers->settings().schedule)
+        apply({.schedule = s});
 }
 
 void DownloadsSettingsPage::chooseFolder()

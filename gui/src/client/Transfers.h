@@ -74,6 +74,22 @@ struct DownloadProgress
 };
 
 // downloads.getSettings
+// When the alternate speed limits apply, in the daemon's local time: from
+// `from` to `to` (minutes after midnight) on `days` (bit 1 << n, n = 0 for
+// Sunday … 6 for Saturday). A window ending before it starts runs past
+// midnight; from == to means all day.
+struct LimitSchedule
+{
+    bool enabled = false;
+    int from = 9 * 60;
+    int to = 17 * 60;
+    int days = 0b0111110;
+
+    bool operator==(const LimitSchedule &) const = default;
+    static LimitSchedule fromJson(const QJsonObject &o);
+    QJsonObject toJson() const;
+};
+
 struct DownloadSettings
 {
     QString dir; // the download folder (daemon-side)
@@ -86,6 +102,11 @@ struct DownloadSettings
     qint64 uploadLimit = 0;
     qint64 downloadLimit = 0;
     int uploadSlots = 16; // chunks sent at once, to all friends
+    // Alternate limits, used instead while the schedule says so.
+    qint64 altUploadLimit = 0;
+    qint64 altDownloadLimit = 0;
+    LimitSchedule schedule;
+    bool altActive = false; // the alternate limits apply now
 
     static DownloadSettings fromJson(const QJsonObject &o);
 };
@@ -99,6 +120,9 @@ struct DownloadSettingsChange
     std::optional<qint64> uploadLimit{};
     std::optional<qint64> downloadLimit{};
     std::optional<int> uploadSlots{};
+    std::optional<qint64> altUploadLimit{};
+    std::optional<qint64> altDownloadLimit{};
+    std::optional<LimitSchedule> schedule{};
 
     QJsonObject toJson() const;
 };

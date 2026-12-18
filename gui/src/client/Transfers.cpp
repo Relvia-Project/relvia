@@ -87,7 +87,38 @@ DownloadSettings DownloadSettings::fromJson(const QJsonObject &o)
     s.uploadLimit = o.value("uploadLimit"_L1).toInteger();
     s.downloadLimit = o.value("downloadLimit"_L1).toInteger();
     s.uploadSlots = o.value("uploadSlots"_L1).toInt(16);
+    s.altUploadLimit = o.value("altUploadLimit"_L1).toInteger();
+    s.altDownloadLimit = o.value("altDownloadLimit"_L1).toInteger();
+    s.schedule = LimitSchedule::fromJson(o.value("schedule"_L1).toObject());
+    s.altActive = o.value("altActive"_L1).toBool();
     return s;
+}
+
+LimitSchedule LimitSchedule::fromJson(const QJsonObject &o)
+{
+    LimitSchedule s;
+    if (o.isEmpty())
+        return s;
+    s.enabled = o.value("enabled"_L1).toBool();
+    s.from = o.value("from"_L1).toInt();
+    s.to = o.value("to"_L1).toInt();
+    s.days = 0;
+    for (const QJsonValue &d : o.value("days"_L1).toArray()) {
+        const int n = d.toInt(-1);
+        if (n >= 0 && n < 7)
+            s.days |= 1 << n;
+    }
+    return s;
+}
+
+QJsonObject LimitSchedule::toJson() const
+{
+    QJsonArray d;
+    for (int n = 0; n < 7; ++n) {
+        if (days & (1 << n))
+            d.append(n);
+    }
+    return {{u"enabled"_s, enabled}, {u"from"_s, from}, {u"to"_s, to}, {u"days"_s, d}};
 }
 
 QJsonObject DownloadSettingsChange::toJson() const
@@ -105,6 +136,12 @@ QJsonObject DownloadSettingsChange::toJson() const
         p.insert(u"downloadLimit"_s, *downloadLimit);
     if (uploadSlots)
         p.insert(u"uploadSlots"_s, *uploadSlots);
+    if (altUploadLimit)
+        p.insert(u"altUploadLimit"_s, *altUploadLimit);
+    if (altDownloadLimit)
+        p.insert(u"altDownloadLimit"_s, *altDownloadLimit);
+    if (schedule)
+        p.insert(u"schedule"_s, schedule->toJson());
     return p;
 }
 
