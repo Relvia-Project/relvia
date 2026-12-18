@@ -45,6 +45,13 @@ Commands:
   friends block|unblock ID      block a friend or requester / lift a block
   friends blocked               list blocked people
   friends settings [--requests on|off]  allow friend requests
+  shares [list]                 list shared folders
+  shares add [--name N] [--friends ID,...] [--threads N] PATH  share a folder
+  shares remove ID              stop sharing a folder
+  shares set ID [--name N] [--all | --friends ID,...] [--threads N]  change a share
+  shares rescan [ID]            rescan one share, or all of them
+  index [status]                show indexing progress
+  index pause|resume            pause or resume hashing
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
@@ -107,6 +114,10 @@ func run(args []string, out io.Writer) error {
 		return cmdName(g, rest, out)
 	case "friends":
 		return cmdFriends(g, rest, out)
+	case "shares":
+		return cmdShares(g, rest, out)
+	case "index":
+		return cmdIndex(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil
