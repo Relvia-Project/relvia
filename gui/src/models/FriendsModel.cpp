@@ -72,6 +72,20 @@ QString FriendsModel::latencyText(const Friend &f)
     return tr("%1 ms").arg(qRound(f.latencyMs));
 }
 
+QString FriendsModel::sharedText(const Friend &f)
+{
+    if (f.listState == "none"_L1 || f.listState.isEmpty())
+        return f.isOnline() ? tr("Receiving list…") : QString();
+    if (f.listState == "syncing"_L1 && f.sharedFiles == 0)
+        return tr("Receiving list…");
+    if (f.sharedFiles == 0)
+        return tr("Nothing");
+    const QString size = QLocale().formattedDataSize(f.sharedBytes, 1, QLocale::DataSizeIecFormat);
+    if (f.sharedFiles == 1)
+        return tr("1 file, %1").arg(size);
+    return tr("%1 files, %2").arg(QLocale().toString(f.sharedFiles), size);
+}
+
 QVariant FriendsModel::data(const QModelIndex &index, int role) const
 {
     const Friend *f = friendAt(index.row());
@@ -89,6 +103,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
             return f->displayName();
         case StatusColumn:
             return statusText(*f);
+        case SharedColumn:
+            return sharedText(*f);
         case LatencyColumn:
             return latencyText(*f);
         case AddressColumn:
@@ -108,6 +124,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                 const qint64 seen = f->lastSeenAt.isValid() ? f->lastSeenAt.toSecsSinceEpoch() : 0;
                 return rank * 100'000'000'000LL + (10'000'000'000LL - seen);
             }
+        case SharedColumn:
+            return f->sharedBytes;
         case LatencyColumn:
             return f->latencyMs < 0 ? 1e12 : f->latencyMs;
         case AddressColumn:
@@ -151,6 +169,15 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
             if (!f->addresses.isEmpty())
                 return tr("Known addresses:\n%1").arg(f->addresses.join(u'\n'));
             break;
+        case SharedColumn:
+            if (f->listState == "error"_L1)
+                return tr("Updating their list failed: %1\nShowing the copy from %2.")
+                    .arg(f->listError, QLocale().toString(f->listSyncedAt.toLocalTime(),
+                                                          QLocale::ShortFormat));
+            if (f->listSyncedAt.isValid())
+                return tr("List received %1")
+                    .arg(QLocale().toString(f->listSyncedAt.toLocalTime(), QLocale::ShortFormat));
+            break;
         }
         break;
     }
@@ -166,6 +193,8 @@ QVariant FriendsModel::headerData(int section, Qt::Orientation orientation, int 
         return tr("Name");
     case StatusColumn:
         return tr("Status");
+    case SharedColumn:
+        return tr("Shared");
     case LatencyColumn:
         return tr("Latency");
     case AddressColumn:

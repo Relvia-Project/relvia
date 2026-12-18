@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "models/SearchModel.h"
+
+#include "client/FriendsService.h"
+#include "models/StatusIcon.h"
+
+#include <QLocale>
+
+using namespace Qt::StringLiterals;
+
+// internalId: 0 for result rows, result row + 1 for copies.
+
+SearchModel::SearchModel(FriendsService *friends, QObject *parent)
+    : QAbstractItemModel(parent)
+    , m_friends(friends)
+{
+    if (friends) {
+        // Names and online states shown in rows come from the friend list.
+        auto refresh = [this] {
+            if (!m_results.results.isEmpty())
+                Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
+        };
+        connect(friends, &FriendsService::friendsReset, this, refresh);
+        connect(friends, &FriendsService::friendUpdated, this, refresh);
+    }
+}
+
+void SearchModel::setFileIconProvider(std::function<QIcon(const QString &)> provider)
+{
+    m_icons = std::move(provider);
+}
+
+void SearchModel::setResults(const SearchResults &results)
+{
+    beginResetModel();
+    m_results = results;
+    endResetModel();
+}
+
+void SearchModel::clear()
+{
+    setResults({});
+}
+
+const SearchResult *SearchModel::resultAt(const QModelIndex &index) const
+{
+    if (!index.isValid() || index.model() != this)
+        return nullptr;
+    const qsizetype row = index.internalId() == 0 ? index.row() : qsizetype(index.internalId() - 1);
+    return row >= 0 && row < m_results.results.size() ? &m_results.results[row] : nullptr;
+}
+
+const SearchLocation *SearchModel::locationAt(const QModelIndex &index) const
+{
+    const SearchResult *r = resultAt(index);
+    if (!r)
+        return nullptr;
+    const qsizetype i = index.internalId() == 0 ? 0 : index.row();
+    return i >= 0 && i < r->locations.size() ? &r->locations[i] : nullptr;
+}
+
+QModelIndex SearchModel::indexOfHash(const QString &hash) const
+{
+    for (int i = 0; i < m_results.results.size(); ++i) {
+        if (m_results.results[i].hash == hash)
+            return index(i, 0);
+    }
+    return {};
+}
+
+QModelIndex SearchModel::index(int row, int column, const QModelIndex &parent) const
+{
+    if (column < 0 || column >= ColumnCount || row < 0)
+        return {};
+    if (!parent.isValid())
+        return row < m_results.results.size() ? createIndex(row, column, quintptr(0)) : QModelIndex();
+    if (parent.internalId() != 0)
+        return {};
+    const SearchResult &r = m_results.results[parent.row()];
+    return row < r.locations.size() ? createIndex(row, column, quintptr(parent.row() + 1)) : QModelIndex();
+}
+
+QModelIndex SearchModel::parent(const QModelIndex &child) const
+{
+    if (!child.isValid() || child.internalId() == 0)
+        return {};
+    return createIndex(int(child.internalId() - 1), 0, quintptr(0));
+}
+
+int SearchModel::rowCount(const QModelIndex &parent) const
+{
+    if (!parent.isValid())
+        return int(m_results.results.size());
+    if (parent.internalId() != 0 || parent.column() != 0)
+        return 0;
+    const SearchResult &r = m_results.results[parent.row()];
+    // A single copy needs no child row: the result row shows it.
+    return r.locations.size() > 1 ? int(r.locations.size()) : 0;
+}
+
+int SearchModel::columnCount(const QModelIndex &) const
+{
+    return ColumnCount;
+}
+
+QString SearchModel::friendName(const QString &id) const
+{
+    if (m_friends) {
+        if (const Friend *f = m_friends->findFriend(id))
+            return f->displayName();
+    }
+    return id.left(8);
+}
+
+QString SearchModel::sourcesText(const SearchResult &r) const
+{
+    if (r.sources == 1 && !r.locations.isEmpty()) {
+        const SearchLocation &l = r.locations.first();
+        return l.online ? friendName(l.friendId) : tr("%1 (offline)").arg(friendName(l.friendId));
+    }
+    const QString n = r.sources == 1 ? tr("1 friend") : tr("%1 friends").arg(r.sources);
+    if (r.online == r.sources)
+        return n;
+    return tr("%1, %2 online").arg(n).arg(r.online);
+}
+
+QVariant SearchModel::data(const QModelIndex &index, int role) const
+{
+    const SearchResult *r = resultAt(index);
+    if (!r)
+        return {};
+    if (role == HashRole)
+        return r->hash;
+    if (role == IsResultRole)
+        return index.internalId() == 0;
+    if (index.internalId() == 0)
+        return resultData(*r, index.column(), role);
+    const SearchLocation *l = locationAt(index);
+    return l ? locationData(*l, index.column(), role) : QVariant();
+}
+
+QVariant SearchModel::resultData(const SearchResult &r, int column, int role) const
+{
+    const SearchLocation *first = r.locations.isEmpty() ? nullptr : &r.locations.first();
+    switch (role) {
+    case Qt::DisplayRole:
+        switch (column) {
+        case NameColumn:
+            return r.name;
+        case SizeColumn:
+            return QLocale().formattedDataSize(r.size, 1, QLocale::DataSizeIecFormat);
+        case TypeColumn:
+            return FileKinds::label(r.kind);
+        case SourcesColumn:
+            return sourcesText(r);
+        case FolderColumn:
+            if (r.copies > 1)
+                return tr("%1 copies").arg(r.copies);
+            return first ? first->displayPath() : QString();
+        }
+        break;
+    case SortRole:
+        switch (column) {
+        case NameColumn:
+            return r.name.toLower();
+        case SizeColumn:
+            return r.size;
+        case TypeColumn:
+            return r.kind;
+        case SourcesColumn:
+            return r.online * 10000 + r.sources;
+        case FolderColumn:
+            return first ? first->displayPath().toLower() : QString();
+        }
+        break;
+    case Qt::DecorationRole:
+        if (column == NameColumn && m_icons)
+            return m_icons(r.name);
+        if (column == SourcesColumn)
+            return StatusIcon::dot(r.online > 0 ? StatusIcon::online() : StatusIcon::offline());
+        break;
+    case Qt::TextAlignmentRole:
+        if (column == SizeColumn)
+            return QVariant(Qt::AlignRight | Qt::AlignVCenter);
+        break;
+    case Qt::ToolTipRole:
+        switch (column) {
+        case NameColumn: {
+            QStringList names;
+            for (const SearchLocation &l : r.locations) {
+                if (!names.contains(l.name))
+                    names.append(l.name);
+            }
+            if (names.size() > 1)
+                return tr("Also named:\n%1").arg(names.mid(1, 10).join(u'\n'));
+            break;
+        }
+        case SizeColumn:
+            return tr("%1 bytes").arg(QLocale().toString(r.size));
+        case SourcesColumn:
+            if (r.sources > 1)
+                return tr("Identical copies from several friends download from all of them at once.");
+            break;
+        case FolderColumn:
+            if (first)
+                return first->displayPath();
+            break;
+        }
+        break;
+    }
+    return {};
+}
+
+QVariant SearchModel::locationData(const SearchLocation &l, int column, int role) const
+{
+    switch (role) {
+    case Qt::DisplayRole:
+        switch (column) {
+        case NameColumn:
+            return l.name;
+        case SourcesColumn:
+            return l.online ? friendName(l.friendId) : tr("%1 (offline)").arg(friendName(l.friendId));
+        case FolderColumn:
+            return l.displayPath();
+        }
+        break;
+    case SortRole:
+        switch (column) {
+        case NameColumn:
+            return l.name.toLower();
+        case SourcesColumn:
+            return friendName(l.friendId).toLower();
+        case FolderColumn:
+            return l.displayPath().toLower();
+        }
+        return {};
+    case Qt::DecorationRole:
+        if (column == SourcesColumn)
+            return StatusIcon::dot(l.online ? StatusIcon::online() : StatusIcon::offline());
+        break;
+    case Qt::ToolTipRole:
+        if (column == FolderColumn)
+            return l.displayPath();
+        if (column == NameColumn && l.modTime.isValid())
+            return tr("Modified %1").arg(QLocale().toString(l.modTime.toLocalTime(), QLocale::ShortFormat));
+        break;
+    }
+    return {};
+}
+
+QVariant SearchModel::headerData(int section, Qt::Orientation orientation, int role) const
+{
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+        return {};
+    switch (section) {
+    case NameColumn:
+        return tr("Name");
+    case SizeColumn:
+        return tr("Size");
+    case TypeColumn:
+        return tr("Type");
+    case SourcesColumn:
+        return tr("Sources");
+    case FolderColumn:
+        return tr("Folder");
+    }
+    return {};
+}

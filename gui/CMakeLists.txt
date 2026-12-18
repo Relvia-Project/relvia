@@ -31,6 +31,8 @@ add_library(relvia_client STATIC
     src/client/DaemonStatus.h
     src/client/Endpoint.cpp
     src/client/Endpoint.h
+    src/client/FileLists.cpp
+    src/client/FileLists.h
     src/client/Friends.cpp
     src/client/Friends.h
     src/client/FriendsService.cpp
@@ -59,6 +61,8 @@ target_compile_definitions(relvia_client PUBLIC
 add_library(relvia_models STATIC
     src/models/FriendsModel.cpp
     src/models/FriendsModel.h
+    src/models/SearchModel.cpp
+    src/models/SearchModel.h
     src/models/StatusIcon.cpp
     src/models/StatusIcon.h
 )

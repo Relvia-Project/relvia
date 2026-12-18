@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/FileLists.h"
+
+#include "client/DaemonClient.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QDateTime time(const QJsonObject &o, QLatin1StringView key)
+{
+    const QString s = o.value(key).toString();
+    return s.isEmpty() ? QDateTime() : QDateTime::fromString(s, Qt::ISODateWithMs);
+}
+
+} // namespace
+
+BrowseFolder BrowseFolder::fromJson(const QJsonObject &o)
+{
+    BrowseFolder f;
+    f.shareId = o.value("shareId"_L1).toInteger();
+    f.name = o.value("name"_L1).toString();
+    f.files = o.value("files"_L1).toInteger();
+    f.bytes = o.value("bytes"_L1).toInteger();
+    f.hasFolders = o.value("hasFolders"_L1).toBool();
+    return f;
+}
+
+BrowseFile BrowseFile::fromJson(const QJsonObject &o)
+{
+    BrowseFile f;
+    f.name = o.value("name"_L1).toString();
+    f.size = o.value("size"_L1).toInteger();
+    f.modTime = time(o, "modTime"_L1);
+    f.hash = o.value("hash"_L1).toString();
+    f.kind = o.value("kind"_L1).toString(u"other"_s);
+    return f;
+}
+
+BrowseListing BrowseListing::fromJson(const QJsonObject &o)
+{
+    BrowseListing l;
+    l.friendId = o.value("friend"_L1).toString();
+    l.shareId = o.value("shareId"_L1).toInteger();
+    l.shareName = o.value("shareName"_L1).toString();
+    l.path = o.value("path"_L1).toString();
+    l.online = o.value("online"_L1).toBool();
+    for (const QJsonValue &v : o.value("folders"_L1).toArray())
+        l.folders.append(BrowseFolder::fromJson(v.toObject()));
+    for (const QJsonValue &v : o.value("files"_L1).toArray())
+        l.files.append(BrowseFile::fromJson(v.toObject()));
+    return l;
+}
+
+QJsonObject SearchParams::toJson() const
+{
+    QJsonObject o{{u"text"_s, text}, {u"limit"_s, limit}};
+    if (!kinds.isEmpty())
+        o.insert(u"kinds"_s, QJsonArray::fromStringList(kinds));
+    if (minSize > 0)
+        o.insert(u"minSize"_s, minSize);
+    if (maxSize > 0)
+        o.insert(u"maxSize"_s, maxSize);
+    if (!friends.isEmpty())
+        o.insert(u"friends"_s, QJsonArray::fromStringList(friends));
+    if (onlineOnly)
+        o.insert(u"onlineOnly"_s, true);
+    return o;
+}
+
+QString SearchLocation::displayPath() const
+{
+    return path.isEmpty() ? shareName : shareName + u'/' + path;
+}
+
+SearchLocation SearchLocation::fromJson(const QJsonObject &o)
+{
+    SearchLocation l;
+    l.friendId = o.value("friend"_L1).toString();
+    l.shareId = o.value("shareId"_L1).toInteger();
+    l.shareName = o.value("shareName"_L1).toString();
+    l.path = o.value("path"_L1).toString();
+    l.name = o.value("name"_L1).toString();
+    l.modTime = time(o, "modTime"_L1);
+    l.online = o.value("online"_L1).toBool();
+    return l;
+}
+
+SearchResult SearchResult::fromJson(const QJsonObject &o)
+{
+    SearchResult r;
+    r.hash = o.value("hash"_L1).toString();
+    r.size = o.value("size"_L1).toInteger();
+    r.name = o.value("name"_L1).toString();
+    r.kind = o.value("kind"_L1).toString(u"other"_s);
+    r.score = o.value("score"_L1).toDouble();
+    r.sources = o.value("sources"_L1).toInt();
+    r.online = o.value("online"_L1).toInt();
+    r.copies = o.value("copies"_L1).toInt();
+    for (const QJsonValue &v : o.value("locations"_L1).toArray())
+        r.locations.append(SearchLocation::fromJson(v.toObject()));
+    return r;
+}
+
+SearchResults SearchResults::fromJson(const QJsonObject &o)
+{
+    SearchResults r;
+    for (const QJsonValue &v : o.value("results"_L1).toArray())
+        r.results.append(SearchResult::fromJson(v.toObject()));
+    r.total = o.value("total"_L1).toInt();
+    r.totalFiles = o.value("totalFiles"_L1).toInt();
+    r.elapsedMs = o.value("elapsedMs"_L1).toDouble();
+    return r;
+}
+
+QStringList FileKinds::all()
+{
+    return {u"video"_s, u"audio"_s, u"image"_s, u"archive"_s, u"document"_s, u"other"_s};
+}
+
+QString FileKinds::label(const QString &kind)
+{
+    if (kind == "video"_L1)
+        return QCoreApplication::translate("FileKinds", "Video");
+    if (kind == "audio"_L1)
+        return QCoreApplication::translate("FileKinds", "Audio");
+    if (kind == "image"_L1)
+        return QCoreApplication::translate("FileKinds", "Image");
+    if (kind == "archive"_L1)
+        return QCoreApplication::translate("FileKinds", "Archive");
+    if (kind == "document"_L1)
+        return QCoreApplication::translate("FileKinds", "Document");
+    return QCoreApplication::translate("FileKinds", "Other");
+}
+
+FileListService::FileListService(DaemonClient *client, QObject *parent)
+    : QObject(parent)
+    , m_client(client)
+{
+    connect(client, &DaemonClient::stateChanged, this, &FileListService::onClientState);
+    connect(client->rpc(), &JsonRpcConnection::notificationReceived, this,
+            [this](const QString &method, const QJsonValue &params) {
+                if (m_connected && method == "filelist.changed"_L1)
+                    Q_EMIT listChanged(params.toObject().value("friend"_L1).toString());
+            });
+    onClientState();
+}
+
+void FileListService::onClientState()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    if (connected == m_connected)
+        return;
+    m_connected = connected;
+    if (connected) {
+        m_client->rpc()->call(u"daemon.subscribe"_s,
+                              QJsonObject{{u"topics"_s, QJsonArray{u"filelist"_s}}}, this,
+                              [](const QJsonValue &) {});
+    }
+    Q_EMIT connectedChanged(connected);
+}
+
+void FileListService::browse(const QString &friendId, qint64 shareId, const QString &path,
+                             QObject *context, std::function<void(const BrowseListing &)> onResult,
+                             std::function<void(const RpcError &)> onError)
+{
+    if (!m_connected) {
+        if (onError)
+            onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
+        return;
+    }
+    QJsonObject p{{u"friend"_s, friendId}};
+    if (shareId != 0) {
+        p.insert(u"shareId"_s, shareId);
+        p.insert(u"path"_s, path);
+    }
+    m_client->rpc()->call(
+        u"browse.list"_s, p, context,
+        [onResult](const QJsonValue &v) {
+            if (onResult)
+                onResult(BrowseListing::fromJson(v.toObject()));
+        },
+        [onError](const RpcError &e) {
+            if (onError)
+                onError(e);
+        });
+}
+
+void FileListService::search(const SearchParams &params, QObject *context,
+                             std::function<void(const SearchResults &)> onResult,
+                             std::function<void(const RpcError &)> onError)
+{
+    if (!m_connected) {
+        if (onError)
+            onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
+        return;
+    }
+    m_client->rpc()->call(
+        u"search.query"_s, params.toJson(), context,
+        [onResult](const QJsonValue &v) {
+            if (onResult)
+                onResult(SearchResults::fromJson(v.toObject()));
+        },
+        [onError](const RpcError &e) {
+            if (onError)
+                onError(e);
+        });
+}

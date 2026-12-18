@@ -39,6 +39,12 @@ struct Friend
     QDateTime addedAt;
     bool requestSent = false;
     QString lastError;
+    // Our copy of their file list.
+    qint64 sharedFiles = 0;
+    qint64 sharedBytes = 0;
+    QString listState; // none, syncing, synced, error
+    QString listError;
+    QDateTime listSyncedAt;
 
     QString displayName() const { return nickname.isEmpty() ? name : nickname; }
     bool isOnline() const { return state == QLatin1String("online"); }

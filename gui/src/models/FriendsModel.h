@@ -16,7 +16,15 @@ class FriendsModel : public QAbstractTableModel
     Q_OBJECT
 
 public:
-    enum Column { NameColumn, StatusColumn, LatencyColumn, AddressColumn, FingerprintColumn, ColumnCount };
+    enum Column {
+        NameColumn,
+        StatusColumn,
+        SharedColumn,
+        LatencyColumn,
+        AddressColumn,
+        FingerprintColumn,
+        ColumnCount
+    };
     enum Role {
         IdRole = Qt::UserRole,
         SortRole,
@@ -36,6 +44,8 @@ public:
     // Human-readable state, e.g. "Online" or "Offline, last seen …".
     static QString statusText(const Friend &f);
     static QString latencyText(const Friend &f);
+    // What they share with us, e.g. "1,234 files, 5.6 GiB".
+    static QString sharedText(const Friend &f);
 
 private:
     void sync();

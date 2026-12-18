@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "DaemonProcess.h"
+#include "client/FileLists.h"
+#include "client/FriendsService.h"
+#include "models/FriendsModel.h"
+#include "models/SearchModel.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+void writeFile(const QString &path, const QByteArray &data)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(data);
+}
+
+QJsonObject location(const QString &friendId, const QString &path, const QString &name, bool online)
+{
+    return QJsonObject{{u"friend"_s, friendId}, {u"shareId"_s, 1},        {u"shareName"_s, u"Films"_s},
+                       {u"path"_s, path},       {u"name"_s, name},        {u"online"_s, online},
+                       {u"modTime"_s, u"2026-01-02T03:04:05Z"_s}};
+}
+
+std::optional<BrowseListing> browse(FileListService &s, const QString &friendId, qint64 share,
+                                    const QString &path)
+{
+    std::optional<BrowseListing> out;
+    bool done = false;
+    s.browse(
+        friendId, share, path, nullptr,
+        [&](const BrowseListing &l) {
+            out = l;
+            done = true;
+        },
+        [&](const RpcError &) { done = true; });
+    (void)QTest::qWaitFor([&] { return done; }, 10000);
+    return out;
+}
+
+std::optional<SearchResults> search(FileListService &s, const SearchParams &p)
+{
+    std::optional<SearchResults> out;
+    bool done = false;
+    s.search(
+        p, nullptr,
+        [&](const SearchResults &r) {
+            out = r;
+            done = true;
+        },
+        [&](const RpcError &) { done = true; });
+    (void)QTest::qWaitFor([&] { return done; }, 10000);
+    return out;
+}
+
+} // namespace
+
+class TestFileLists : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void parseJson()
+    {
+        const BrowseListing l = BrowseListing::fromJson(QJsonObject{
+            {u"friend"_s, u"abc"_s},
+            {u"shareId"_s, 3},
+            {u"shareName"_s, u"Films"_s},
+            {u"path"_s, u"Sci-Fi"_s},
+            {u"online"_s, true},
+            {u"folders"_s, QJsonArray{QJsonObject{{u"shareId"_s, 3}, {u"name"_s, u"Deep"_s},
+                                                  {u"files"_s, 2}, {u"bytes"_s, 5000000000LL},
+                                                  {u"hasFolders"_s, true}}}},
+            {u"files"_s, QJsonArray{QJsonObject{{u"name"_s, u"Alien.mkv"_s}, {u"size"_s, 7},
+                                                {u"modTime"_s, u"2026-01-02T03:04:05Z"_s},
+                                                {u"hash"_s, u"00ff"_s}, {u"kind"_s, u"video"_s}}}},
+        });
+        QCOMPARE(l.shareId, 3);
+        QVERIFY(l.online);
+        QCOMPARE(l.folders.size(), 1);
+        QCOMPARE(l.folders[0].bytes, 5000000000LL);
+        QVERIFY(l.folders[0].hasFolders);
+        QCOMPARE(l.files[0].modTime, QDateTime(QDate(2026, 1, 2), QTime(3, 4, 5), QTimeZone::UTC));
+        QCOMPARE(FileKinds::label(l.files[0].kind), u"Video"_s);
+
+        SearchParams p;
+        p.text = u"x"_s;
+        QCOMPARE(p.toJson(), (QJsonObject{{u"text"_s, u"x"_s}, {u"limit"_s, 200}}));
+        p.kinds = {u"video"_s};
+        p.minSize = 10;
+        p.onlineOnly = true;
+        QCOMPARE(p.toJson().value(u"kinds"_s).toArray().size(), 1);
+        QCOMPARE(p.toJson().value(u"minSize"_s).toInteger(), 10);
+        QVERIFY(p.toJson().value(u"onlineOnly"_s).toBool());
+        QVERIFY(!p.toJson().contains(u"maxSize"_s));
+    }
+
+    void searchModel()
+    {
+        const SearchResults res = SearchResults::fromJson(QJsonObject{
+            {u"total"_s, 2},
+            {u"totalFiles"_s, 3},
+            {u"results"_s,
+             QJsonArray{
+                 QJsonObject{{u"hash"_s, u"aa"_s}, {u"size"_s, 100}, {u"name"_s, u"Film.mkv"_s},
+                             {u"kind"_s, u"video"_s}, {u"sources"_s, 2}, {u"online"_s, 1},
+                             {u"copies"_s, 2},
+                             {u"locations"_s,
+                              QJsonArray{location(u"f1"_s, u"Sci-Fi"_s, u"Film.mkv"_s, true),
+                                         location(u"f2"_s, u""_s, u"film copy.mkv"_s, false)}}},
+                 QJsonObject{{u"hash"_s, u"bb"_s}, {u"size"_s, 5}, {u"name"_s, u"notes.txt"_s},
+                             {u"kind"_s, u"document"_s}, {u"sources"_s, 1}, {u"online"_s, 0},
+                             {u"copies"_s, 1},
+                             {u"locations"_s, QJsonArray{location(u"f2"_s, u"Docs"_s, u"notes.txt"_s, false)}}},
+             }},
+        });
+        SearchModel m;
+        m.setResults(res);
+        QCOMPARE(m.rowCount(), 2);
+        const QModelIndex film = m.index(0, 0);
+        QCOMPARE(m.rowCount(film), 2); // two copies
+        QCOMPARE(m.rowCount(m.index(1, 0)), 0); // a single copy has no children
+        QCOMPARE(m.data(m.index(0, SearchModel::SourcesColumn)).toString(), u"2 friends, 1 online"_s);
+        QCOMPARE(m.data(m.index(0, SearchModel::FolderColumn)).toString(), u"2 copies"_s);
+        QCOMPARE(m.data(m.index(1, SearchModel::FolderColumn)).toString(), u"Films/Docs"_s);
+        QCOMPARE(m.data(m.index(1, SearchModel::TypeColumn)).toString(), u"Document"_s);
+        QVERIFY(m.data(m.index(1, SearchModel::SourcesColumn)).toString().endsWith(u"(offline)"_s));
+
+        const QModelIndex copy = m.index(1, SearchModel::FolderColumn, film);
+        QCOMPARE(m.parent(copy), film);
+        QCOMPARE(m.data(copy).toString(), u"Films"_s);
+        QCOMPARE(m.data(m.index(1, SearchModel::NameColumn, film)).toString(), u"film copy.mkv"_s);
+        QCOMPARE(m.locationAt(copy)->friendId, u"f2"_s);
+        QCOMPARE(m.locationAt(film)->friendId, u"f1"_s); // the best copy
+        QCOMPARE(m.resultAt(copy)->hash, u"aa"_s);
+        QVERIFY(!m.data(copy, SearchModel::IsResultRole).toBool());
+        QCOMPARE(m.indexOfHash(u"bb"_s).row(), 1);
+        QVERIFY(m.data(m.index(0, SearchModel::SizeColumn), SearchModel::SortRole).toLongLong() == 100);
+        m.clear();
+        QCOMPARE(m.rowCount(), 0);
+    }
+
+    // Alice shares files; Bob browses and searches them through the GUI's
+    // service, and sees changes arrive.
+    void endToEnd()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        const auto aId = alice.call(u"identity.get"_s);
+        const auto bId = bob.call(u"identity.get"_s);
+        QVERIFY(aId && bId);
+        const QString aliceId = aId->toObject().value("id"_L1).toString();
+        QVERIFY(alice.call(u"friends.add"_s, QJsonObject{{u"code"_s, bId->toObject().value("friendCode"_L1)}}));
+        QVERIFY(bob.call(u"friends.add"_s, QJsonObject{{u"code"_s, aId->toObject().value("friendCode"_L1)}}));
+
+        FriendsService friends(bob.local.get());
+        FileListService lists(bob.local.get());
+        QSignalSpy changed(&lists, &FileListService::listChanged);
+        QVERIFY(QTest::qWaitFor([&] { return friends.isLoaded() && lists.isConnected(); }, 10000));
+
+        QTemporaryDir films;
+        writeFile(films.filePath(u"The.Avengers.2012.1080p.mkv"_s), "avengers");
+        writeFile(films.filePath(u"Sci-Fi/Alien (1979).mkv"_s), "alien");
+        QVERIFY(alice.call(u"shares.add"_s, QJsonObject{{u"path"_s, QDir::toNativeSeparators(films.path())},
+                                                        {u"name"_s, u"Films"_s}}));
+
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                const Friend *f = friends.findFriend(aliceId);
+                return f && f->isOnline() && f->listState == u"synced"_s && f->sharedFiles == 2;
+            },
+            20000));
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(changed.last().first().toString(), aliceId);
+        QCOMPARE(FriendsModel::sharedText(*friends.findFriend(aliceId)), u"2 files, 13 bytes"_s);
+
+        const auto top = browse(lists, aliceId, 0, {});
+        QVERIFY(top);
+        QCOMPARE(top->folders.size(), 1);
+        QCOMPARE(top->folders[0].name, u"Films"_s);
+        QVERIFY(top->folders[0].hasFolders);
+        const auto sci = browse(lists, aliceId, top->folders[0].shareId, u"Sci-Fi"_s);
+        QVERIFY(sci);
+        QCOMPARE(sci->files.size(), 1);
+        QCOMPARE(sci->files[0].name, u"Alien (1979).mkv"_s);
+        QCOMPARE(sci->files[0].hash.size(), 64);
+        QVERIFY(!browse(lists, aliceId, top->folders[0].shareId, u"missing"_s));
+
+        SearchParams p;
+        p.text = u"avngers"_s;
+        auto res = search(lists, p);
+        QVERIFY(res);
+        QCOMPARE(res->results.size(), 1);
+        QCOMPARE(res->results[0].name, u"The.Avengers.2012.1080p.mkv"_s);
+        QCOMPARE(res->results[0].locations[0].friendId, aliceId);
+        SearchModel model(&friends);
+        model.setResults(*res);
+        QCOMPARE(model.data(model.index(0, SearchModel::SourcesColumn)).toString(),
+                 friends.findFriend(aliceId)->displayName());
+        p.kinds = {u"audio"_s};
+        res = search(lists, p);
+        QVERIFY(res && res->results.isEmpty());
+
+        // A new file reaches Bob.
+        changed.clear();
+        writeFile(films.filePath(u"Moon (2009).mkv"_s), "moon");
+        QVERIFY(QTest::qWaitFor([&] { return friends.findFriend(aliceId)->sharedFiles == 3; }, 20000));
+        SearchParams moon;
+        moon.text = u"moon"_s;
+        res = search(lists, moon);
+        QVERIFY(res && res->results.size() == 1);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestFileLists)
+#include "tst_filelists.moc"

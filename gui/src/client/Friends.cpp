@@ -53,6 +53,11 @@ Friend Friend::fromJson(const QJsonObject &o)
     f.addedAt = time(o, "addedAt"_L1);
     f.requestSent = o.value("requestSent"_L1).toBool();
     f.lastError = o.value("lastError"_L1).toString();
+    f.sharedFiles = o.value("sharedFiles"_L1).toInteger();
+    f.sharedBytes = o.value("sharedBytes"_L1).toInteger();
+    f.listState = o.value("listState"_L1).toString(u"none"_s);
+    f.listError = o.value("listError"_L1).toString();
+    f.listSyncedAt = time(o, "listSyncedAt"_L1);
     return f;
 }
 
