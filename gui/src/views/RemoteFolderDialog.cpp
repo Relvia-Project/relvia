@@ -31,6 +31,8 @@ RemoteFolderDialog::RemoteFolderDialog(DaemonClient *client, const QString &star
     resize(560, 440);
 
     auto *hint = new QLabel(tr("Folders on the machine running the daemon:"), this);
+    m_roots->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_roots->setAccessibleName(tr("Drive"));
     m_up->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::GoUp));
     m_pathEdit->setPlaceholderText(tr("Type a path and press Enter"));
     m_pathEdit->setAccessibleName(tr("Folder path"));
