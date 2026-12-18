@@ -221,18 +221,49 @@ func (m *Manager) stunRound(ctx context.Context, tr *quic.Transport, bind netip.
 		return false
 	}
 	servers := m.stunServerListLocked()
+	// Until a server answers again, its last answer stands (if the list
+	// is the same).
+	shown := make([]STUNResult, len(servers))
+	done := make([]bool, len(servers))
+	if slices.Equal(m.stun.Servers, servers) {
+		for _, r := range m.stun.Results {
+			if i := slices.Index(servers, r.Server); i >= 0 {
+				shown[i], done[i] = r, true
+			}
+		}
+	}
 	m.stun.Running = true
 	m.stun.Servers = servers
 	m.mu.Unlock()
 	m.emit(Event{Kind: ReachabilityChanged})
 
+	// Each answer counts as soon as it arrives, so one server that doesn't
+	// answer doesn't hold up the others.
 	results := make([]STUNResult, len(servers))
 	var wg sync.WaitGroup
 	for i, s := range servers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = m.stunQuery(ctx, tr, bind, s)
+			res := m.stunQuery(ctx, tr, bind, s)
+			m.mu.Lock()
+			results[i] = res
+			if m.stunCtx != ctx {
+				m.mu.Unlock()
+				return
+			}
+			shown[i], done[i] = res, true
+			m.stun.Results = m.stun.Results[:0:0]
+			for j, r := range shown {
+				if done[j] {
+					m.stun.Results = append(m.stun.Results, r)
+				}
+			}
+			if res.Mapped.IsValid() && m.stun.State != STUNOK {
+				m.stun.State, m.stun.Error = STUNOK, ""
+			}
+			m.mu.Unlock()
+			m.reachChanged()
 		}()
 	}
 	wg.Wait()

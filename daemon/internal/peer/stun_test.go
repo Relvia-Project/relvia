@@ -223,3 +223,24 @@ func TestSTUNNotFromLoopbackToInternet(t *testing.T) {
 		return st.State == STUNUnavailable && st.Error != "" && !st.Running
 	})
 }
+
+// A server that never answers doesn't hold up the others' answers.
+func TestSTUNAnswersCountAtOnce(t *testing.T) {
+	live := newFakeSTUN(t, 0)
+	dead := newFakeSTUN(t, 0)
+	dead.Close()
+	start := time.Now()
+	a := newNodeWith(t, "Alice", false, withSTUN(dead, live))
+	waitFor(t, "class from the live server", stunWait/2, func() bool {
+		r := a.m.Reachability()
+		return r.Class == ClassNAT && r.STUN.State == STUNOK && r.STUN.Running
+	})
+	if st := a.m.STUN(); len(st.Results) != 1 || st.Results[0].Server != live.Addr().String() {
+		t.Fatalf("results %+v", st.Results)
+	}
+	waitFor(t, "round over", 2*stunWait, func() bool {
+		st := a.m.STUN()
+		return !st.Running && len(st.Results) == 2 && st.Results[0].Error != ""
+	})
+	t.Logf("round took %v", time.Since(start))
+}
