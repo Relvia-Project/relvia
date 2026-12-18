@@ -36,14 +36,18 @@ func testLog() *slog.Logger {
 // node is an in-process peer with a store, an uploader and a download
 // manager.
 type node struct {
-	t     *testing.T
-	dir   string
-	id    *identity.Identity
-	db    *store.Store
-	pm    *peer.Manager
-	up    *Uploader
-	m     *Manager
-	share store.Share // set with setShare once serving
+	t      *testing.T
+	dir    string
+	id     *identity.Identity
+	db     *store.Store
+	pm     *peer.Manager
+	up     *Uploader
+	m      *Manager
+	mgr    atomic.Pointer[Manager] // m, for callbacks on other goroutines
+	limits *Limits
+	share  store.Share // set with setShare once serving
+	// hidePartial stops serving chunks of unfinished downloads.
+	hidePartial atomic.Bool
 
 	shareMu sync.Mutex
 
@@ -68,7 +72,7 @@ func newNode(t *testing.T) *node {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	n := &node{t: t, dir: dir, id: id, db: db, complete: make(chan string, 100)}
+	n := &node{t: t, dir: dir, id: id, db: db, complete: make(chan string, 100), limits: NewLimits()}
 	shareDir := filepath.Join(dir, "share")
 	if err := os.MkdirAll(shareDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -89,11 +93,20 @@ func newNode(t *testing.T) *node {
 		},
 		Friends: n.friends,
 		Stale:   func(int64, string) { n.stale.Add(1) },
+		Partial: func(p identity.PeerID, root []byte, size int64) (PartialFile, bool) {
+			return n.mgr.Load().Partial(p, root, size)
+		},
+		Limits: n.limits,
 	})
 	t.Cleanup(n.up.Close)
 	n.pm = peer.New(peer.Options{
 		Log: testLog(), Identity: id, Store: db, Listen: "127.0.0.1:0", Name: "node",
-		Features: []string{Feature},
+		Features: []string{Feature, SwarmFeature},
+		OnMessage: func(p identity.PeerID, env *pb.Envelope) {
+			if m := n.mgr.Load(); m != nil {
+				m.HandleMessage(p, env)
+			}
+		},
 		OnStream: func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
 			if first.GetChunkRequest() != nil {
 				if g := n.gate.Load(); g != nil {
@@ -137,8 +150,14 @@ func (n *node) friends() []identity.PeerID {
 func (n *node) startManager() {
 	n.m = NewManager(context.Background(), ManagerOptions{
 		Log: testLog(), Store: n.db, Peers: n.pm, Friends: n.friends,
-		Completed: func(path string, _ int64, _, _ []byte) { n.complete <- path },
+		Completed:   func(path string, _ int64, _, _ []byte) { n.complete <- path },
+		Limits:      n.limits,
+		HasComplete: n.up.Has,
+		PartialVisible: func(identity.PeerID, string) bool {
+			return !n.hidePartial.Load()
+		},
 	})
+	n.mgr.Store(n.m)
 	if err := n.m.Start(); err != nil {
 		n.t.Fatal(err)
 	}
@@ -327,7 +346,7 @@ func TestUploadPermissionsAndStaleFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 1000)
-	err := fetchChunk(ctx, bob.pm, alice.id.ID, f.RootHash, f.Size, 0, buf, f.ChunkHashes)
+	err := fetchChunk(ctx, bob.pm, nil, alice.id.ID, f.RootHash, f.Size, 0, buf, f.ChunkHashes)
 	if !errors.Is(err, ErrUnavailable) || alice.stale.Load() == 0 {
 		t.Fatalf("changed file: %v (stale %d)", err, alice.stale.Load())
 	}
@@ -343,7 +362,7 @@ func TestUploadPermissionsAndStaleFiles(t *testing.T) {
 		t.Skip("can't restore the file's stat on this filesystem")
 	}
 	buf = make([]byte, 2000)
-	if err := fetchChunk(ctx, bob.pm, alice.id.ID, g.RootHash, g.Size, 0, buf, g.ChunkHashes); !errors.Is(err, ErrUnavailable) {
+	if err := fetchChunk(ctx, bob.pm, nil, alice.id.ID, g.RootHash, g.Size, 0, buf, g.ChunkHashes); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("edited in place: %v", err)
 	}
 
@@ -378,7 +397,8 @@ func TestResume(t *testing.T) {
 		gate <- struct{}{}
 	}
 	eventually(t, "4 chunks", func() bool { return bob.info(id).ChunksDone == 4 })
-	if in := bob.info(id); in.State != StateActive || in.Status != StatusDownloading || in.Current != alice.id.ID {
+	eventually(t, "Alice as the source", func() bool { return bob.info(id).Current == alice.id.ID })
+	if in := bob.info(id); in.State != StateActive || in.Status != StatusDownloading || in.Sources != 1 {
 		t.Fatalf("running: %+v", in)
 	}
 	bob.m.Stop() // waits for the run, which saves its progress
@@ -431,7 +451,7 @@ func TestDamagedSource(t *testing.T) {
 	alice, bob, carol := newNode(t), newNode(t), newNode(t)
 	connect(t, alice, bob)
 	connect(t, carol, bob)
-	data := randomData(3 * index.ChunkSize)
+	data := randomData(16 * index.ChunkSize)
 	f := alice.addFile("x.bin", data)
 	carol.addFile("x.bin", data)
 	// Bob's copy of Carol's list says she has it too.

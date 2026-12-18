@@ -417,6 +417,14 @@ func (m *Manager) HasFeature(id identity.PeerID, feature string) bool {
 	return s != nil && slices.Contains(s.features, feature)
 }
 
+// RTT is a connected friend's latest ping round trip (0 if unknown).
+func (m *Manager) RTT(id identity.PeerID) time.Duration {
+	if s := m.session(id); s != nil {
+		return s.RTT()
+	}
+	return 0
+}
+
 // Online lists the friends connected now.
 func (m *Manager) Online() []identity.PeerID {
 	m.mu.Lock()

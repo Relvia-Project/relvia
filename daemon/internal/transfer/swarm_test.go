@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package transfer
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+// listHas records in n's copy of src's file list that src has f.
+func (n *node) listHas(src *node, f store.IndexedFile) {
+	n.t.Helper()
+	if err := n.db.ApplyRemoteChanges(context.Background(), src.id.ID, []store.RemoteChange{{RemoteFile: store.RemoteFile{
+		ShareID: 1, Name: "f" + strconv.Itoa(int(f.Size)), Size: f.Size, RootHash: f.RootHash}}}); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+// TestSwarmSpeed is the exit test: with several sources each capped, the
+// download runs at about the sum of the caps, and every source is used.
+// RELVIA_SWARM_SOURCES and RELVIA_SWARM_CAP (MiB/s) change the setup.
+func TestSwarmSpeed(t *testing.T) {
+	sources, capMiB := 3, 4
+	if v, err := strconv.Atoi(os.Getenv("RELVIA_SWARM_SOURCES")); err == nil && v > 0 {
+		sources = v
+	}
+	if v, err := strconv.Atoi(os.Getenv("RELVIA_SWARM_CAP")); err == nil && v > 0 {
+		capMiB = v
+	}
+	bob := newNode(t)
+	// About three seconds' worth at the combined cap.
+	data := randomData(3 * sources * capMiB * index.ChunkSize)
+	var srcs []*node
+	var f store.IndexedFile
+	for range sources {
+		s := newNode(t)
+		connect(t, s, bob)
+		f = s.addFile("big.bin", data)
+		s.limits.SetOverall(Limit(capMiB)<<20, 0)
+		srcs = append(srcs, s)
+	}
+	for _, s := range srcs[1:] {
+		bob.listHas(s, f)
+	}
+
+	start := time.Now()
+	id := bob.download(srcs[0], f, "big.bin")
+	eventually(t, "all sources in use", func() bool {
+		in := bob.info(id)
+		return in.Sources == sources || in.State == StateCompleted
+	})
+	d, _ := bob.m.Detail(id, 16)
+	if len(d.Map) != 16 || len(d.Sources) != sources {
+		t.Fatalf("detail: %d cells, %d sources", len(d.Map), len(d.Sources))
+	}
+	in := bob.waitState(id, StateCompleted)
+	elapsed := time.Since(start)
+	checkFile(t, in.Path, data)
+
+	rate := float64(len(data)) / elapsed.Seconds() / (1 << 20)
+	want := float64(sources * capMiB)
+	t.Logf("%d sources capped at %d MiB/s: %.1f MiB in %v = %.1f MiB/s (%.0f%% of %v MiB/s)",
+		sources, capMiB, float64(len(data))/(1<<20), elapsed.Round(time.Millisecond), rate, 100*rate/want, want)
+	for i, s := range srcs {
+		t.Logf("source %d served %d chunks", i, s.chunks.Load())
+		if s.chunks.Load() == 0 {
+			t.Errorf("source %d wasn't used", i)
+		}
+	}
+	if rate < 0.75*want {
+		t.Fatalf("%.1f MiB/s is under 75%% of the combined cap %v MiB/s", rate, want)
+	}
+}
+
+// TestPartialSource: Carol downloads a file Bob is still downloading from
+// Alice, and gets chunks from Bob as well as Alice. With Alice gone, both
+// finish from each other's chunks only if together they have everything,
+// so Alice stays online here; the point is that Bob serves.
+func TestPartialSource(t *testing.T) {
+	alice, bob, carol := newNode(t), newNode(t), newNode(t)
+	connect(t, alice, bob)
+	connect(t, alice, carol)
+	connect(t, bob, carol)
+	const n = 24
+	data := randomData(n * index.ChunkSize)
+	f := alice.addFile("big.bin", data)
+
+	gate := make(chan struct{})
+	alice.gate.Store(&gate)
+	idB := bob.download(alice, f, "big.bin")
+	for range n / 2 {
+		gate <- struct{}{}
+	}
+	eventually(t, "half of it at Bob", func() bool { return bob.info(idB).ChunksDone == n/2 })
+
+	// Carol starts; Alice is held, so Bob's half can only come from Bob.
+	idC := carol.download(alice, f, "big.bin")
+	eventually(t, "Bob's half at Carol", func() bool { return carol.info(idC).ChunksDone >= n/2 })
+	if bob.chunks.Load() < n/2 {
+		t.Fatalf("Bob served %d chunks", bob.chunks.Load())
+	}
+	ups := bob.up.Uploads()
+	if len(ups) != 1 || !ups[0].Partial || ups[0].Peer != carol.id.ID {
+		t.Fatalf("Bob's uploads: %+v", ups)
+	}
+	d, _ := carol.m.Detail(idC, n)
+	if len(d.Peers) == 0 || d.Peers[0] != bob.id.ID {
+		t.Fatalf("Carol's chunk origins: %v", d.Peers)
+	}
+
+	close(gate)
+	alice.gate.Store(nil)
+	checkFile(t, bob.waitState(idB, StateCompleted).Path, data)
+	checkFile(t, carol.waitState(idC, StateCompleted).Path, data)
+}
+
+// TestHiddenPartial: chunks of a download aren't served to friends who
+// couldn't see the finished file.
+func TestHiddenPartial(t *testing.T) {
+	alice, bob, carol := newNode(t), newNode(t), newNode(t)
+	connect(t, alice, bob)
+	connect(t, alice, carol)
+	connect(t, bob, carol)
+	bob.hidePartial.Store(true)
+	data := randomData(8 * index.ChunkSize)
+	f := alice.addFile("big.bin", data)
+	gate := make(chan struct{})
+	alice.gate.Store(&gate)
+	defer close(gate)
+	idB := bob.download(alice, f, "big.bin")
+	for range 4 {
+		gate <- struct{}{}
+	}
+	eventually(t, "half at Bob", func() bool { return bob.info(idB).ChunksDone == 4 })
+	carol.download(alice, f, "big.bin")
+	time.Sleep(1500 * time.Millisecond)
+	if got := bob.chunks.Load(); got != 0 {
+		t.Fatalf("Bob served %d chunks", got)
+	}
+}
+
+// TestDiscoveryByQuery: a friend whose list we haven't got (or that
+// doesn't list the file) is found as a source by asking.
+func TestDiscoveryByQuery(t *testing.T) {
+	alice, bob, carol := newNode(t), newNode(t), newNode(t)
+	connect(t, alice, bob)
+	connect(t, carol, bob)
+	data := randomData(8 * index.ChunkSize)
+	f := alice.addFile("big.bin", data)
+	carol.addFile("big.bin", data)
+	gate := make(chan struct{})
+	alice.gate.Store(&gate) // Alice never serves
+	defer close(gate)
+	id := bob.download(alice, f, "big.bin")
+	checkFile(t, bob.waitState(id, StateCompleted).Path, data)
+	if carol.chunks.Load() < 8 {
+		t.Fatalf("Carol served %d chunks", carol.chunks.Load())
+	}
+}
+
+// TestSlowSource: a source that stops answering doesn't hold up the end of
+// the download.
+func TestSlowSource(t *testing.T) {
+	alice, bob, carol := newNode(t), newNode(t), newNode(t)
+	connect(t, alice, bob)
+	connect(t, carol, bob)
+	data := randomData(12 * index.ChunkSize)
+	f := alice.addFile("big.bin", data)
+	carol.addFile("big.bin", data)
+	bob.listHas(carol, f)
+	// Alice answers two chunk requests quickly, then sits on the rest.
+	var served atomic.Int64
+	stall := make(chan struct{})
+	defer close(stall)
+	slow := func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
+		if first.GetChunkRequest() != nil {
+			if served.Add(1) > 2 {
+				<-stall
+				st.CancelWrite(1)
+				return
+			}
+		}
+		alice.up.HandleStream(p, first, st)
+	}
+	alice.serve.Store(&slow)
+	start := time.Now()
+	id := bob.download(alice, f, "big.bin")
+	checkFile(t, bob.waitState(id, StateCompleted).Path, data)
+	if el := time.Since(start); el > 15*time.Second {
+		t.Fatalf("took %v", el)
+	}
+}
+
+func TestSlotsFair(t *testing.T) {
+	s := newSlots(4)
+	ctx := context.Background()
+	var a, b identity.PeerID
+	a[0], b[0] = 1, 2
+	for range 4 {
+		if !s.acquire(ctx, a) {
+			t.Fatal("a refused")
+		}
+	}
+	got := make(chan identity.PeerID, 10)
+	waitFor := func(p identity.PeerID) {
+		go func() {
+			if s.acquire(ctx, p) {
+				got <- p
+			}
+		}()
+	}
+	// a queues two more, then b one: b is served first, since a holds
+	// more than its share.
+	waitFor(a)
+	waitFor(a)
+	time.Sleep(50 * time.Millisecond)
+	waitFor(b)
+	time.Sleep(50 * time.Millisecond)
+	s.release(a)
+	if p := <-got; p != b {
+		t.Fatal("a got the freed slot before b")
+	}
+	// a is at 3 of 4, over its share of 2 while b wants slots: nothing
+	// for a until it's down to its share.
+	s.release(a)
+	select {
+	case <-got:
+		t.Fatal("a got a slot above its share")
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.release(a)
+	if p := <-got; p != a {
+		t.Fatal("expected a")
+	}
+
+	// A full queue is refused at once.
+	c := newSlots(1)
+	c.acquire(ctx, a)
+	cctx, cancel := context.WithCancel(ctx)
+	for range maxQueued {
+		go c.acquire(cctx, a)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if c.acquire(ctx, a) {
+		t.Fatal("acquired beyond the queue")
+	}
+	cancel()
+}
+
+func TestLimits(t *testing.T) {
+	l := NewLimits()
+	var p identity.PeerID
+	ctx := context.Background()
+	start := time.Now()
+	for range 64 {
+		l.wait(ctx, p, true, piece) // 1 MiB, unlimited
+	}
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("unlimited waits")
+	}
+	l.SetFriend(p, 2<<20, 0)
+	start = time.Now()
+	for range 64 {
+		l.wait(ctx, p, true, piece)
+	}
+	if el := time.Since(start); el < 350*time.Millisecond || el > 900*time.Millisecond {
+		t.Fatalf("1 MiB at 2 MiB/s took %v", el)
+	}
+	l.SetFriend(p, 0, 0)
+	l.SetOverall(0, 1<<20)
+	start = time.Now()
+	for range 32 {
+		l.wait(ctx, p, false, piece)
+	}
+	if el := time.Since(start); el < 350*time.Millisecond {
+		t.Fatalf("512 KiB at 1 MiB/s took %v", el)
+	}
+}

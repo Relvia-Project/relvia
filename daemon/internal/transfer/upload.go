@@ -25,8 +25,6 @@ import (
 )
 
 const (
-	// uploadSlots bounds chunk requests served at once (all friends).
-	uploadSlots = 32
 	// openFiles is how many files are kept open between requests, for at
 	// most openIdle without a request.
 	openFiles = 16
@@ -48,6 +46,22 @@ type UploaderOptions struct {
 	// Stale is called for an indexed file that changed on disk, so it gets
 	// indexed again.
 	Stale func(shareID int64, relPath string)
+	// Partial finds an unfinished download of some content that the friend
+	// may download from (nil: none are served).
+	Partial func(p identity.PeerID, root []byte, size int64) (PartialFile, bool)
+	// Limits are the speed limits (nil: none).
+	Limits *Limits
+	// Slots is how many chunks are sent at once (default
+	// DefaultUploadSlots).
+	Slots int
+}
+
+// PartialFile is an unfinished download that can serve the chunks it has.
+type PartialFile struct {
+	Name   string
+	Path   string // the part file
+	Hashes []byte // chunk hashes
+	Has    func(i int64) bool
 }
 
 // Upload is one file a friend is downloading (or recently downloaded) from
@@ -65,6 +79,8 @@ type Upload struct {
 	LastActive  time.Time
 	BytesPerSec float64
 	Active      bool
+	// Partial: served from a download of ours still in progress.
+	Partial bool
 }
 
 type uploadKey struct {
@@ -78,7 +94,7 @@ type Uploader struct {
 	opts  UploaderOptions
 	log   *slog.Logger
 	ctx   context.Context
-	slots chan struct{}
+	slots *slots
 	bufs  sync.Pool
 
 	mu      sync.Mutex
@@ -105,11 +121,17 @@ func NewUploader(ctx context.Context, opts UploaderOptions) *Uploader {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	u := &Uploader{opts: opts, log: opts.Log, ctx: ctx, slots: make(chan struct{}, uploadSlots),
+	if opts.Slots <= 0 {
+		opts.Slots = DefaultUploadSlots
+	}
+	u := &Uploader{opts: opts, log: opts.Log, ctx: ctx, slots: newSlots(opts.Slots),
 		uploads: map[uploadKey]*upload{}}
 	u.bufs.New = func() any { b := make([]byte, index.ChunkSize); return &b }
 	return u
 }
+
+// SetSlots changes how many chunks are sent at once.
+func (u *Uploader) SetSlots(n int) { u.slots.setMax(n) }
 
 // HandleStream serves a stream a friend opened if it's a transfer request,
 // and reports whether it was.
@@ -142,20 +164,51 @@ func refuseChunk(st *quic.Stream, status pb.TransferStatus) {
 	st.CancelRead(streamDone)
 }
 
-// found is a file of ours that a friend may download.
+// found is a file of ours that a friend may download: an indexed file, or
+// part of one we're downloading.
 type found struct {
-	share store.Share
-	file  store.IndexedFile
-	path  string
+	share   store.Share
+	file    store.IndexedFile
+	path    string
+	partial *PartialFile
+}
+
+// hashes are the file's chunk hashes.
+func (f found) hashes() []byte {
+	if f.partial != nil {
+		return f.partial.Hashes
+	}
+	return f.file.ChunkHashes
+}
+
+// Has reports whether the friend can see a complete copy of some content.
+func (u *Uploader) Has(p identity.PeerID, root []byte, size int64) bool {
+	f, status := u.lookup(p, root, size)
+	return status == pb.TransferStatus_TRANSFER_OK && f.partial == nil
 }
 
 // lookup finds a current copy of some content that the friend can see.
 // status is NOT_FOUND if they can see none, UNAVAILABLE if every copy they
 // can see changed on disk (those are queued for indexing again).
+// A download of the content in progress is used if there's no indexed
+// copy.
 func (u *Uploader) lookup(p identity.PeerID, root []byte, size int64) (found, pb.TransferStatus) {
 	if len(root) != index.HashSize || size < 0 || !slices.Contains(u.opts.Friends(), p) {
 		return found{}, pb.TransferStatus_TRANSFER_NOT_FOUND
 	}
+	f, status := u.lookupIndexed(p, root, size)
+	if status == pb.TransferStatus_TRANSFER_OK || u.opts.Partial == nil {
+		return f, status
+	}
+	if pf, ok := u.opts.Partial(p, root, size); ok {
+		var file store.IndexedFile
+		file.RootHash, file.Size, file.RelPath = root, size, pf.Name
+		return found{file: file, path: pf.Path, partial: &pf}, pb.TransferStatus_TRANSFER_OK
+	}
+	return f, status
+}
+
+func (u *Uploader) lookupIndexed(p identity.PeerID, root []byte, size int64) (found, pb.TransferStatus) {
 	files, err := u.opts.Store.ContentFiles(u.ctx, root, size)
 	if err != nil || len(files) == 0 {
 		return found{}, pb.TransferStatus_TRANSFER_NOT_FOUND
@@ -202,7 +255,7 @@ func (u *Uploader) serveHashList(p identity.PeerID, req *pb.HashListRequest, st 
 		st.CancelWrite(streamFailed)
 		return
 	}
-	if _, err := (deadlineWriter{st}).Write(f.file.ChunkHashes); err != nil {
+	if _, err := (deadlineWriter{st}).Write(f.hashes()); err != nil {
 		st.CancelWrite(streamFailed)
 		return
 	}
@@ -217,25 +270,33 @@ func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.
 		refuseChunk(st, pb.TransferStatus_TRANSFER_NOT_FOUND)
 		return
 	}
-	select {
-	case u.slots <- struct{}{}:
-		defer func() { <-u.slots }()
-	default:
-		refuseChunk(st, pb.TransferStatus_TRANSFER_BUSY)
-		return
-	}
 	f, status := u.lookup(p, req.RootHash, size)
 	if status != pb.TransferStatus_TRANSFER_OK {
 		refuseChunk(st, status)
 		return
 	}
+	if f.partial != nil && !f.partial.Has(i) {
+		refuseChunk(st, pb.TransferStatus_TRANSFER_MISSING_CHUNK)
+		return
+	}
+	ctx, cancel := context.WithCancel(u.ctx)
+	defer cancel()
+	stop := context.AfterFunc(st.Context(), cancel)
+	defer stop()
+	if !u.slots.acquire(ctx, p) {
+		refuseChunk(st, pb.TransferStatus_TRANSFER_BUSY)
+		return
+	}
+	defer u.slots.release(p)
 	bp := u.bufs.Get().(*[]byte)
 	defer u.bufs.Put(bp)
 	buf := (*bp)[:chunkLen(size, i)]
 	if err := u.readChunk(f, i, buf); err != nil {
 		// Changed under us (or unreadable): don't serve stale data.
 		u.log.Debug("chunk read failed", "path", f.path, "chunk", i, "err", err)
-		u.stale(f.share.ID, f.file.RelPath)
+		if f.partial == nil {
+			u.stale(f.share.ID, f.file.RelPath)
+		}
 		refuseChunk(st, pb.TransferStatus_TRANSFER_UNAVAILABLE)
 		return
 	}
@@ -243,7 +304,7 @@ func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.
 		st.CancelWrite(streamFailed)
 		return
 	}
-	if _, err := (deadlineWriter{st}).Write(buf); err != nil {
+	if err := u.send(ctx, p, st, buf); err != nil {
 		st.CancelWrite(streamFailed)
 		return
 	}
@@ -252,19 +313,50 @@ func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.
 	u.record(p, f, int64(len(buf)))
 }
 
+// send writes a chunk within the speed limits.
+func (u *Uploader) send(ctx context.Context, p identity.PeerID, st *quic.Stream, buf []byte) error {
+	w := deadlineWriter{st}
+	for len(buf) > 0 {
+		n := min(len(buf), piece)
+		if err := u.opts.Limits.wait(ctx, p, true, n); err != nil {
+			return err
+		}
+		if _, err := w.Write(buf[:n]); err != nil {
+			return err
+		}
+		buf = buf[n:]
+	}
+	return nil
+}
+
 // readChunk reads chunk i and checks it against the indexed hash, so a file
 // edited in place without its size or time changing isn't served.
+// Part files are opened for each chunk: they're renamed or deleted when
+// their download ends.
 func (u *Uploader) readChunk(f found, i int64, buf []byte) error {
-	of, err := u.open(f)
-	if err != nil {
-		return err
-	}
-	defer u.release(of)
-	if _, err := of.f.ReadAt(buf, i*index.ChunkSize); err != nil && err != io.EOF {
-		return err
+	if f.partial != nil {
+		h, err := openShared(f.path)
+		if err != nil {
+			return err
+		}
+		_, err = h.ReadAt(buf, i*index.ChunkSize)
+		h.Close()
+		if err != nil && err != io.EOF {
+			return err
+		}
+	} else {
+		of, err := u.open(f)
+		if err != nil {
+			return err
+		}
+		_, err = of.f.ReadAt(buf, i*index.ChunkSize)
+		u.release(of)
+		if err != nil && err != io.EOF {
+			return err
+		}
 	}
 	sum := blake3.Sum256(buf)
-	if string(sum[:]) != string(f.file.ChunkHashes[i*index.HashSize:(i+1)*index.HashSize]) {
+	if string(sum[:]) != string(f.hashes()[i*index.HashSize:(i+1)*index.HashSize]) {
 		return ErrBadData
 	}
 	return nil
@@ -341,6 +433,7 @@ func (u *Uploader) record(p identity.PeerID, f found, n int64) {
 	}
 	up.Name = path.Base(f.file.RelPath)
 	up.ShareID, up.RelPath = f.share.ID, f.file.RelPath
+	up.Partial = f.partial != nil
 	up.Bytes += n
 	up.Chunks++
 	up.LastActive = now
