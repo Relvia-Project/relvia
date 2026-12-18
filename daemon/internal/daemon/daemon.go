@@ -72,6 +72,8 @@ type daemon struct {
 	// restarting makes Run start over once this run has stopped (after an
 	// identity import).
 	restarting atomic.Bool
+	// setupDone: first-run setup was finished (daemon.setupComplete).
+	setupDone atomic.Bool
 }
 
 // identityKeyFile is the identity key's file name in the data directory.
@@ -130,6 +132,9 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	srv := control.NewServer(opts.Log.With("component", "control"))
 	d.register(srv)
 	if err := d.registerLog(ctx, srv, db); err != nil {
+		return false, err
+	}
+	if err := d.registerSetup(ctx, srv, db); err != nil {
 		return false, err
 	}
 	registerFS(srv)
@@ -355,6 +360,7 @@ func (d *daemon) status() api.Status {
 		UptimeSeconds: int64(time.Since(d.started).Seconds()),
 		DataDir:       d.opts.Paths.DataDir,
 		LogDir:        d.opts.Paths.LogDir,
+		SetupDone:     d.setupDone.Load(),
 		PathSeparator: string(os.PathSeparator),
 	}
 }

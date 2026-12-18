@@ -90,6 +90,11 @@ Commands:
                                 LAN discovery, introductions, the extra
                                 addresses in your friend code (e.g. a DDNS name)
                                 and the STUN servers asked for your address
+  setup [--name NAME] [--download-dir DIR] [--share-downloads on|off]
+        [--share DIR]... [--yes]
+                                first-run setup: name, download folder,
+                                shares, network check and friend code
+                                (asks for anything not given, unless --yes)
   log [-n N] [-f]               show the daemon's recent log lines (-f: follow)
   log level [debug|info|warn|error]
                                 show or change the daemon's log level
@@ -175,6 +180,8 @@ func run(args []string, out io.Writer) error {
 		return cmdNet(g, rest, out)
 	case "log":
 		return cmdLog(g, rest, out)
+	case "setup":
+		return cmdSetup(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil

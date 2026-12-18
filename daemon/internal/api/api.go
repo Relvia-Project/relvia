@@ -20,7 +20,10 @@ type Status struct {
 	UptimeSeconds int64     `json:"uptimeSeconds"`
 	DataDir       string    `json:"dataDir"`
 	LogDir        string    `json:"logDir"`
-	PathSeparator string    `json:"pathSeparator"`
+	// SetupDone is false until first-run setup is finished or skipped
+	// (daemon.setupComplete); the GUI then offers its setup wizard.
+	SetupDone     bool   `json:"setupDone"`
+	PathSeparator string `json:"pathSeparator"`
 }
 
 // LogTailParams is the request of log.tail.
