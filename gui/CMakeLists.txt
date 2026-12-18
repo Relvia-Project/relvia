@@ -48,6 +48,8 @@ add_library(relvia_client STATIC
     src/client/PathMapping.cpp
     src/client/PathMapping.h
     src/client/RpcError.h
+    src/client/SecretStore.cpp
+    src/client/SecretStore.h
     src/client/Shares.cpp
     src/client/Shares.h
     src/client/SharesService.cpp
@@ -59,6 +61,17 @@ add_library(relvia_client STATIC
 )
 target_include_directories(relvia_client PUBLIC src)
 target_link_libraries(relvia_client PUBLIC Qt6::Core Qt6::Network)
+# Controller tokens go to the OS keychain: Credential Manager on Windows,
+# the Secret Service (over D-Bus) on Linux.
+if(WIN32)
+    target_link_libraries(relvia_client PRIVATE advapi32)
+elseif(UNIX AND NOT APPLE)
+    find_package(Qt6 COMPONENTS DBus)
+    if(Qt6DBus_FOUND)
+        target_link_libraries(relvia_client PUBLIC Qt6::DBus)
+        target_compile_definitions(relvia_client PUBLIC RELVIA_HAVE_DBUS)
+    endif()
+endif()
 target_compile_definitions(relvia_client PUBLIC
     QT_DISABLE_DEPRECATED_UP_TO=0x060800
     QT_NO_KEYWORDS)
@@ -131,14 +144,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/WelcomeDialog.h
 )
 target_link_libraries(relvia-gui PRIVATE relvia_client relvia_models Qt6::Widgets)
-# Show in Folder uses the freedesktop FileManager1 D-Bus interface on Linux.
-if(UNIX AND NOT APPLE)
-    find_package(Qt6 COMPONENTS DBus)
-    if(Qt6DBus_FOUND)
-        target_link_libraries(relvia-gui PRIVATE Qt6::DBus)
-        target_compile_definitions(relvia-gui PRIVATE RELVIA_HAVE_DBUS)
-    endif()
-endif()
+# Show in Folder uses the freedesktop FileManager1 D-Bus interface on Linux
+# (Qt6::DBus and RELVIA_HAVE_DBUS come with relvia_client).
 target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${PROJECT_VERSION}")
 
 # `cmake --build --preset <p> --target run` starts the GUI with the preset's

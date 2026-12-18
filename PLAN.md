@@ -595,8 +595,9 @@ list names, types and sizes only. They never return file contents.
   single use, expire, and are bound to the daemon's certificate. Failed pairing and login
   attempts are rate-limited. Friend keys and controllers are separate trust lists on separate
   ports.
-- Controller tokens are stored in the GUI's settings (the per-user registry on Windows, an
-  owner-only file on Linux). Moving them to the OS keychain is a Phase 7 item.
+- Controller tokens are stored in the OS keychain (Windows Credential Manager, or the Secret
+  Service on Linux). Where no keychain is available they fall back to the GUI's settings (an
+  owner-only file on Linux), and tokens found in the settings are moved to the keychain.
 - Out of scope: hiding *that* you use Relvia from network observers, and protecting against a
   trusted friend misusing files you shared with them.
 

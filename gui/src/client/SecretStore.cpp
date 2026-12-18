@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/SecretStore.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <wincred.h>
+#endif
+
+#ifdef RELVIA_HAVE_DBUS
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusInterface>
+#include <QDBusMetaType>
+#include <QDBusObjectPath>
+#include <QDBusReply>
+#include <QDBusVariant>
+#include <QEventLoop>
+#include <QTimer>
+#endif
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+// Every secret is filed under this prefix (Windows target names) or
+// application attribute (Secret Service).
+const QString Prefix = u"Relvia/"_s;
+
+#ifdef Q_OS_WIN
+
+class WindowsCredentials : public SecretStore
+{
+public:
+    QString name() const override { return u"Windows Credential Manager"_s; }
+
+    std::optional<QString> read(const QString &key) override
+    {
+        const std::wstring target = (Prefix + key).toStdWString();
+        PCREDENTIALW cred = nullptr;
+        if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred))
+            return std::nullopt;
+        const QString value = QString::fromUtf8(reinterpret_cast<const char *>(cred->CredentialBlob),
+                                                qsizetype(cred->CredentialBlobSize));
+        CredFree(cred);
+        return value;
+    }
+
+    bool write(const QString &key, const QString &label, const QString &value) override
+    {
+        std::wstring target = (Prefix + key).toStdWString();
+        std::wstring comment = label.toStdWString();
+        std::wstring user = L"Relvia";
+        QByteArray blob = value.toUtf8();
+        CREDENTIALW cred{};
+        cred.Type = CRED_TYPE_GENERIC;
+        cred.TargetName = target.data();
+        cred.Comment = comment.data();
+        cred.UserName = user.data();
+        cred.CredentialBlobSize = DWORD(blob.size());
+        cred.CredentialBlob = reinterpret_cast<LPBYTE>(blob.data());
+        // This computer only: tokens are for this GUI install, not roaming.
+        cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        return CredWriteW(&cred, 0);
+    }
+
+    void remove(const QString &key) override
+    {
+        const std::wstring target = (Prefix + key).toStdWString();
+        CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0);
+    }
+};
+
+#endif // Q_OS_WIN
+
+#ifdef RELVIA_HAVE_DBUS
+
+// The Secret Service's Secret struct: (session, parameters, value,
+// content type).
+struct DBusSecret
+{
+    QDBusObjectPath session;
+    QByteArray parameters;
+    QByteArray value;
+    QString contentType;
+};
+
+} // namespace
+
+Q_DECLARE_METATYPE(DBusSecret)
+
+namespace {
+
+QDBusArgument &operator<<(QDBusArgument &a, const DBusSecret &s)
+{
+    a.beginStructure();
+    a << s.session << s.parameters << s.value << s.contentType;
+    a.endStructure();
+    return a;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &a, DBusSecret &s)
+{
+    a.beginStructure();
+    a >> s.session >> s.parameters >> s.value >> s.contentType;
+    a.endStructure();
+    return a;
+}
+
+using StringMap = QMap<QString, QString>;
+
+const QString Service = u"org.freedesktop.secrets"_s;
+const QString ServicePath = u"/org/freedesktop/secrets"_s;
+const QString ServiceIface = u"org.freedesktop.Secret.Service"_s;
+const QString ItemIface = u"org.freedesktop.Secret.Item"_s;
+const QString PromptIface = u"org.freedesktop.Secret.Prompt"_s;
+const QString DefaultCollection = u"/org/freedesktop/secrets/aliases/default"_s;
+
+// Receives a prompt's Completed signal (needs a QObject with a slot).
+class PromptWatcher : public QObject
+{
+    Q_OBJECT
+public:
+    PromptWatcher(QEventLoop *loop, bool *dismissed)
+        : m_loop(loop)
+        , m_dismissed(dismissed)
+    {
+    }
+public Q_SLOTS:
+    void completed(bool dismissed, const QDBusVariant &)
+    {
+        *m_dismissed = dismissed;
+        m_loop->quit();
+    }
+
+private:
+    QEventLoop *m_loop;
+    bool *m_dismissed;
+};
+
+// Talks to the Secret Service with the "plain" algorithm: secrets cross
+// the session bus unencrypted, which only this user's processes can read.
+class SecretService : public SecretStore
+{
+public:
+    static std::unique_ptr<SecretService> open()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected() || !bus.interface())
+            return nullptr;
+        // Activatable but not running counts too (gnome-keyring is often
+        // started on demand).
+        const QDBusReply<QStringList> act = bus.interface()->activatableServiceNames();
+        if (!bus.interface()->isServiceRegistered(Service).value()
+            && !(act.isValid() && act.value().contains(Service)))
+            return nullptr;
+        qDBusRegisterMetaType<DBusSecret>();
+        qDBusRegisterMetaType<StringMap>();
+        auto s = std::unique_ptr<SecretService>(new SecretService(bus));
+        if (!s->openSession())
+            return nullptr;
+        return s;
+    }
+
+    QString name() const override { return u"Secret Service"_s; }
+
+    std::optional<QString> read(const QString &key) override
+    {
+        const QList<QDBusObjectPath> items = find(key, true);
+        if (items.isEmpty())
+            return std::nullopt;
+        QDBusInterface item(Service, items.first().path(), ItemIface, m_bus);
+        QDBusMessage reply = item.call(u"GetSecret"_s, QVariant::fromValue(m_session));
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+            return std::nullopt;
+        DBusSecret secret;
+        reply.arguments().first().value<QDBusArgument>() >> secret;
+        return QString::fromUtf8(secret.value);
+    }
+
+    bool write(const QString &key, const QString &label, const QString &value) override
+    {
+        QVariantMap props;
+        props.insert(u"org.freedesktop.Secret.Item.Label"_s, label);
+        props.insert(u"org.freedesktop.Secret.Item.Attributes"_s, QVariant::fromValue(attributes(key)));
+        const DBusSecret secret{m_session, {}, value.toUtf8(), u"text/plain"_s};
+        if (!unlock({QDBusObjectPath(DefaultCollection)}))
+            return false;
+        QDBusInterface coll(Service, DefaultCollection, u"org.freedesktop.Secret.Collection"_s, m_bus);
+        QDBusMessage reply = coll.call(u"CreateItem"_s, props, QVariant::fromValue(secret), true);
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
+            return false;
+        return runPrompt(reply.arguments().at(1).value<QDBusObjectPath>());
+    }
+
+    void remove(const QString &key) override
+    {
+        for (const QDBusObjectPath &p : find(key, true)) {
+            QDBusInterface item(Service, p.path(), ItemIface, m_bus);
+            QDBusMessage reply = item.call(u"Delete"_s);
+            if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
+                runPrompt(reply.arguments().first().value<QDBusObjectPath>());
+        }
+    }
+
+private:
+    explicit SecretService(const QDBusConnection &bus)
+        : m_bus(bus)
+    {
+    }
+
+    static StringMap attributes(const QString &key)
+    {
+        return {{u"application"_s, u"relvia"_s}, {u"key"_s, key}};
+    }
+
+    bool openSession()
+    {
+        QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
+        QDBusMessage reply = svc.call(u"OpenSession"_s, u"plain"_s, QVariant::fromValue(QDBusVariant(QString())));
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
+            return false;
+        m_session = reply.arguments().at(1).value<QDBusObjectPath>();
+        return !m_session.path().isEmpty();
+    }
+
+    // Items for key; with unlocked, locked ones are unlocked first.
+    QList<QDBusObjectPath> find(const QString &key, bool unlocked)
+    {
+        QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
+        QDBusMessage reply = svc.call(u"SearchItems"_s, QVariant::fromValue(attributes(key)));
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
+            return {};
+        QList<QDBusObjectPath> open, locked;
+        reply.arguments().at(0).value<QDBusArgument>() >> open;
+        reply.arguments().at(1).value<QDBusArgument>() >> locked;
+        if (unlocked && !locked.isEmpty() && unlock(locked))
+            open += locked;
+        return open;
+    }
+
+    bool unlock(const QList<QDBusObjectPath> &objects)
+    {
+        QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
+        QDBusMessage reply = svc.call(u"Unlock"_s, QVariant::fromValue(objects));
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
+            return false;
+        return runPrompt(reply.arguments().at(1).value<QDBusObjectPath>());
+    }
+
+    // Shows a prompt the service asked for and waits for the user (at most
+    // two minutes). "/" means none was needed.
+    bool runPrompt(const QDBusObjectPath &prompt)
+    {
+        if (prompt.path().isEmpty() || prompt.path() == u"/"_s)
+            return true;
+        QEventLoop loop;
+        bool dismissed = true;
+        PromptWatcher watcher(&loop, &dismissed);
+        if (!m_bus.connect(Service, prompt.path(), PromptIface, u"Completed"_s, &watcher,
+                           SLOT(completed(bool, QDBusVariant))))
+            return false;
+        QDBusInterface p(Service, prompt.path(), PromptIface, m_bus);
+        p.call(u"Prompt"_s, QString());
+        QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+        loop.exec();
+        m_bus.disconnect(Service, prompt.path(), PromptIface, u"Completed"_s, &watcher,
+                         SLOT(completed(bool, QDBusVariant)));
+        return !dismissed;
+    }
+
+    QDBusConnection m_bus;
+    QDBusObjectPath m_session;
+};
+
+#endif // RELVIA_HAVE_DBUS
+
+} // namespace
+
+std::unique_ptr<SecretStore> SecretStore::system()
+{
+#if defined(Q_OS_WIN)
+    return std::make_unique<WindowsCredentials>();
+#elif defined(RELVIA_HAVE_DBUS)
+    return SecretService::open();
+#else
+    return nullptr;
+#endif
+}
+
+#ifdef RELVIA_HAVE_DBUS
+#include "SecretStore.moc"
+#endif

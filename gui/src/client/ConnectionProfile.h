@@ -4,10 +4,14 @@
 #include "client/PathMapping.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QString>
 
+#include <memory>
+
 class QSettings;
+class SecretStore;
 
 // A daemon the GUI can connect to: the local one, or a paired remote one.
 struct ConnectionProfile
@@ -48,9 +52,16 @@ struct ConnectionProfile
 class ProfileStore
 {
 public:
-    // Uses `settings` if given (tests), else the application's QSettings.
+    // Uses `settings` if given (tests), else the application's QSettings
+    // and the OS keychain for controller tokens. Tests may pass their own
+    // secret store.
     explicit ProfileStore(QSettings *settings = nullptr);
+    ProfileStore(QSettings *settings, std::unique_ptr<SecretStore> secrets);
     ~ProfileStore();
+
+    // Where controller tokens are kept: the keychain's name, or empty for
+    // the settings file.
+    QString secretStoreName() const;
 
     void load();
     void save();
@@ -79,8 +90,14 @@ public:
     const ConnectionProfile *startupProfile() const;
 
 private:
+    static QString secretKey(const QString &profileId);
+
     QSettings *m_settings;
     bool m_ownsSettings;
+    std::unique_ptr<SecretStore> m_secrets;
+    // Tokens as the keychain has them (profile id → token), so saving only
+    // writes changes.
+    QHash<QString, QString> m_stored;
     QList<ConnectionProfile> m_profiles;
     QString m_defaultId;
     QString m_lastUsedId;

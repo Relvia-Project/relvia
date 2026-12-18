@@ -2,11 +2,42 @@
 #include "DaemonProcess.h"
 #include "client/ConnectionProfile.h"
 #include "client/Pairing.h"
+#include "client/SecretStore.h"
 
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+namespace {
+// An in-memory keychain.
+class FakeSecrets : public SecretStore
+{
+public:
+    explicit FakeSecrets(QHash<QString, QString> *data)
+        : m_data(data)
+    {
+    }
+    QString name() const override { return QStringLiteral("fake"); }
+    std::optional<QString> read(const QString &key) override
+    {
+        if (!m_data->contains(key))
+            return std::nullopt;
+        return m_data->value(key);
+    }
+    bool write(const QString &key, const QString &, const QString &value) override
+    {
+        ++writes;
+        m_data->insert(key, value);
+        return true;
+    }
+    void remove(const QString &key) override { m_data->remove(key); }
+    int writes = 0;
+
+private:
+    QHash<QString, QString> *m_data;
+};
+} // namespace
 
 class TestPairing : public QObject
 {
@@ -91,6 +122,76 @@ private Q_SLOTS:
         again.remove(remote.id);
         QCOMPARE(again.startupProfile()->id, local.id); // falls back to default
         QVERIFY(again.lastUsedId().isEmpty());
+    }
+
+    // Tokens go to the keychain, move there from the settings, and leave
+    // it with their profile.
+    void profileTokensInKeychain()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath(QStringLiteral("t.ini")), QSettings::IniFormat);
+        ConnectionProfile remote;
+        remote.id = ConnectionProfile::newId();
+        remote.name = QStringLiteral("NAS");
+        remote.kind = ConnectionProfile::Kind::Remote;
+        remote.host = QStringLiteral("nas.lan");
+        remote.port = 40000;
+        remote.certPin = QByteArray(32, char(7));
+        remote.controllerId = QStringLiteral("abc");
+        remote.token = QStringLiteral("secret");
+        {
+            // Saved before there was a keychain: in the settings.
+            ProfileStore old(&settings);
+            old.upsert(remote);
+            old.save();
+        }
+        QVERIFY(settings.allKeys().join(u',').contains(QStringLiteral("token")));
+
+        QHash<QString, QString> keychain;
+        {
+            ProfileStore store(&settings, std::make_unique<FakeSecrets>(&keychain));
+            store.load();
+            QCOMPARE(store.find(remote.id)->token, remote.token);
+            store.save();
+            store.save(); // unchanged: not written again
+        }
+        QCOMPARE(keychain.size(), 1);
+        QCOMPARE(keychain.value(QStringLiteral("controller/") + remote.id), remote.token);
+        settings.sync();
+        QVERIFY(!settings.allKeys().join(u',').contains(QStringLiteral("token")));
+
+        {
+            ProfileStore store(&settings, std::make_unique<FakeSecrets>(&keychain));
+            store.load();
+            QCOMPARE(store.find(remote.id)->token, remote.token);
+            // A keychain that lost the token keeps the profile (Pair Again
+            // fixes it).
+            keychain.clear();
+            ProfileStore lost(&settings, std::make_unique<FakeSecrets>(&keychain));
+            lost.load();
+            QVERIFY(lost.find(remote.id));
+            QVERIFY(lost.find(remote.id)->token.isEmpty());
+            keychain.insert(QStringLiteral("controller/") + remote.id, remote.token);
+            store.remove(remote.id);
+            store.save();
+        }
+        QVERIFY(keychain.isEmpty());
+    }
+
+    // The real keychain, if this system has one.
+    void systemKeychain()
+    {
+        std::unique_ptr<SecretStore> s = SecretStore::system();
+        if (!s)
+            QSKIP("no keychain here");
+        const QString key = QStringLiteral("test/") + QUuid::createUuid().toString(QUuid::Id128);
+        QVERIFY(!s->read(key));
+        QVERIFY(s->write(key, QStringLiteral("Relvia test (safe to delete)"), QStringLiteral("t0ken")));
+        QCOMPARE(s->read(key), std::optional<QString>(QStringLiteral("t0ken")));
+        QVERIFY(s->write(key, QStringLiteral("Relvia test (safe to delete)"), QStringLiteral("other")));
+        QCOMPARE(s->read(key), std::optional<QString>(QStringLiteral("other")));
+        s->remove(key);
+        QVERIFY(!s->read(key));
     }
 
     // End to end against a real daemon: pair over TLS, connect with the

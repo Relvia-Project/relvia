@@ -2,6 +2,7 @@
 #include "client/ConnectionProfile.h"
 
 #include "client/Endpoint.h"
+#include "client/SecretStore.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -16,8 +17,7 @@ bool ConnectionProfile::isValid() const
         return false;
     if (isLocal())
         return true;
-    return !host.isEmpty() && port != 0 && certPin.size() == 32 && !controllerId.isEmpty()
-           && !token.isEmpty();
+    return !host.isEmpty() && port != 0 && certPin.size() == 32 && !controllerId.isEmpty();
 }
 
 QString ConnectionProfile::target() const
@@ -47,7 +47,25 @@ QString ConnectionProfile::newId()
 ProfileStore::ProfileStore(QSettings *settings)
     : m_settings(settings ? settings : new QSettings)
     , m_ownsSettings(settings == nullptr)
+    , m_secrets(settings ? nullptr : SecretStore::system())
 {
+}
+
+ProfileStore::ProfileStore(QSettings *settings, std::unique_ptr<SecretStore> secrets)
+    : m_settings(settings ? settings : new QSettings)
+    , m_ownsSettings(settings == nullptr)
+    , m_secrets(std::move(secrets))
+{
+}
+
+QString ProfileStore::secretStoreName() const
+{
+    return m_secrets ? m_secrets->name() : QString();
+}
+
+QString ProfileStore::secretKey(const QString &profileId)
+{
+    return u"controller/"_s + profileId;
 }
 
 ProfileStore::~ProfileStore()
@@ -74,7 +92,16 @@ void ProfileStore::load()
         p.port = quint16(s.value(u"port"_s, ConnectionProfile::DefaultRemotePort).toUInt());
         p.certPin = QByteArray::fromHex(s.value(u"certPin"_s).toByteArray());
         p.controllerId = s.value(u"controllerId"_s).toString();
+        // The keychain's copy wins; a token still in the settings (from
+        // before the keychain was used, or when it failed) moves there on
+        // the next save.
         p.token = s.value(u"token"_s).toString();
+        if (m_secrets && p.kind == ConnectionProfile::Kind::Remote && !p.id.isEmpty()) {
+            if (const std::optional<QString> t = m_secrets->read(secretKey(p.id))) {
+                p.token = *t;
+                m_stored.insert(p.id, *t);
+            }
+        }
         p.mappings = pathMappingsFromJson(s.value(u"pathMappings"_s).toString());
         if (p.isValid())
             m_profiles.append(p);
@@ -105,11 +132,30 @@ void ProfileStore::save()
             s.setValue(u"port"_s, p.port);
             s.setValue(u"certPin"_s, p.certPin.toHex());
             s.setValue(u"controllerId"_s, p.controllerId);
-            s.setValue(u"token"_s, p.token);
+            bool kept = false;
+            if (m_secrets && !p.token.isEmpty()) {
+                kept = m_stored.value(p.id) == p.token
+                       || m_secrets->write(secretKey(p.id),
+                                           QCoreApplication::translate("ProfileStore",
+                                                                       "Relvia: controller token for %1")
+                                               .arg(p.name),
+                                           p.token);
+                if (kept)
+                    m_stored.insert(p.id, p.token);
+            }
+            if (!kept)
+                s.setValue(u"token"_s, p.token);
             s.setValue(u"pathMappings"_s, pathMappingsToJson(p.mappings));
         }
     }
     s.endArray();
+    // Tokens of profiles that are gone.
+    for (const QString &id : m_stored.keys()) {
+        if (!find(id)) {
+            m_secrets->remove(secretKey(id));
+            m_stored.remove(id);
+        }
+    }
     s.setValue(u"defaultId"_s, m_defaultId);
     s.setValue(u"lastUsedId"_s, m_lastUsedId);
     s.setValue(u"localOffered"_s, m_localOffered);
