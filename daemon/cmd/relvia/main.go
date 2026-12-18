@@ -61,6 +61,9 @@ Commands:
   shares rescan [ID]            rescan one share, or all of them
   index [status]                show indexing progress
   index pause|resume            pause or resume hashing
+  index settings [--ignore PATTERN]... [--clear-ignore] [--rescan DUR]
+                                show or change the names never shared and how
+                                often shares are fully rescanned
   browse FRIEND [SHARE[/PATH]]  list a friend's shares or one of their folders
   search [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
          [--limit N] [--all] TEXT  search your friends' files

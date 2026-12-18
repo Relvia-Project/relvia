@@ -419,6 +419,27 @@ const (
 	IndexPaused   = "paused"
 )
 
+// IndexSettings is the result of index.getSettings and index.setSettings,
+// and the index.settingsChanged event.
+type IndexSettings struct {
+	// Ignore lists extra file and folder name patterns that are never
+	// shared (case-insensitive; * ? and [...] wildcards).
+	Ignore []string `json:"ignore"`
+	// DefaultIgnore lists the patterns always ignored. Hidden files and
+	// folders (dotfiles, and the hidden attribute on Windows) are too.
+	DefaultIgnore []string `json:"defaultIgnore"`
+	// RescanMinutes is how often shares are fully rescanned, to catch
+	// changes the watcher missed, unless a share sets its own (0 = never).
+	RescanMinutes int `json:"rescanMinutes"`
+}
+
+// IndexSettingsParams is the request of index.setSettings; fields left out
+// are unchanged.
+type IndexSettingsParams struct {
+	Ignore        *[]string `json:"ignore,omitempty"`
+	RescanMinutes *int      `json:"rescanMinutes,omitempty"`
+}
+
 // IndexStatus is the result of index.status and the index.progress event.
 // Counters cover the current burst of work and reset once it's idle.
 type IndexStatus struct {

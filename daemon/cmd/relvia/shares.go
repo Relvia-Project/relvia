@@ -245,6 +245,62 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 	return fmt.Errorf("unknown shares command %q (see relvia help)", args[0])
 }
 
+// cmdIndexSettings shows or changes the ignore patterns and the rescan
+// interval.
+func cmdIndexSettings(g globals, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("index settings", flag.ContinueOnError)
+	var ignore multiFlag
+	fs.Var(&ignore, "ignore", "a file or folder name pattern never to share (repeatable; replaces the list)")
+	clear := fs.Bool("clear-ignore", false, "remove all extra ignore patterns")
+	rescan := fs.String("rescan", "", "full rescan interval, e.g. 6h, 30m or 0 for never")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: relvia index settings [--ignore PATTERN]... [--clear-ignore] [--rescan DUR]")
+	}
+	var req api.IndexSettingsParams
+	if len(ignore) > 0 || *clear {
+		list := []string(ignore)
+		if list == nil {
+			list = []string{}
+		}
+		req.Ignore = &list
+	}
+	if *rescan != "" {
+		d, err := time.ParseDuration(*rescan)
+		if *rescan == "0" {
+			d, err = 0, nil
+		}
+		if err != nil || d < 0 {
+			return fmt.Errorf("--rescan: want a duration such as 6h, not %q", *rescan)
+		}
+		m := int(d / time.Minute)
+		req.RescanMinutes = &m
+	}
+	method := "index.getSettings"
+	if req.Ignore != nil || req.RescanMinutes != nil {
+		method = "index.setSettings"
+	}
+	var st api.IndexSettings
+	if err := call(g, method, req, &st); err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	extra := strings.Join(st.Ignore, " ")
+	if extra == "" {
+		extra = "(none)"
+	}
+	fmt.Fprintf(tw, "Ignored:\t%s\n", extra)
+	fmt.Fprintf(tw, "Always ignored:\t%s, and hidden files\n", strings.Join(st.DefaultIgnore, " "))
+	if st.RescanMinutes == 0 {
+		fmt.Fprintln(tw, "Full rescan:\tnever")
+	} else {
+		fmt.Fprintf(tw, "Full rescan:\tevery %s\n", time.Duration(st.RescanMinutes)*time.Minute)
+	}
+	return tw.Flush()
+}
+
 func cmdIndex(g globals, args []string, out io.Writer) error {
 	method := "index.status"
 	if len(args) > 0 {
@@ -254,6 +310,8 @@ func cmdIndex(g globals, args []string, out io.Writer) error {
 			method = "index.pause"
 		case "resume":
 			method = "index.resume"
+		case "settings":
+			return cmdIndexSettings(g, args[1:], out)
 		default:
 			return fmt.Errorf("unknown index command %q (see relvia help)", args[0])
 		}

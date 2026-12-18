@@ -76,7 +76,7 @@ type Status struct {
 // Indexer scans and hashes shares.
 type Indexer struct {
 	opts   Options
-	ignore []string
+	ignore atomic.Pointer[[]string] // lower-case patterns, DefaultIgnore first
 	gate   *gate
 	ctx    context.Context
 
@@ -112,10 +112,28 @@ func New(ctx context.Context, opts Options) *Indexer {
 		vols: map[string]chan struct{}{},
 		errs: map[int64]string{},
 	}
-	for _, p := range append(append([]string{}, DefaultIgnore...), opts.Ignore...) {
-		ix.ignore = append(ix.ignore, strings.ToLower(p))
-	}
+	ix.SetIgnore(opts.Ignore)
 	return ix
+}
+
+// SetIgnore replaces the patterns ignored on top of DefaultIgnore. Files
+// already indexed that now match go at the next full scan of their share.
+func (ix *Indexer) SetIgnore(extra []string) {
+	var all []string
+	for _, p := range append(append([]string{}, DefaultIgnore...), extra...) {
+		all = append(all, strings.ToLower(p))
+	}
+	ix.ignore.Store(&all)
+}
+
+// ValidPattern reports whether p can be used as an ignore pattern: a file
+// or folder name, with * ? and [...] wildcards.
+func ValidPattern(p string) bool {
+	if p == "" || len(p) > 256 || strings.ContainsAny(p, "/\\\x00") {
+		return false
+	}
+	_, err := path.Match(p, "")
+	return err == nil
 }
 
 // Scan queues a scan of subdir ('/'-separated, relative; "" for all) of a
@@ -241,7 +259,7 @@ func (ix *Indexer) ignored(name string) bool {
 		return true
 	}
 	lower := strings.ToLower(name)
-	for _, p := range ix.ignore {
+	for _, p := range *ix.ignore.Load() {
 		if ok, _ := path.Match(p, lower); ok {
 			return true
 		}

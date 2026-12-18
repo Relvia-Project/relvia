@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
@@ -27,13 +30,17 @@ const progressInterval = 500 * time.Millisecond
 // shares serves shares.* and index.*, and runs the indexer, watcher and
 // periodic rescans.
 type shares struct {
-	db     *store.Store
-	srv    *control.Server
-	fr     *friends
-	log    *slog.Logger
-	ix     *index.Indexer
-	w      *index.Watcher
-	rescan time.Duration
+	db  *store.Store
+	srv *control.Server
+	fr  *friends
+	log *slog.Logger
+	ix  *index.Indexer
+	w   *index.Watcher
+	// rescan is the default full-rescan interval (0 = never), and ignore
+	// the extra ignore patterns: from the config file, unless changed with
+	// index.setSettings.
+	rescan atomic.Int64 // time.Duration
+	ignore []string     // guarded by mu
 	// onListChanged is called when what friends see may have changed:
 	// files indexed or removed, or share settings.
 	onListChanged func()
@@ -48,8 +55,9 @@ const rescanCheck = time.Minute
 
 func newShares(ctx context.Context, db *store.Store, srv *control.Server, fr *friends, log *slog.Logger,
 	ignore []string, maxWatches int, rescan time.Duration) *shares {
-	s := &shares{db: db, srv: srv, fr: fr, log: log, rescan: rescan, cache: map[int64]store.Share{},
+	s := &shares{db: db, srv: srv, fr: fr, log: log, ignore: ignore, cache: map[int64]store.Share{},
 		lastFull: map[int64]time.Time{}}
+	s.rescan.Store(int64(rescan))
 	s.ix = index.New(ctx, index.Options{
 		Store:      db,
 		Log:        log,
@@ -82,10 +90,120 @@ func (s *shares) register(srv *control.Server) {
 		s.ix.Resume()
 		return s.status(ctx), nil
 	})
+	srv.Register("index.getSettings", func(context.Context, *control.Session, json.RawMessage) (any, error) {
+		return s.settings(), nil
+	})
+	srv.Register("index.setSettings", s.setSettings)
+}
+
+const (
+	settingIndexIgnore = "index.ignore"        // JSON list of patterns
+	settingIndexRescan = "index.rescanMinutes" // 0 = never
+	maxIgnorePatterns  = 200
+)
+
+// loadSettings applies index settings stored by index.setSettings over the
+// config file's.
+func (s *shares) loadSettings(ctx context.Context) error {
+	if v, ok, err := s.db.Setting(ctx, settingIndexIgnore); err != nil {
+		return err
+	} else if ok {
+		var pats []string
+		if json.Unmarshal([]byte(v), &pats) == nil {
+			s.mu.Lock()
+			s.ignore = pats
+			s.mu.Unlock()
+			s.ix.SetIgnore(pats)
+		}
+	}
+	if v, ok, err := s.db.Setting(ctx, settingIndexRescan); err != nil {
+		return err
+	} else if ok {
+		if m, err := strconv.Atoi(v); err == nil && m >= 0 {
+			s.rescan.Store(int64(time.Duration(m) * time.Minute))
+		}
+	}
+	return nil
+}
+
+func (s *shares) settings() api.IndexSettings {
+	s.mu.Lock()
+	ignore := append([]string{}, s.ignore...)
+	s.mu.Unlock()
+	return api.IndexSettings{
+		Ignore:        ignore,
+		DefaultIgnore: append([]string{}, index.DefaultIgnore...),
+		RescanMinutes: int(time.Duration(s.rescan.Load()) / time.Minute),
+	}
+}
+
+func (s *shares) setSettings(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.IndexSettingsParams](p)
+	if err != nil {
+		return nil, err
+	}
+	var ignore []string
+	if req.Ignore != nil {
+		seen := map[string]bool{}
+		for _, pat := range *req.Ignore {
+			pat = strings.TrimSpace(pat)
+			if pat == "" || seen[strings.ToLower(pat)] {
+				continue
+			}
+			if !index.ValidPattern(pat) {
+				return nil, control.InvalidParams("%q isn't a valid pattern: use a file or folder name with * ? or [...]", pat)
+			}
+			seen[strings.ToLower(pat)] = true
+			ignore = append(ignore, pat)
+		}
+		if len(ignore) > maxIgnorePatterns {
+			return nil, control.InvalidParams("at most %d patterns", maxIgnorePatterns)
+		}
+	}
+	if req.RescanMinutes != nil && (*req.RescanMinutes < 0 || *req.RescanMinutes > 30*24*60) {
+		return nil, control.InvalidParams("rescanMinutes must be between 0 (never) and 43200 (30 days)")
+	}
+
+	if req.Ignore != nil {
+		b, _ := json.Marshal(ignore)
+		if err := s.db.SetSetting(ctx, settingIndexIgnore, string(b)); err != nil {
+			return nil, err
+		}
+	}
+	if req.RescanMinutes != nil {
+		if err := s.db.SetSetting(ctx, settingIndexRescan, strconv.Itoa(*req.RescanMinutes)); err != nil {
+			return nil, err
+		}
+		s.rescan.Store(int64(time.Duration(*req.RescanMinutes) * time.Minute))
+	}
+	if req.Ignore != nil {
+		s.mu.Lock()
+		changed := !slices.Equal(s.ignore, ignore)
+		s.ignore = ignore
+		all := make([]store.Share, 0, len(s.cache))
+		for _, sh := range s.cache {
+			all = append(all, sh)
+		}
+		s.mu.Unlock()
+		if changed {
+			// Scan everything again: newly ignored files go, files no
+			// longer ignored come in.
+			s.ix.SetIgnore(ignore)
+			for _, sh := range all {
+				s.ix.Scan(sh, "")
+			}
+		}
+	}
+	out := s.settings()
+	s.srv.Broadcast("index.settingsChanged", out)
+	return out, nil
 }
 
 // start loads the shares, scans them all and runs the background loops.
 func (s *shares) start(ctx context.Context) error {
+	if err := s.loadSettings(ctx); err != nil {
+		return err
+	}
 	all, err := s.db.Shares(ctx)
 	if err != nil {
 		return err
@@ -125,7 +243,7 @@ func (s *shares) rescanInterval(sh store.Share) time.Duration {
 	if sh.RescanMinutes > 0 {
 		return time.Duration(sh.RescanMinutes) * time.Minute
 	}
-	return s.rescan
+	return time.Duration(s.rescan.Load())
 }
 
 // periodicRescans starts the full rescans that are due.
@@ -261,7 +379,7 @@ func (s *shares) list(ctx context.Context, _ *control.Session, _ json.RawMessage
 			ID: sh.ID, Path: sh.Path, Name: sh.Name, AllFriends: sh.AllFriends, Friends: friends,
 			Threads: sh.Threads, Files: t.Files, Bytes: t.Bytes, Error: errs[sh.ID],
 			WatchEnabled: sh.Watch, Watch: s.watchState(sh), RescanMinutes: sh.RescanMinutes,
-			DefaultRescanMinutes: int(s.rescan / time.Minute),
+			DefaultRescanMinutes: int(time.Duration(s.rescan.Load()) / time.Minute),
 			CreatedAt:            sh.CreatedAt.UTC(),
 		})
 	}
