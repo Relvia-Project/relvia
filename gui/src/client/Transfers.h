@@ -5,6 +5,9 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
+
+#include <optional>
 
 // Mirrors of daemon/internal/api download and upload types.
 
@@ -20,7 +23,8 @@ struct Download
     QString dir;    // daemon-side folder it goes to
     QString path;   // daemon-side file, once completed
     QString friendId;  // who it was added from
-    QString current;   // who it's coming from right now
+    QString current;   // the fastest friend it's coming from right now
+    int sources = 0;   // how many friends it's coming from right now
     QString state;     // queued, active, paused, completed, failed
     QString status;    // waiting, connecting, checking, downloading, finishing
     QString error;
@@ -62,6 +66,8 @@ struct DownloadProgress
     qint64 chunksDone = 0;
     double bytesPerSec = 0;
     qint64 etaSeconds = -1;
+    int sources = 0;
+    QString current;
 
     static DownloadProgress fromJson(const QJsonObject &o);
 };
@@ -75,8 +81,63 @@ struct DownloadSettings
     qint64 shareId = 0;
     QString sharePath;
     QString shareError;
+    // Speed limits for all transfers together, bytes per second (0: none).
+    qint64 uploadLimit = 0;
+    qint64 downloadLimit = 0;
+    int uploadSlots = 16; // chunks sent at once, to all friends
 
     static DownloadSettings fromJson(const QJsonObject &o);
+};
+
+// A change to downloads.setSettings; unset fields stay as they are.
+struct DownloadSettingsChange
+{
+    std::optional<QString> dir{};
+    std::optional<bool> shareDownloads{};
+    std::optional<int> maxActive{};
+    std::optional<qint64> uploadLimit{};
+    std::optional<qint64> downloadLimit{};
+    std::optional<int> uploadSlots{};
+
+    QJsonObject toJson() const;
+};
+
+// One friend a running download gets chunks from (downloads.detail).
+struct DownloadSource
+{
+    QString friendId;
+    QString state; // active, busy, idle, dropped
+    bool complete = false; // has the whole file
+    qint64 available = 0;  // chunks it has
+    double bytesPerSec = 0;
+    int inFlight = 0;      // requests outstanding
+    int pipeline = 0;      // requests it may have outstanding
+    qint64 chunks = 0;     // received from it in this run
+    qint64 bytes = 0;
+    int strikes = 0;       // damaged chunks it sent
+    QString error;
+
+    static DownloadSource fromJson(const QJsonObject &o);
+};
+
+// downloads.detail: a download with its sources and chunk map.
+struct DownloadDetail
+{
+    // Chunk map cell values.
+    enum Cell : quint8 {
+        Missing = 0,
+        Requested = 1, // being fetched
+        Partly = 2,    // some of the cell's chunks are done
+        Done = 3,      // done, source unknown (an earlier run)
+        From = 4,      // From + k: done, from peers[k]
+    };
+
+    Download download;
+    QList<DownloadSource> sources;
+    QByteArray map; // one byte per cell
+    QStringList peers;
+
+    static DownloadDetail fromJson(const QJsonObject &o);
 };
 
 // downloads.addFolder result.
@@ -104,6 +165,7 @@ struct Upload
     bool active = false;
     QDateTime startedAt;
     QDateTime lastActiveAt;
+    bool partial = false; // served from a download of ours still in progress
 
     static Upload fromJson(const QJsonObject &o);
 };
@@ -111,6 +173,8 @@ struct Upload
 namespace TransferFormat {
 // "1.5 MB/s"
 QString rate(double bytesPerSec);
+// A speed limit: "2.0 MiB/s", or "No limit" for 0.
+QString limit(qint64 bytesPerSec);
 // "3 min", "2 h 5 min"; empty when unknown.
 QString eta(qint64 seconds);
 } // namespace TransferFormat

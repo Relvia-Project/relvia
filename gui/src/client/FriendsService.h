@@ -39,6 +39,8 @@ public:
     void addFriend(const QString &code, const QString &nickname, QObject *context, Done done);
     void removeFriend(const QString &id, QObject *context, Done done);
     void renameFriend(const QString &id, const QString &nickname, QObject *context, Done done);
+    // Speed limits in bytes per second, 0 for none.
+    void setLimits(const QString &id, qint64 upload, qint64 download, QObject *context, Done done);
     void block(const QString &id, QObject *context, Done done);
     void unblock(const QString &id, QObject *context, Done done);
     void acceptRequest(const QString &id, QObject *context, Done done);

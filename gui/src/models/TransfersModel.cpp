@@ -333,8 +333,12 @@ QVariant DownloadsModel::downloadData(const Download &d, int column, int role) c
                                                      : QString();
         case EtaColumn:
             return d.isActive() ? TransferFormat::eta(d.etaSeconds) : QString();
-        case FromColumn:
-            return friendName(d.current.isEmpty() ? d.friendId : d.current);
+        case FromColumn: {
+            const QString name = friendName(d.current.isEmpty() ? d.friendId : d.current);
+            if (d.isActive() && d.sources > 1)
+                return tr("%1 + %n more", nullptr, d.sources - 1).arg(name);
+            return name;
+        }
         case FolderColumn:
             return d.dir;
         }
@@ -390,10 +394,16 @@ QVariant DownloadsModel::downloadData(const Download &d, int column, int role) c
             if (!d.isFinished() && d.status == "waiting"_L1)
                 return tr("Waiting for a friend with the file to come online");
             return statusText(d);
-        case FromColumn:
+        case FromColumn: {
+            QStringList lines;
+            if (d.isActive() && d.sources > 1)
+                lines.append(tr("Coming from %n friends at once", nullptr, d.sources));
             if (!d.current.isEmpty() && d.current != d.friendId)
-                return tr("Added from %1").arg(friendName(d.friendId));
+                lines.append(tr("Added from %1").arg(friendName(d.friendId)));
+            if (!lines.isEmpty())
+                return lines.join(u'\n');
             break;
+        }
         case FolderColumn:
             return d.dir;
         }
@@ -606,7 +616,7 @@ QVariant UploadsModel::data(const QModelIndex &index, int role) const
         }
         return id.left(8);
     };
-    const QString where = u->shareName + u'/' + u->path;
+    const QString where = u->partial ? tr("(you're downloading it too)") : u->shareName + u'/' + u->path;
     switch (role) {
     case Qt::DisplayRole:
         switch (index.column()) {

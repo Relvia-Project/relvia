@@ -3,6 +3,7 @@
 
 #include "models/StatusIcon.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileIconProvider>
 #include <QFileInfo>
@@ -10,6 +11,7 @@
 #include <QHash>
 #include <QLabel>
 #include <QMimeDatabase>
+#include <QSpinBox>
 
 using namespace Qt::StringLiterals;
 
@@ -95,3 +97,25 @@ QIcon folderIcon()
 }
 
 } // namespace Ui
+
+QSpinBox *Ui::limitSpinBox(QWidget *parent)
+{
+    auto *box = new QSpinBox(parent);
+    box->setRange(0, 10'000'000);
+    box->setSingleStep(100);
+    box->setSuffix(QCoreApplication::translate("Ui", " KiB/s"));
+    box->setSpecialValueText(QCoreApplication::translate("Ui", "No limit"));
+    box->setAccelerated(true);
+    return box;
+}
+
+qint64 Ui::limitValue(const QSpinBox *box)
+{
+    return qint64(box->value()) * 1024;
+}
+
+void Ui::setLimitValue(QSpinBox *box, qint64 bytesPerSec)
+{
+    // Round up, so a tiny limit doesn't show as none.
+    box->setValue(int(qMin<qint64>((bytesPerSec + 1023) / 1024, box->maximum())));
+}

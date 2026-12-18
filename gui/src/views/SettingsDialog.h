@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QWidget>
 
+#include "client/Transfers.h"
+
 #include <optional>
 
 class DaemonClient;
@@ -96,7 +98,7 @@ public:
 private:
     void refresh();
     void chooseFolder();
-    void apply(std::optional<QString> dir, std::optional<bool> share, std::optional<int> maxActive);
+    void apply(const DownloadSettingsChange &change);
 
     DaemonClient *m_client;
     TransfersService *m_transfers;
@@ -105,6 +107,9 @@ private:
     QCheckBox *m_share;
     QLabel *m_shareNote;
     QSpinBox *m_maxActive;
+    QSpinBox *m_uploadLimit;
+    QSpinBox *m_downloadLimit;
+    QSpinBox *m_uploadSlots;
     bool m_updating = false;
 };
 

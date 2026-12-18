@@ -96,6 +96,25 @@ private Q_SLOTS:
         QCOMPARE(TransferFormat::eta(61), u"2 min"_s);
         QCOMPARE(TransferFormat::eta(3600 + 120), u"1 h 2 min"_s);
         QVERIFY(TransferFormat::rate(1536).endsWith(u"/s"_s));
+        QCOMPARE(TransferFormat::limit(0), u"No limit"_s);
+
+        const DownloadDetail d = DownloadDetail::fromJson(QJsonObject{
+            {"download", download(1, 0, u"a"_s, u"active"_s, 10, 5, 1)},
+            {"sources", QJsonArray{QJsonObject{{"friend", "F1"}, {"state", "active"}, {"complete", true},
+                                               {"inFlight", 3}, {"pipeline", 4}, {"strikes", 1}}}},
+            {"map", QString::fromLatin1(QByteArray("\x00\x01\x04\x03", 4).toBase64())},
+            {"cells", 4},
+            {"peers", QJsonArray{"F1"}}});
+        QCOMPARE(d.download.id, 1);
+        QCOMPARE(d.sources.size(), 1);
+        QCOMPARE(d.sources[0].inFlight, 3);
+        QCOMPARE(d.sources[0].strikes, 1);
+        QVERIFY(d.sources[0].complete);
+        QCOMPARE(d.map, QByteArray("\x00\x01\x04\x03", 4));
+        QCOMPARE(d.peers, QStringList{u"F1"_s});
+
+        const QJsonObject change = DownloadSettingsChange{.uploadLimit = 0, .uploadSlots = 8}.toJson();
+        QCOMPARE(change, (QJsonObject{{"uploadLimit", 0}, {"uploadSlots", 8}}));
     }
 
     // The service and models against a fake daemon: the list, progress and
@@ -234,7 +253,7 @@ private Q_SLOTS:
         // Downloads go to a temporary folder, not ~/Downloads/Relvia.
         QTemporaryDir dl;
         const QString dlDir = QDir::toNativeSeparators(dl.path());
-        QCOMPARE(run([&](auto done) { bobT.setSettings(dlDir, false, 2, nullptr, done); }), QString());
+        QCOMPARE(run([&](auto done) { bobT.setSettings({.dir = dlDir, .shareDownloads = false, .maxActive = 2}, nullptr, done); }), QString());
         QCOMPARE(bobT.settings().dir, dlDir);
         QCOMPARE(bobT.settings().maxActive, 2);
 
@@ -296,6 +315,35 @@ private Q_SLOTS:
             return !aliceT.uploads().isEmpty() && aliceT.uploads().first().name == u"big.bin"_s;
         }));
         QCOMPARE(aliceT.uploads().first().friendId, bId->toObject().value("id"_L1).toString());
+
+        // Its detail: every cell done, by Alice.
+        std::optional<DownloadDetail> detail;
+        err = run([&](auto done) {
+            bobT.detail(added->id, 3, nullptr, [&, done](const DownloadDetail *d, const RpcError *e) {
+                if (d)
+                    detail = *d;
+                done(e);
+            });
+        });
+        QCOMPARE(err, QString());
+        QVERIFY(detail && detail->download.isCompleted());
+        QCOMPARE(detail->map.size(), 3);
+        for (char c : detail->map)
+            QVERIFY(quint8(c) >= DownloadDetail::Done);
+
+        // Speed limits: overall ones in the settings, per friend with the friend.
+        QCOMPARE(run([&](auto done) {
+                     aliceT.setSettings({.uploadLimit = 5 << 20, .uploadSlots = 8}, nullptr, done);
+                 }),
+                 QString());
+        QCOMPARE(aliceT.settings().uploadLimit, 5 << 20);
+        QCOMPARE(aliceT.settings().uploadSlots, 8);
+        QCOMPARE(aliceT.settings().downloadLimit, 0);
+        QCOMPARE(run([&](auto done) { bobFriends.setLimits(aliceId, 0, 1 << 20, nullptr, done); }),
+                 QString());
+        QVERIFY(QTest::qWaitFor(
+            [&] { return bobFriends.findFriend(aliceId)->downloadLimit == 1 << 20; }, 10000));
+        QCOMPARE(bobFriends.findFriend(aliceId)->uploadLimit, 0);
 
         // A folder.
         std::optional<DownloadFolderAdded> folder;

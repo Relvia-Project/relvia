@@ -85,6 +85,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/BrowsePage.h
     src/views/ConnectionsDialog.cpp
     src/views/ConnectionsDialog.h
+    src/views/DownloadDetailPane.cpp
+    src/views/DownloadDetailPane.h
     src/views/DisconnectedPage.cpp
     src/views/DisconnectedPage.h
     src/views/DownloadActions.cpp

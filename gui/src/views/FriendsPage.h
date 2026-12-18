@@ -37,6 +37,7 @@ private:
     QString currentId() const;
     QString currentName() const;
     void renameSelected();
+    void limitsSelected();
     void removeSelected();
     void blockSelected();
     void copyFingerprint();
@@ -66,6 +67,7 @@ private:
     QAction *m_blockAction;
     QAction *m_copyFingerprintAction;
     QAction *m_browseAction;
+    QAction *m_limitsAction;
     QPushButton *m_rename;
     QPushButton *m_remove;
     QPushButton *m_block;

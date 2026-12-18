@@ -494,6 +494,9 @@ DownloadsSettingsPage::DownloadsSettingsPage(DaemonClient *client, TransfersServ
     , m_share(new QCheckBox(tr("&Let friends see the download folder"), this))
     , m_shareNote(new QLabel(this))
     , m_maxActive(new QSpinBox(this))
+    , m_uploadLimit(Ui::limitSpinBox(this))
+    , m_downloadLimit(Ui::limitSpinBox(this))
+    , m_uploadSlots(new QSpinBox(this))
 {
     auto *box = new QGroupBox(tr("Downloads"), this);
     m_dir->setReadOnly(true);
@@ -526,18 +529,56 @@ DownloadsSettingsPage::DownloadsSettingsPage(DaemonClient *client, TransfersServ
     maxRow->addStretch();
     form->addRow(maxLabel, maxRow);
 
+    auto *speedBox = new QGroupBox(tr("Speed"), this);
+    m_uploadLimit->setToolTip(tr("Most upload speed, to all friends together"));
+    m_downloadLimit->setToolTip(tr("Most download speed, from all friends together"));
+    m_uploadSlots->setRange(1, 256);
+    m_uploadSlots->setToolTip(
+        tr("How many pieces of files are sent at once. Friends downloading at the same time share "
+           "them equally."));
+    auto *speedForm = new QFormLayout(speedBox);
+    auto addRow = [&](const QString &text, QSpinBox *spin) {
+        auto *label = new QLabel(text, this);
+        label->setBuddy(spin);
+        auto *row = new QHBoxLayout;
+        row->addWidget(spin);
+        row->addStretch();
+        speedForm->addRow(label, row);
+    };
+    addRow(tr("&Upload limit:"), m_uploadLimit);
+    addRow(tr("Down&load limit:"), m_downloadLimit);
+    addRow(tr("Upload &slots:"), m_uploadSlots);
+    auto *speedHelp = new QLabel(
+        tr("Limits for single friends are set on the Friends page (Speed Limits…)."), this);
+    speedHelp->setWordWrap(true);
+    Ui::makeSecondary(speedHelp);
+    speedForm->addRow(QString(), speedHelp);
+
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(box);
+    layout->addWidget(speedBox);
     layout->addStretch();
 
     connect(m_change, &QPushButton::clicked, this, &DownloadsSettingsPage::chooseFolder);
     connect(m_share, &QCheckBox::toggled, this, [this](bool on) {
         if (!m_updating)
-            apply(std::nullopt, on, std::nullopt);
+            apply({.shareDownloads = on});
     });
     connect(m_maxActive, &QSpinBox::editingFinished, this, [this] {
         if (!m_updating && m_maxActive->value() != m_transfers->settings().maxActive)
-            apply(std::nullopt, std::nullopt, m_maxActive->value());
+            apply({.maxActive = m_maxActive->value()});
+    });
+    connect(m_uploadSlots, &QSpinBox::editingFinished, this, [this] {
+        if (!m_updating && m_uploadSlots->value() != m_transfers->settings().uploadSlots)
+            apply({.uploadSlots = m_uploadSlots->value()});
+    });
+    connect(m_uploadLimit, &QSpinBox::editingFinished, this, [this] {
+        if (!m_updating && Ui::limitValue(m_uploadLimit) != m_transfers->settings().uploadLimit)
+            apply({.uploadLimit = Ui::limitValue(m_uploadLimit)});
+    });
+    connect(m_downloadLimit, &QSpinBox::editingFinished, this, [this] {
+        if (!m_updating && Ui::limitValue(m_downloadLimit) != m_transfers->settings().downloadLimit)
+            apply({.downloadLimit = Ui::limitValue(m_downloadLimit)});
     });
     connect(m_transfers, &TransfersService::settingsChanged, this, &DownloadsSettingsPage::refresh);
     connect(m_client, &DaemonClient::stateChanged, this, &DownloadsSettingsPage::refresh);
@@ -553,6 +594,9 @@ void DownloadsSettingsPage::refresh()
     m_dir->setText(s.dir);
     m_share->setChecked(s.shareDownloads);
     m_maxActive->setValue(s.maxActive);
+    Ui::setLimitValue(m_uploadLimit, s.uploadLimit);
+    Ui::setLimitValue(m_downloadLimit, s.downloadLimit);
+    m_uploadSlots->setValue(s.uploadSlots);
     QString note;
     if (!s.shareError.isEmpty())
         note = tr("Couldn't index the folder: %1").arg(Ui::sentence(s.shareError));
@@ -571,13 +615,12 @@ void DownloadsSettingsPage::chooseFolder()
     const QString dir = FileActions::chooseDaemonFolder(m_client, this, m_change,
                                                         tr("Choose the Download Folder"), m_dir->text());
     if (!dir.isEmpty() && dir != m_dir->text())
-        apply(dir, std::nullopt, std::nullopt);
+        apply({.dir = dir});
 }
 
-void DownloadsSettingsPage::apply(std::optional<QString> dir, std::optional<bool> share,
-                                  std::optional<int> maxActive)
+void DownloadsSettingsPage::apply(const DownloadSettingsChange &change)
 {
-    m_transfers->setSettings(dir, share, maxActive, this, [this](const RpcError *e) {
+    m_transfers->setSettings(change, this, [this](const RpcError *e) {
         if (e) {
             QMessageBox::warning(this, tr("Downloads"), Ui::sentence(e->message));
             refresh();
@@ -592,7 +635,7 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
     setWindowTitle(tr("Settings — %1").arg(client->profile().name));
 
     auto *tabs = new QTabWidget(this);
-    tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Downloads"));
+    tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Transfers"));
     tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
     tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));
 

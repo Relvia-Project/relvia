@@ -4,6 +4,7 @@
 #include <QWidget>
 
 class DaemonClient;
+class DownloadDetailPane;
 class DownloadsModel;
 class FileActions;
 class FriendsService;
@@ -15,6 +16,7 @@ class QMenu;
 class QModelIndex;
 class QPushButton;
 class QSortFilterProxyModel;
+class QSplitter;
 class QStackedWidget;
 class QTabWidget;
 class QToolButton;
@@ -73,6 +75,8 @@ private:
     QTabWidget *m_tabs;
     QStackedWidget *m_downloadsStack;
     QTreeView *m_downloads;
+    QSplitter *m_downloadsSplit;
+    DownloadDetailPane *m_detail;
     QStackedWidget *m_uploadsStack;
     QTreeView *m_uploads;
     QPushButton *m_open;

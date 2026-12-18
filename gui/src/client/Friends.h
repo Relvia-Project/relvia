@@ -45,6 +45,9 @@ struct Friend
     QString listState; // none, syncing, synced, error
     QString listError;
     QDateTime listSyncedAt;
+    // Speed limits for this friend, bytes per second (0: none).
+    qint64 uploadLimit = 0;
+    qint64 downloadLimit = 0;
 
     QString displayName() const { return nickname.isEmpty() ? name : nickname; }
     bool isOnline() const { return state == QLatin1String("online"); }

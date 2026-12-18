@@ -10,6 +10,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -20,6 +23,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTreeView>
 #include <QTreeWidget>
@@ -124,6 +128,8 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_view->addAction(m_renameAction);
     m_view->addAction(m_removeAction);
     connect(m_renameAction, &QAction::triggered, this, &FriendsPage::renameSelected);
+    m_limitsAction = new QAction(tr("Speed &Limits…"), this);
+    connect(m_limitsAction, &QAction::triggered, this, &FriendsPage::limitsSelected);
     connect(m_removeAction, &QAction::triggered, this, &FriendsPage::removeSelected);
     connect(m_blockAction, &QAction::triggered, this, &FriendsPage::blockSelected);
     connect(m_copyFingerprintAction, &QAction::triggered, this, &FriendsPage::copyFingerprint);
@@ -138,6 +144,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
         menu.setDefaultAction(m_browseAction);
         menu.addSeparator();
         menu.addAction(m_renameAction);
+        menu.addAction(m_limitsAction);
         menu.addAction(m_copyFingerprintAction);
         menu.addSeparator();
         menu.addAction(m_removeAction);
@@ -268,7 +275,8 @@ void FriendsPage::updateRequests()
 void FriendsPage::updateActions()
 {
     const bool hasFriend = !currentId().isEmpty();
-    for (QAction *a : {m_browseAction, m_renameAction, m_removeAction, m_blockAction, m_copyFingerprintAction})
+    for (QAction *a : {m_browseAction, m_renameAction, m_limitsAction, m_removeAction, m_blockAction,
+                       m_copyFingerprintAction})
         a->setEnabled(hasFriend);
     m_rename->setEnabled(hasFriend);
     m_remove->setEnabled(hasFriend);
@@ -312,6 +320,45 @@ void FriendsPage::renameSelected()
     m_service->renameFriend(id, nick, this, [this](const RpcError *e) {
         if (e)
             showError(tr("Couldn't rename the friend."), e->message);
+    });
+}
+
+void FriendsPage::limitsSelected()
+{
+    const Friend *f = m_service->findFriend(currentId());
+    if (!f)
+        return;
+    const QString id = f->id;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Speed Limits for %1").arg(f->displayName()));
+    QSpinBox *up = Ui::limitSpinBox(&dialog);
+    QSpinBox *down = Ui::limitSpinBox(&dialog);
+    Ui::setLimitValue(up, f->uploadLimit);
+    Ui::setLimitValue(down, f->downloadLimit);
+    auto *help = new QLabel(tr("These apply to this friend only, on top of the overall limits in "
+                               "Settings."),
+                            &dialog);
+    help->setWordWrap(true);
+    Ui::makeSecondary(help);
+    auto *form = new QFormLayout;
+    auto *upLabel = new QLabel(tr("&Upload to them:"), &dialog);
+    upLabel->setBuddy(up);
+    auto *downLabel = new QLabel(tr("&Download from them:"), &dialog);
+    downLabel->setBuddy(down);
+    form->addRow(upLabel, up);
+    form->addRow(downLabel, down);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addLayout(form);
+    layout->addWidget(help);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_service->setLimits(id, Ui::limitValue(up), Ui::limitValue(down), this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't change the speed limits."), e->message);
     });
 }
 

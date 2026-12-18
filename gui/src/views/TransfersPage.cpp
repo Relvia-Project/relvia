@@ -5,6 +5,7 @@
 #include "client/SharesService.h"
 #include "client/TransfersService.h"
 #include "models/TransfersModel.h"
+#include "views/DownloadDetailPane.h"
 #include "views/FileActions.h"
 #include "views/UiHelpers.h"
 
@@ -22,6 +23,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabWidget>
@@ -158,6 +160,8 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     , m_summary(new QLabel(this))
     , m_tabs(new QTabWidget(this))
     , m_downloadsStack(new QStackedWidget(this))
+    , m_downloadsSplit(new QSplitter(Qt::Vertical, this))
+    , m_detail(new DownloadDetailPane(transfers, friends, this))
     , m_uploadsStack(new QStackedWidget(this))
     , m_open(new QPushButton(tr("&Open"), this))
     , m_show(new QPushButton(tr("Show in &Folder"), this))
@@ -227,7 +231,12 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
            "shares appear here."),
         this));
 
-    m_tabs->addTab(m_downloadsStack, tr("Downloads"));
+    m_downloadsSplit->addWidget(m_downloadsStack);
+    m_downloadsSplit->addWidget(m_detail);
+    m_downloadsSplit->setStretchFactor(0, 3);
+    m_downloadsSplit->setStretchFactor(1, 1);
+    m_downloadsSplit->setChildrenCollapsible(true);
+    m_tabs->addTab(m_downloadsSplit, tr("Downloads"));
     m_tabs->addTab(m_uploadsStack, tr("Uploads"));
     m_tabs->setDocumentMode(true);
 
@@ -400,6 +409,14 @@ void TransfersPage::updateActions()
                                     : tr("Remove the selected downloads from the list. The files "
                                          "stay where they are."));
     m_clear->setEnabled(connected && anyFinished);
+
+    // The detail pane follows the current download (none for a folder
+    // download's row or several selected).
+    const QModelIndex current = m_downloads->currentIndex();
+    const Download *cur = current.isValid() && s.downloads.size() == 1
+                              ? m_downloadsModel->downloadAt(current)
+                              : nullptr;
+    m_detail->setDownload(cur && connected ? cur->id : 0);
 
     bool folder = false;
     const QString path = selectedPath(&folder);

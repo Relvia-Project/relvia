@@ -63,8 +63,11 @@ public:
     void move(const QList<qint64> &ids, const QList<qint64> &groups, const QString &to,
               QObject *context, Done done);
 
-    void setSettings(std::optional<QString> dir, std::optional<bool> shareDownloads,
-                     std::optional<int> maxActive, QObject *context, Done done);
+    void setSettings(const DownloadSettingsChange &change, QObject *context, Done done);
+
+    // Fetches a download's sources and chunk map, of at most cells cells.
+    void detail(qint64 id, int cells, QObject *context,
+                std::function<void(const DownloadDetail *detail, const RpcError *error)> done);
 
     void refresh();
 

@@ -6,6 +6,8 @@
 #include <QIcon>
 
 class QLabel;
+class QSpinBox;
+class QWidget;
 
 namespace Ui {
 
@@ -29,5 +31,10 @@ QIcon statusDot(const QColor &color, int size = 10);
 // The platform's icon for a file name's type (the file needn't exist).
 QIcon fileIcon(const QString &name);
 QIcon folderIcon();
+// A spin box for a speed limit in KiB/s, showing "No limit" at 0. Use
+// limitValue/setLimitValue to read and set it in bytes per second.
+QSpinBox *limitSpinBox(QWidget *parent);
+qint64 limitValue(const QSpinBox *box);
+void setLimitValue(QSpinBox *box, qint64 bytesPerSec);
 
 } // namespace Ui

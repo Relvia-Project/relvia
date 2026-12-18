@@ -225,6 +225,14 @@ void FriendsService::renameFriend(const QString &id, const QString &nickname, QO
                context, std::move(done));
 }
 
+void FriendsService::setLimits(const QString &id, qint64 upload, qint64 download, QObject *context,
+                               Done done)
+{
+    simpleCall(u"friends.setLimits"_s,
+               QJsonObject{{u"id"_s, id}, {u"uploadLimit"_s, upload}, {u"downloadLimit"_s, download}},
+               context, std::move(done));
+}
+
 void FriendsService::block(const QString &id, QObject *context, Done done)
 {
     simpleCall(u"friends.block"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));

@@ -2,6 +2,7 @@
 #include "client/Transfers.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QLocale>
 
 using namespace Qt::StringLiterals;
@@ -34,6 +35,7 @@ Download Download::fromJson(const QJsonObject &o)
     d.path = o.value("path"_L1).toString();
     d.friendId = o.value("friend"_L1).toString();
     d.current = o.value("current"_L1).toString();
+    d.sources = o.value("sources"_L1).toInt();
     d.state = o.value("state"_L1).toString();
     d.status = o.value("status"_L1).toString();
     d.error = o.value("error"_L1).toString();
@@ -67,6 +69,8 @@ DownloadProgress DownloadProgress::fromJson(const QJsonObject &o)
     p.chunksDone = o.value("chunksDone"_L1).toInteger();
     p.bytesPerSec = o.value("bytesPerSec"_L1).toDouble();
     p.etaSeconds = etaOf(o);
+    p.sources = o.value("sources"_L1).toInt();
+    p.current = o.value("current"_L1).toString();
     return p;
 }
 
@@ -79,7 +83,57 @@ DownloadSettings DownloadSettings::fromJson(const QJsonObject &o)
     s.shareId = o.value("shareId"_L1).toInteger();
     s.sharePath = o.value("sharePath"_L1).toString();
     s.shareError = o.value("shareError"_L1).toString();
+    s.uploadLimit = o.value("uploadLimit"_L1).toInteger();
+    s.downloadLimit = o.value("downloadLimit"_L1).toInteger();
+    s.uploadSlots = o.value("uploadSlots"_L1).toInt(16);
     return s;
+}
+
+QJsonObject DownloadSettingsChange::toJson() const
+{
+    QJsonObject p;
+    if (dir)
+        p.insert(u"dir"_s, *dir);
+    if (shareDownloads)
+        p.insert(u"shareDownloads"_s, *shareDownloads);
+    if (maxActive)
+        p.insert(u"maxActive"_s, *maxActive);
+    if (uploadLimit)
+        p.insert(u"uploadLimit"_s, *uploadLimit);
+    if (downloadLimit)
+        p.insert(u"downloadLimit"_s, *downloadLimit);
+    if (uploadSlots)
+        p.insert(u"uploadSlots"_s, *uploadSlots);
+    return p;
+}
+
+DownloadSource DownloadSource::fromJson(const QJsonObject &o)
+{
+    DownloadSource s;
+    s.friendId = o.value("friend"_L1).toString();
+    s.state = o.value("state"_L1).toString();
+    s.complete = o.value("complete"_L1).toBool();
+    s.available = o.value("available"_L1).toInteger();
+    s.bytesPerSec = o.value("bytesPerSec"_L1).toDouble();
+    s.inFlight = o.value("inFlight"_L1).toInt();
+    s.pipeline = o.value("pipeline"_L1).toInt();
+    s.chunks = o.value("chunks"_L1).toInteger();
+    s.bytes = o.value("bytes"_L1).toInteger();
+    s.strikes = o.value("strikes"_L1).toInt();
+    s.error = o.value("error"_L1).toString();
+    return s;
+}
+
+DownloadDetail DownloadDetail::fromJson(const QJsonObject &o)
+{
+    DownloadDetail d;
+    d.download = Download::fromJson(o.value("download"_L1).toObject());
+    for (const QJsonValue &v : o.value("sources"_L1).toArray())
+        d.sources.append(DownloadSource::fromJson(v.toObject()));
+    d.map = QByteArray::fromBase64(o.value("map"_L1).toString().toLatin1());
+    for (const QJsonValue &v : o.value("peers"_L1).toArray())
+        d.peers.append(v.toString());
+    return d;
 }
 
 DownloadFolderAdded DownloadFolderAdded::fromJson(const QJsonObject &o)
@@ -106,6 +160,7 @@ Upload Upload::fromJson(const QJsonObject &o)
     u.active = o.value("active"_L1).toBool();
     u.startedAt = time(o, "startedAt"_L1);
     u.lastActiveAt = time(o, "lastActiveAt"_L1);
+    u.partial = o.value("partial"_L1).toBool();
     return u;
 }
 
@@ -114,6 +169,13 @@ QString TransferFormat::rate(double bytesPerSec)
     const QString size = QLocale().formattedDataSize(qint64(bytesPerSec), 1,
                                                      QLocale::DataSizeIecFormat);
     return QCoreApplication::translate("TransferFormat", "%1/s").arg(size);
+}
+
+QString TransferFormat::limit(qint64 bytesPerSec)
+{
+    if (bytesPerSec <= 0)
+        return QCoreApplication::translate("TransferFormat", "No limit");
+    return rate(double(bytesPerSec));
 }
 
 QString TransferFormat::eta(qint64 seconds)

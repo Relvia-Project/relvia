@@ -192,6 +192,8 @@ void TransfersService::onNotification(const QString &method, const QJsonValue &p
             d.chunksDone = p.chunksDone;
             d.bytesPerSec = p.bytesPerSec;
             d.etaSeconds = p.etaSeconds;
+            d.sources = p.sources;
+            d.current = p.current;
             rows.append(row);
         }
         m_downloadRate = o.value("bytesPerSec"_L1).toDouble();
@@ -328,17 +330,25 @@ void TransfersService::move(const QList<qint64> &ids, const QList<qint64> &group
     callDone(u"downloads.move"_s, p, context, std::move(done));
 }
 
-void TransfersService::setSettings(std::optional<QString> dir, std::optional<bool> shareDownloads,
-                                   std::optional<int> maxActive, QObject *context, Done done)
+void TransfersService::detail(qint64 id, int cells, QObject *context,
+                              std::function<void(const DownloadDetail *, const RpcError *)> done)
 {
-    QJsonObject p;
-    if (dir)
-        p.insert(u"dir"_s, *dir);
-    if (shareDownloads)
-        p.insert(u"shareDownloads"_s, *shareDownloads);
-    if (maxActive)
-        p.insert(u"maxActive"_s, *maxActive);
-    call(u"downloads.setSettings"_s, p, context,
+    call(u"downloads.detail"_s, QJsonObject{{u"id"_s, id}, {u"cells"_s, cells}}, context,
+         [done](const QJsonValue &v, const RpcError *e) {
+             if (!done)
+                 return;
+             if (e) {
+                 done(nullptr, e);
+                 return;
+             }
+             const DownloadDetail d = DownloadDetail::fromJson(v.toObject());
+             done(&d, nullptr);
+         });
+}
+
+void TransfersService::setSettings(const DownloadSettingsChange &change, QObject *context, Done done)
+{
+    call(u"downloads.setSettings"_s, change.toJson(), context,
          [this, done](const QJsonValue &v, const RpcError *e) {
              if (!e) {
                  m_settings = DownloadSettings::fromJson(v.toObject());

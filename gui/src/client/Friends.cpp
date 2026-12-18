@@ -58,6 +58,8 @@ Friend Friend::fromJson(const QJsonObject &o)
     f.listState = o.value("listState"_L1).toString(u"none"_s);
     f.listError = o.value("listError"_L1).toString();
     f.listSyncedAt = time(o, "listSyncedAt"_L1);
+    f.uploadLimit = o.value("uploadLimit"_L1).toInteger();
+    f.downloadLimit = o.value("downloadLimit"_L1).toInteger();
     return f;
 }
 
