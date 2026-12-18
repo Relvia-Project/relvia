@@ -563,11 +563,12 @@ downloads.list / downloads.add(rootHash, size, name, targetDir) / downloads.addF
 downloads.pause / resume / cancel / setPriority / detail(id)
 uploads.list
 settings.get / settings.set
+net.status / net.check / net.getSettings / net.setSettings(listenPort | listenAddress, addresses, portMapping, lanDiscovery, introductions)
 fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
 log.tail
 Events: friend.status, friend.listChanged, friend.requestsChanged, friend.blockedChanged,
         friend.settingsChanged, identity.changed, index.progress, download.progress, download.state,
-        upload.progress, settings.changed, net.reachability,
+        upload.progress, settings.changed, net.reachability, net.settingsChanged,
         remote.statusChanged, remote.controllersChanged
 ```
 
@@ -927,6 +928,63 @@ Each phase ends with something runnable and tested.
 - **Exit**: two friends behind typical home NATs with no manual port forwarding connect
   directly when a mutual friend is online, or when UPnP is available.
 - *Stretch*: relay through a mutual friend for symmetric NAT or CGNAT.
+- **Status: done (2026-12-18), without the relay stretch goal.** Protocol: `Reachability`,
+  `DialBackRequest` / `DialBackResult` / `DialBackProbe` and `IntroRequest` / `IntroOffer` /
+  `IntroAnswer` / `IntroReply` (types 48–55), the `ReachClass` and `PortStatus` enums, and the
+  Hello features `reach/1` and `intro/1`. Daemon: `internal/portmap` (UPnP-IGD v1/v2 via
+  goupnp, PCP with NAT-PMP fallback, the gateway from `GetBestRoute` on Windows and
+  `/proc/net/route` on Linux). In `internal/peer`: `reach.go` (classification, explanations,
+  why a friend is unreachable), `reachmgr.go` (port mapping, dial-back port tests, sharing
+  classes), `intro.go` (introductions and hole punching), `lan.go` (LAN discovery), and
+  `netwatch.go` (network changes and wake from sleep). `Manager.Rebind` moves the port at
+  runtime. Store migration 9 adds each friend's class, port state and failed attempts. Config
+  `[peer]` gains `port_mapping`, `lan_discovery` and `introductions`. API: `net.status`,
+  `net.getSettings`, `net.setSettings`, `net.check`, events `net.reachability` and
+  `net.settingsChanged`, and new fields on friends (`reach`, `reachPort`, `via`,
+  `introducedBy`, `unreachable`, `failedAttempts`). CLI: `relvia net [status|check|set]` and a
+  REACH column in `relvia friends`, with notes on why a friend is unreachable. GUI: Settings ▸
+  Network (diagnosis, port test with *Test Again*, mapping, what friends see, the friend code's
+  addresses, port, extra addresses and the three switches). The Friends page gains a
+  Reachability column, a warning icon on friends no method reached, and the reason in the
+  tooltip.
+  Exit test: `scripts/nat/nat-test.sh` builds two home networks behind Linux NAT routers in
+  Docker. The routers have no port forwarding and drop unsolicited inbound traffic, and a
+  third friend is public. With 15 ms of latency per router (`NETEM`), the two NATed friends
+  connect directly through the public friend's introduction within 2 s. With `UPNP=1`
+  (miniupnpd on one router, introductions off), they connect through the UPnP mapping within
+  1 s, and `NOUPNP=1` does the same with PCP. The port test, class sharing, CGNAT and
+  symmetric-NAT detection, LAN discovery, introductions (accepted and refused) and rebinding
+  have peer tests on loopback. Tests pass on Windows and Linux (Debian 13 / Qt 6.8, daemon
+  with `-race`).
+  Notes:
+  - Port tests: a friend dials us back from a fresh UDP socket, so the result isn't
+    affected by the NAT mapping our own connection already opened. It sends `DialBackProbe`
+    instead of Hello, with our key pinned. It dials only addresses at the IP our connection
+    comes from, at most 4 of them, and at most one request per 10 s.
+  - Symmetric NAT is decided when two friends outside our network see different ports.
+    CGNAT is decided when the router's own external address is in `100.64.0.0/10`. The
+    router's external address being private (double NAT), or differing from what friends
+    see, is reported too.
+  - Hole punching against Linux NATs only works when both sides' first packets cross in
+    flight. A packet that reaches a NAT before its own side's has left is dropped, and the
+    NAT then moves that side's mapping to another port. So B tells C to wait half of each
+    round trip (`start_after_ms` in `IntroOffer`), which is about when A receives the answer
+    and starts dialing. Before that change, a slow helper made every attempt fail. With zero
+    latency (Docker without `NETEM`), punching can't work at all.
+  - B answers A's request the same way whether C refused, is unknown, or is offline, so A
+    can't use introductions to probe who B knows. A tries an introduction at most once per
+    friend every 30 s, after a failed dial.
+  - LAN discovery multicasts to 239.255.47.53:47532 every 30 s, and when the network changes.
+    The beacon carries the port, a nonce and a BLAKE3 tag over our public key, so only
+    friends recognise it. LAN discovery and port mapping are off while the daemon listens on
+    loopback, which tests do.
+  - Address updates reuse `ProfileUpdate`. When the advertised addresses change (a new
+    mapping, a new public address or a new LAN address), connected friends get the new list.
+  - A network change (new interface addresses, or a jump in wall-clock time after sleep)
+    wakes every friend's dial loop, refreshes the mapping, re-sends the LAN beacon and
+    discards the old port test.
+  - Friend requests to a NATed friend: if B accepts A's request but can't reach A, A only
+    notices on its next retry (`requestRetry`, 1 min).
 
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
