@@ -171,6 +171,37 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "Now shown as %s.\n", displayName(f))
 		return nil
 
+	case "limit":
+		fs := flag.NewFlagSet("friends limit", flag.ContinueOnError)
+		up := fs.String("up", "", "upload limit to them per second (e.g. 1M; 0 for none)")
+		down := fs.String("down", "", "download limit from them per second (0 for none)")
+		if len(args) < 2 {
+			return errors.New("usage: relvia friends limit ID [--up RATE] [--down RATE]")
+		}
+		if err := fs.Parse(args[2:]); err != nil {
+			return err
+		}
+		p := api.FriendLimitsParams{ID: args[1]}
+		for _, l := range []struct {
+			flag string
+			dst  **int64
+		}{{*up, &p.UploadLimit}, {*down, &p.DownloadLimit}} {
+			if l.flag != "" {
+				v, err := parseRate(l.flag)
+				if err != nil {
+					return err
+				}
+				*l.dst = &v
+			}
+		}
+		var f api.Friend
+		if err := call(g, "friends.setLimits", p, &f); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s: upload limit %s, download limit %s.\n", displayName(f), limitText(f.UploadLimit),
+			limitText(f.DownloadLimit))
+		return nil
+
 	case "block":
 		if err := need(1, "block ID"); err != nil {
 			return err

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -172,9 +173,16 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 				name = groups[d.GroupID] + "/" + d.RelDir
 				name = strings.TrimSuffix(name, "/") + "/" + d.Name
 			}
-			from := names[d.Friend]
-			if from == "" && len(d.Friend) >= 8 {
-				from = d.Friend[:8]
+			who := d.Friend
+			if d.Current != "" {
+				who = d.Current
+			}
+			from := names[who]
+			if from == "" && len(who) >= 8 {
+				from = who[:8]
+			}
+			if d.Sources > 1 {
+				from += fmt.Sprintf(" +%d", d.Sources-1)
 			}
 			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, name, formatBytes(d.Size),
 				percent(d.DoneBytes, d.Size), formatRate(d.BytesPerSec), formatETA(d.EtaSeconds), from, downloadState(d))
@@ -202,11 +210,23 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 		return call(g, "downloads.move", api.DownloadMoveParams{IDs: ids, To: args[len(args)-1]}, nil)
 	case "clear":
 		return call(g, "downloads.clear", nil, nil)
+	case "show":
+		if len(args) != 1 {
+			return errors.New("usage: relvia downloads show ID")
+		}
+		ids, err := parseIDs(args)
+		if err != nil {
+			return err
+		}
+		return showDownload(g, ids[0], out)
 	case "settings":
 		fs := flag.NewFlagSet("downloads settings", flag.ContinueOnError)
 		dir := fs.String("dir", "", "download folder (on the daemon's machine)")
 		share := fs.String("share", "", "on: friends can see the download folder; off: nobody can")
 		maxActive := fs.Int("max", 0, "downloads running at once")
+		up := fs.String("up", "", "overall upload limit per second (e.g. 2M, 500K; 0 for none)")
+		down := fs.String("down", "", "overall download limit per second (0 for none)")
+		slots := fs.Int("slots", 0, "chunks sent at once, to all friends")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -228,6 +248,21 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 		}
 		if *maxActive != 0 {
 			p.MaxActive, set = maxActive, true
+		}
+		if *slots != 0 {
+			p.UploadSlots, set = slots, true
+		}
+		for _, l := range []struct {
+			flag string
+			dst  **int64
+		}{{*up, &p.UploadLimit}, {*down, &p.DownloadLimit}} {
+			if l.flag != "" {
+				v, err := parseRate(l.flag)
+				if err != nil {
+					return err
+				}
+				*l.dst, set = &v, true
+			}
 		}
 		var st api.DownloadSettings
 		method, params := "downloads.getSettings", any(nil)
@@ -251,9 +286,103 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 			fmt.Fprintf(tw, "Not shared:\t%s\n", st.ShareError)
 		}
 		fmt.Fprintf(tw, "Running at once:\t%d\n", st.MaxActive)
+		fmt.Fprintf(tw, "Upload limit:\t%s\n", limitText(st.UploadLimit))
+		fmt.Fprintf(tw, "Download limit:\t%s\n", limitText(st.DownloadLimit))
+		fmt.Fprintf(tw, "Upload slots:\t%d\n", st.UploadSlots)
 		return tw.Flush()
 	}
 	return fmt.Errorf("unknown downloads command %q", sub)
+}
+
+// parseRate reads a speed limit: bytes per second with an optional K, M
+// or G suffix; 0, "none" or "off" for no limit.
+func parseRate(s string) (int64, error) {
+	s = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "/s")
+	if s == "none" || s == "off" {
+		return 0, nil
+	}
+	return parseSize(s)
+}
+
+func limitText(l int64) string {
+	if l <= 0 {
+		return "none"
+	}
+	return formatBytes(l) + "/s"
+}
+
+// chunkBar draws a chunk map as text: # done, - being fetched, : partly
+// done, . missing.
+func chunkBar(cells []byte) string {
+	var b strings.Builder
+	for _, c := range cells {
+		switch {
+		case c >= api.CellDone:
+			b.WriteByte('#')
+		case c == api.CellRequested:
+			b.WriteByte('-')
+		case c == api.CellPartly:
+			b.WriteByte(':')
+		default:
+			b.WriteByte('.')
+		}
+	}
+	return b.String()
+}
+
+func showDownload(g globals, id int64, out io.Writer) error {
+	var det api.DownloadDetail
+	if err := call(g, "downloads.detail", api.DownloadDetailParams{ID: id, Cells: 64}, &det); err != nil {
+		return err
+	}
+	names, err := friendNames(g)
+	if err != nil {
+		return err
+	}
+	name := func(id string) string {
+		if n := names[id]; n != "" {
+			return n
+		}
+		if len(id) >= 8 {
+			return id[:8]
+		}
+		return id
+	}
+	d := det.Download
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(tw, "Name:\t%s\n", d.Name)
+	fmt.Fprintf(tw, "State:\t%s\n", downloadState(d))
+	fmt.Fprintf(tw, "Done:\t%s of %s (%s), %d of %d chunks\n", formatBytes(d.DoneBytes), formatBytes(d.Size),
+		percent(d.DoneBytes, d.Size), d.ChunksDone, d.Chunks)
+	if d.BytesPerSec > 0 {
+		fmt.Fprintf(tw, "Speed:\t%s, %s left\n", formatRate(d.BytesPerSec), formatETA(d.EtaSeconds))
+	}
+	fmt.Fprintf(tw, "Added from:\t%s\n", name(d.Friend))
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if cells, err := base64.StdEncoding.DecodeString(det.Map); err == nil && len(cells) > 0 {
+		fmt.Fprintf(out, "\n[%s]\n", chunkBar(cells))
+	}
+	if len(det.Sources) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out)
+	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SOURCE\tSTATE\tHAS\tSPEED\tREQUESTS\tRECEIVED\tDAMAGED")
+	for _, s := range det.Sources {
+		has := "all"
+		if !s.Complete {
+			has = percent(s.Available, d.Chunks)
+		}
+		state := s.State
+		if s.Error != "" {
+			state += ": " + s.Error
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%d\n", name(s.Friend), state, has, formatRate(s.BytesPerSec),
+			s.InFlight, s.Pipeline, formatBytes(s.Bytes), s.Strikes)
+	}
+	return tw.Flush()
 }
 
 func cmdUploads(g globals, out io.Writer) error {
@@ -276,8 +405,12 @@ func cmdUploads(g globals, out io.Writer) error {
 		if !u.Active {
 			state = "finished"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s of %s\t%s\t%s/%s\n", u.Name, names[u.Friend], formatBytes(u.Bytes),
-			formatBytes(u.Size), state, u.ShareName, u.Path)
+		where := u.ShareName + "/" + u.Path
+		if u.Partial {
+			where = "(still downloading it)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s of %s\t%s\t%s\n", u.Name, names[u.Friend], formatBytes(u.Bytes),
+			formatBytes(u.Size), state, where)
 	}
 	return tw.Flush()
 }

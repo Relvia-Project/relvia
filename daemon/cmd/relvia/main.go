@@ -42,6 +42,8 @@ Commands:
   friends rename ID [NICKNAME]  set (or clear) your own name for a friend
   friends requests              list pending friend requests
   friends accept|reject ID      answer a friend request
+  friends limit ID [--up RATE] [--down RATE]  set speed limits for one friend
+                                (e.g. 1M or 500K per second; 0 for none)
   friends block|unblock ID      block a friend or requester / lift a block
   friends blocked               list blocked people
   friends settings [--requests on|off]  allow friend requests
@@ -64,8 +66,11 @@ Commands:
                                 removed from the list)
   downloads move ID... top|up|down|bottom  change the queue order
   downloads clear               remove finished downloads from the list
-  downloads settings [--dir D] [--share on|off] [--max N]  show or change
-                                the download folder and how many run at once
+  downloads show ID             show a download's sources and chunk map
+  downloads settings [--dir D] [--share on|off] [--max N] [--up RATE]
+                     [--down RATE] [--slots N]  show or change the download
+                                folder, how many run at once, overall speed
+                                limits and upload slots
   uploads                       list what friends are downloading from you
   version                       print the CLI version
 
