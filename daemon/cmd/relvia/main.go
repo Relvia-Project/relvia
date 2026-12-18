@@ -72,6 +72,13 @@ Commands:
                                 folder, how many run at once, overall speed
                                 limits and upload slots
   uploads                       list what friends are downloading from you
+  net [status]                  show how reachable you are and why (--json)
+  net check                     ask a friend to test your port again
+  net set [--port N | --listen ADDR] [--upnp on|off] [--lan on|off]
+          [--intros on|off] [--address HOST:PORT]... [--clear-addresses]
+                                change the peer port, automatic port mapping,
+                                LAN discovery, introductions and the extra
+                                addresses in your friend code (e.g. a DDNS name)
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
@@ -148,6 +155,8 @@ func run(args []string, out io.Writer) error {
 		return cmdDownloads(g, rest, out)
 	case "uploads":
 		return cmdUploads(g, out)
+	case "net":
+		return cmdNet(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil

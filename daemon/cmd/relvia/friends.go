@@ -88,6 +88,31 @@ func friendStateText(f api.Friend) string {
 	return "offline, never connected"
 }
 
+// reachText is a friend's reachability, as they last reported it.
+func reachText(f api.Friend) string {
+	switch f.Reach {
+	case "", "unknown":
+		return "-"
+	case "public":
+		if f.ReachPort == "closed" {
+			return "public, firewalled"
+		}
+		return "public"
+	case "mapped":
+		return "port mapped"
+	case "nat":
+		if f.ReachPort == "open" {
+			return "NAT, port open"
+		}
+		return "NAT"
+	case "symmetric":
+		return "symmetric NAT"
+	case "cgnat":
+		return "CGNAT"
+	}
+	return f.Reach
+}
+
 func cmdFriends(g globals, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		args = []string{"list"}
@@ -108,18 +133,40 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 			fmt.Fprintln(out, "No friends yet. Add one with: relvia friends add CODE")
 			fmt.Fprintln(out, "Your own code is shown by: relvia id")
 		} else {
+			names := map[string]string{}
+			for _, f := range list {
+				names[f.ID] = displayName(f)
+			}
 			tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tSHARED\tADDRESS")
+			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tREACH\tSHARED\tADDRESS")
+			var notes []string
 			for _, f := range list {
 				addr := f.Address
 				if addr == "" && f.LastError != "" && f.State != api.FriendOnline && !f.RequestSent {
 					addr = "(" + f.LastError + ")"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), friendStateText(f),
-					sharedText(f), addr)
+				status := friendStateText(f)
+				switch f.Via {
+				case "lan":
+					status += ", found on LAN"
+				case "introduced":
+					if by := names[f.IntroducedBy]; by != "" {
+						status += ", introduced by " + by
+					} else {
+						status += ", introduced"
+					}
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), status,
+					reachText(f), sharedText(f), addr)
+				if f.Unreachable != "" {
+					notes = append(notes, displayName(f)+": "+f.Unreachable)
+				}
 			}
 			if err := tw.Flush(); err != nil {
 				return err
+			}
+			for _, n := range notes {
+				fmt.Fprintf(out, "\n%s\n", wrap(n, 78))
 			}
 		}
 		var reqs []api.FriendRequest
