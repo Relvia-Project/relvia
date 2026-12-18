@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/MainWindow.h"
 
+#include "views/ConnectionsDialog.h"
 #include "views/DisconnectedPage.h"
+#include "views/PairDialog.h"
+#include "views/SettingsDialog.h"
 #include "views/PlaceholderPage.h"
 #include "views/UiHelpers.h"
 
@@ -28,9 +31,10 @@ QIcon themeIcon(QIcon::ThemeIcon icon)
 }
 } // namespace
 
-MainWindow::MainWindow(DaemonClient *client, QWidget *parent)
+MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *parent)
     : QMainWindow(parent)
     , m_client(client)
+    , m_profiles(profiles)
     , m_root(new QStackedWidget(this))
     , m_disconnected(new DisconnectedPage(client, this))
     , m_mainArea(new QSplitter(Qt::Horizontal, this))
@@ -39,7 +43,6 @@ MainWindow::MainWindow(DaemonClient *client, QWidget *parent)
     , m_connIcon(new QLabel(this))
     , m_connText(new QLabel(this))
 {
-    setWindowTitle(u"Relvia"_s);
     setMinimumSize(720, 480);
 
     m_nav->setIconSize(QSize(20, 20));
@@ -69,7 +72,11 @@ MainWindow::MainWindow(DaemonClient *client, QWidget *parent)
 
     connect(m_client, &DaemonClient::stateChanged, this, &MainWindow::onStateChanged);
     connect(m_client, &DaemonClient::statusChanged, this, &MainWindow::onStateChanged);
+    connect(m_disconnected, &DisconnectedPage::manageConnectionsRequested, this,
+            &MainWindow::manageConnections);
+    connect(m_disconnected, &DisconnectedPage::pairAgainRequested, this, &MainWindow::pairAgain);
     onStateChanged();
+    updateTitle();
 }
 
 void MainWindow::createPages()
@@ -103,9 +110,20 @@ void MainWindow::addPage(const QIcon &icon, const QString &name, QWidget *page)
 void MainWindow::createMenus()
 {
     QMenu *file = menuBar()->addMenu(tr("&File"));
+    m_connectMenu = file->addMenu(tr("&Connect To"));
+    m_connectMenu->setIcon(themeIcon(QIcon::ThemeIcon::NetworkWired));
+    connect(m_connectMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildConnectMenu);
+    rebuildConnectMenu(); // so the menu isn't empty (and has shortcuts) before first shown
     QAction *reconnect = file->addAction(tr("&Reconnect to Daemon"), m_client,
                                          &DaemonClient::reconnectNow);
     reconnect->setIcon(themeIcon(QIcon::ThemeIcon::ViewRefresh));
+    file->addSeparator();
+    m_settingsAction = file->addAction(tr("&Settings…"), QKeySequence::Preferences, this,
+                                       &MainWindow::showSettings);
+    if (m_settingsAction->shortcut().isEmpty())
+        m_settingsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
+    m_settingsAction->setIcon(themeIcon(QIcon::ThemeIcon::DocumentProperties));
+    m_settingsAction->setMenuRole(QAction::PreferencesRole);
     file->addSeparator();
     QAction *quit = file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::quit);
     quit->setIcon(themeIcon(QIcon::ThemeIcon::ApplicationExit));
@@ -175,6 +193,97 @@ void MainWindow::onStateChanged()
     }
     m_connIcon->setPixmap(Ui::statusDot(dot).pixmap(10, 10));
     m_connText->setText(text);
+    if (m_settingsAction)
+        m_settingsAction->setEnabled(connected);
+}
+
+bool MainWindow::localDaemonAvailable() const
+{
+    return !m_client->daemonExecutable().isEmpty();
+}
+
+void MainWindow::rebuildConnectMenu()
+{
+    m_connectMenu->clear();
+    auto *group = new QActionGroup(m_connectMenu);
+    const QString current = m_client->profile().id;
+    for (const ConnectionProfile &p : m_profiles->profiles()) {
+        QString label = p.name;
+        label.replace(u'&', u"&&"_s);
+        QAction *a = m_connectMenu->addAction(label);
+        a->setCheckable(true);
+        a->setChecked(p.id == current);
+        a->setToolTip(p.target());
+        group->addAction(a);
+        const QString id = p.id;
+        connect(a, &QAction::triggered, this, [this, id] {
+            if (id != m_client->profile().id)
+                connectToProfile(id);
+        });
+    }
+    if (!m_profiles->isEmpty())
+        m_connectMenu->addSeparator();
+    m_connectMenu->addAction(tr("Add &Remote Daemon…"), this, &MainWindow::addRemoteDaemon);
+    m_connectMenu->addAction(tr("&Manage Connections…"), this, &MainWindow::manageConnections);
+}
+
+void MainWindow::updateTitle()
+{
+    const ConnectionProfile *p = m_profiles->find(m_client->profile().id);
+    const QString name = p ? p->name : m_client->profile().name;
+    setWindowTitle(name.isEmpty() ? u"Relvia"_s : tr("Relvia — %1").arg(name));
+}
+
+void MainWindow::connectToProfile(const QString &id)
+{
+    const ConnectionProfile *p = m_profiles->find(id);
+    if (!p)
+        return;
+    m_profiles->setLastUsedId(id);
+    m_profiles->save();
+    m_client->setProfile(*p);
+    updateTitle();
+    m_client->start();
+}
+
+void MainWindow::addRemoteDaemon()
+{
+    PairDialog dlg(this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const ConnectionProfile p = dlg.profile();
+    m_profiles->upsert(p);
+    m_profiles->save();
+    connectToProfile(p.id);
+}
+
+void MainWindow::manageConnections()
+{
+    ConnectionsDialog dlg(m_profiles, m_client->profile().id, localDaemonAvailable(), this);
+    connect(&dlg, &ConnectionsDialog::profilesChanged, this, &MainWindow::updateTitle);
+    if (dlg.exec() == QDialog::Accepted && !dlg.connectToId().isEmpty())
+        connectToProfile(dlg.connectToId());
+}
+
+void MainWindow::pairAgain()
+{
+    const ConnectionProfile current = m_client->profile();
+    if (current.isLocal())
+        return;
+    PairDialog dlg(this);
+    dlg.setExistingProfile(current);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const ConnectionProfile p = dlg.profile();
+    m_profiles->upsert(p);
+    m_profiles->save();
+    connectToProfile(p.id);
+}
+
+void MainWindow::showSettings()
+{
+    SettingsDialog dlg(m_client, this);
+    dlg.exec();
 }
 
 void MainWindow::showAbout()

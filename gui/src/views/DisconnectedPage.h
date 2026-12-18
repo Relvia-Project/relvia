@@ -18,6 +18,10 @@ class DisconnectedPage : public QWidget
 public:
     explicit DisconnectedPage(DaemonClient *client, QWidget *parent = nullptr);
 
+Q_SIGNALS:
+    void manageConnectionsRequested();
+    void pairAgainRequested();
+
 private:
     void refresh();
 
@@ -28,5 +32,7 @@ private:
     QLabel *m_detail;
     QLabel *m_endpoint;
     QPushButton *m_retry;
+    QPushButton *m_pairAgain;
+    QPushButton *m_manage;
     QTimer *m_countdown;
 };
