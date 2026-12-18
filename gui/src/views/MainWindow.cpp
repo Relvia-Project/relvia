@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/MainWindow.h"
 
+#include "client/FileLists.h"
 #include "client/FriendsService.h"
 #include "client/SharesService.h"
 #include "models/StatusIcon.h"
+#include "views/BrowsePage.h"
 #include "views/ConnectionsDialog.h"
 #include "views/DisconnectedPage.h"
 #include "views/FriendsPage.h"
@@ -11,6 +13,7 @@
 #include "views/SettingsDialog.h"
 #include "views/PathMappingsDialog.h"
 #include "views/PlaceholderPage.h"
+#include "views/SearchPage.h"
 #include "views/SharesPage.h"
 #include "views/UiHelpers.h"
 
@@ -45,6 +48,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_profiles(profiles)
     , m_friends(new FriendsService(client, this))
     , m_shares(new SharesService(client, this))
+    , m_lists(new FileListService(client, this))
     , m_root(new QStackedWidget(this))
     , m_disconnected(new DisconnectedPage(client, this))
     , m_mainArea(new QSplitter(Qt::Horizontal, this))
@@ -99,19 +103,25 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
 
 void MainWindow::createPages()
 {
-    addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"),
-            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"),
-                                tr("Search the files your friends share. Results from several "
-                                   "friends with the same file download from all of them at once.")));
+    m_searchPage = new SearchPage(m_friends, m_lists, this);
+    addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
     addPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
             new PlaceholderPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
                                 tr("Downloads and uploads will appear here.")));
     m_friendsPage = new FriendsPage(m_friends, this);
     m_friendsRow = m_nav->count();
     addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
-    addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
-            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
-                                tr("Browse a friend's shared folders.")));
+    m_browsePage = new BrowsePage(m_friends, m_lists, this);
+    addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
+    connect(m_searchPage, &SearchPage::showInBrowse, this,
+            [this](const QString &friendId, qint64 shareId, const QString &path, const QString &name) {
+                showPage(m_browsePage);
+                m_browsePage->showLocation(friendId, shareId, path, name);
+            });
+    connect(m_friendsPage, &FriendsPage::browseRequested, this, [this](const QString &friendId) {
+        showPage(m_browsePage);
+        m_browsePage->showFriend(friendId);
+    });
     m_sharesPage = new SharesPage(m_client, m_shares, m_friends, this);
     connect(m_sharesPage, &SharesPage::pathMappingRequested, this,
             [this](const QString &path) { editPathMappings({}, path); });
@@ -185,6 +195,17 @@ void MainWindow::createMenus()
     QAction *copyCode = friends->addAction(themeIcon(QIcon::ThemeIcon::EditCopy),
                                            tr("&Copy My Friend Code"), this, &MainWindow::copyMyCode);
     m_connectedActions = {addFriend, myCode, copyCode};
+
+    QAction *find = new QAction(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("&Find Files…"), this);
+    find->setShortcut(QKeySequence::Find);
+    connect(find, &QAction::triggered, this, [this] {
+        showPage(m_searchPage);
+        m_searchPage->focusSearch();
+    });
+    view->insertAction(view->actions().value(0), find);
+    view->insertSeparator(view->actions().value(1));
+    addAction(find); // works while the menu bar is hidden too
+    m_connectedActions << find;
 
     QToolBar *toolbar = addToolBar(tr("Main Toolbar"));
     toolbar->setObjectName("mainToolbar");
@@ -265,6 +286,11 @@ void MainWindow::updateFriendsSummary()
 void MainWindow::showFriendsPage()
 {
     m_nav->setCurrentRow(m_friendsRow);
+}
+
+void MainWindow::showPage(QWidget *page)
+{
+    m_nav->setCurrentRow(m_pages->indexOf(page));
 }
 
 void MainWindow::copyMyCode()

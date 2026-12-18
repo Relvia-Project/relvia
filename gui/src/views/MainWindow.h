@@ -5,9 +5,12 @@
 
 #include <QMainWindow>
 
+class BrowsePage;
 class DisconnectedPage;
+class FileListService;
 class FriendsPage;
 class FriendsService;
+class SearchPage;
 class SharesPage;
 class SharesService;
 class ProfileStore;
@@ -47,6 +50,7 @@ private:
     void pairAgain();
     void showSettings();
     void showFriendsPage();
+    void showPage(QWidget *page);
     void updateFriendsSummary();
     void updateIndexSummary();
     void copyMyCode();
@@ -60,6 +64,9 @@ private:
     FriendsPage *m_friendsPage = nullptr;
     SharesService *m_shares;
     SharesPage *m_sharesPage = nullptr;
+    FileListService *m_lists;
+    SearchPage *m_searchPage = nullptr;
+    BrowsePage *m_browsePage = nullptr;
     int m_friendsRow = -1;
     QList<QAction *> m_connectedActions; // enabled only while connected
     QMenu *m_connectMenu = nullptr;

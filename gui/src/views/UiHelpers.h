@@ -26,5 +26,8 @@ QFont monospaceFont();
 QString sentence(const QString &message);
 // A small filled circle, used as a status indicator.
 QIcon statusDot(const QColor &color, int size = 10);
+// The platform's icon for a file name's type (the file needn't exist).
+QIcon fileIcon(const QString &name);
+QIcon folderIcon();
 
 } // namespace Ui

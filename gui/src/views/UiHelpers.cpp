@@ -3,8 +3,15 @@
 
 #include "models/StatusIcon.h"
 
+#include <QDir>
+#include <QFileIconProvider>
+#include <QFileInfo>
 #include <QFontDatabase>
+#include <QHash>
 #include <QLabel>
+#include <QMimeDatabase>
+
+using namespace Qt::StringLiterals;
 
 namespace Ui {
 
@@ -53,6 +60,38 @@ QFont monospaceFont()
     font.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas"), font.family()});
 #endif
     return font;
+}
+
+namespace {
+QFileIconProvider &iconProvider()
+{
+    static QFileIconProvider provider;
+    return provider;
+}
+} // namespace
+
+QIcon fileIcon(const QString &name)
+{
+    static QHash<QString, QIcon> cache;
+    const QString suffix = QFileInfo(name).suffix().toLower();
+    if (auto it = cache.constFind(suffix); it != cache.cend())
+        return *it;
+    // The platform's icon for the file type; the file needn't exist.
+    QIcon icon = iconProvider().icon(QFileInfo(QDir::temp().filePath(u"relvia-icon."_s + suffix)));
+    if (icon.isNull()) {
+        const QMimeType mime = QMimeDatabase().mimeTypeForFile(name, QMimeDatabase::MatchExtension);
+        icon = QIcon::fromTheme(mime.iconName(), QIcon::fromTheme(mime.genericIconName()));
+    }
+    if (icon.isNull())
+        icon = iconProvider().icon(QAbstractFileIconProvider::File);
+    cache.insert(suffix, icon);
+    return icon;
+}
+
+QIcon folderIcon()
+{
+    static const QIcon icon = iconProvider().icon(QAbstractFileIconProvider::Folder);
+    return icon;
 }
 
 } // namespace Ui

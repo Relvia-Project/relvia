@@ -26,6 +26,9 @@ public:
     void addFriend();
     void showMyCode();
 
+Q_SIGNALS:
+    void browseRequested(const QString &friendId);
+
 private:
     void updateRequests();
     void updateEmptyState();
@@ -62,6 +65,7 @@ private:
     QAction *m_removeAction;
     QAction *m_blockAction;
     QAction *m_copyFingerprintAction;
+    QAction *m_browseAction;
     QPushButton *m_rename;
     QPushButton *m_remove;
     QPushButton *m_block;

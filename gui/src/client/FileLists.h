@@ -103,7 +103,7 @@ struct SearchResults
 {
     QList<SearchResult> results;
     int total = 0; // before the limit
-    int totalFiles = 0;
+    int totalFiles = 0; // matching files, counting every copy
     double elapsedMs = 0;
 
     static SearchResults fromJson(const QJsonObject &o);

@@ -99,6 +99,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     hdr->setStretchLastSection(false);
     hdr->setSectionResizeMode(FriendsModel::StatusColumn, QHeaderView::Stretch);
     hdr->resizeSection(FriendsModel::NameColumn, 170);
+    hdr->resizeSection(FriendsModel::SharedColumn, 140);
     hdr->resizeSection(FriendsModel::LatencyColumn, 65);
     hdr->resizeSection(FriendsModel::AddressColumn, 150);
     hdr->resizeSection(FriendsModel::FingerprintColumn, 170);
@@ -114,6 +115,12 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_blockAction = new QAction(tr("&Block…"), this);
     m_copyFingerprintAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy),
                                           tr("&Copy Fingerprint"), this);
+    m_browseAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::FolderOpen), tr("&Browse Files"), this);
+    connect(m_browseAction, &QAction::triggered, this, [this] {
+        if (const QString id = currentId(); !id.isEmpty())
+            Q_EMIT browseRequested(id);
+    });
+    connect(m_view, &QTreeView::doubleClicked, m_browseAction, &QAction::trigger);
     m_view->addAction(m_renameAction);
     m_view->addAction(m_removeAction);
     connect(m_renameAction, &QAction::triggered, this, &FriendsPage::renameSelected);
@@ -127,6 +134,9 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
         if (!m_view->indexAt(pos).isValid())
             return;
         QMenu menu(this);
+        menu.addAction(m_browseAction);
+        menu.setDefaultAction(m_browseAction);
+        menu.addSeparator();
         menu.addAction(m_renameAction);
         menu.addAction(m_copyFingerprintAction);
         menu.addSeparator();
@@ -155,7 +165,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     emptyButtons->addWidget(emptyCode);
     emptyButtons->addStretch();
     auto *emptyLayout = new QVBoxLayout(m_empty);
-    emptyLayout->addStretch();
+    emptyLayout->addStretch(1);
     emptyLayout->addWidget(emptyTitle, 0, Qt::AlignHCenter);
     emptyLayout->addWidget(emptyText, 0, Qt::AlignHCenter);
     emptyLayout->addSpacing(8);
@@ -258,7 +268,7 @@ void FriendsPage::updateRequests()
 void FriendsPage::updateActions()
 {
     const bool hasFriend = !currentId().isEmpty();
-    for (QAction *a : {m_renameAction, m_removeAction, m_blockAction, m_copyFingerprintAction})
+    for (QAction *a : {m_browseAction, m_renameAction, m_removeAction, m_blockAction, m_copyFingerprintAction})
         a->setEnabled(hasFriend);
     m_rename->setEnabled(hasFriend);
     m_remove->setEnabled(hasFriend);

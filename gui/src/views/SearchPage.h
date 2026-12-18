@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "client/FileLists.h"
+
+#include <QWidget>
+
+class FileListService;
+class FriendsService;
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QSortFilterProxyModel;
+class QStackedWidget;
+class QTimer;
+class QTreeView;
+class SearchModel;
+
+// The Search page: searches every friend's file list as you type, with
+// identical files grouped into one result.
+class SearchPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    SearchPage(FriendsService *friends, FileListService *lists, QWidget *parent = nullptr);
+
+    // Puts the cursor in the search field.
+    void focusSearch();
+    void setQuery(const QString &text);
+
+Q_SIGNALS:
+    void showInBrowse(const QString &friendId, qint64 shareId, const QString &path,
+                      const QString &name);
+
+private:
+    SearchParams currentParams() const;
+    void scheduleSearch(int delayMs);
+    void runSearch();
+    void showResults(const SearchResults &results, const SearchParams &params);
+    void showMessage(const QString &title, const QString &text = {});
+    void rebuildFriendFilter();
+    void onListChanged();
+    void showSelectedInBrowse();
+    void copyNames();
+    void copyHashes();
+
+    FriendsService *m_friends;
+    FileListService *m_lists;
+    SearchModel *m_model;
+    QSortFilterProxyModel *m_proxy;
+
+    QLineEdit *m_query;
+    QComboBox *m_kind;
+    QComboBox *m_size;
+    QComboBox *m_friendFilter;
+    QCheckBox *m_onlineOnly;
+    QStackedWidget *m_stack;
+    QTreeView *m_view;
+    QWidget *m_messagePage;
+    QLabel *m_messageTitle;
+    QLabel *m_messageText;
+    QLabel *m_status;
+    QTimer *m_debounce;
+
+    SearchParams m_shown; // what the results on screen are for
+    int m_request = 0;
+};

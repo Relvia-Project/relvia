@@ -1,0 +1,782 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/BrowsePage.h"
+
+#include "client/FriendsService.h"
+#include "views/UiHelpers.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLocale>
+#include <QMenu>
+#include <QSettings>
+#include <QSortFilterProxyModel>
+#include <QScopedValueRollback>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QStandardItemModel>
+#include <QToolButton>
+#include <QTreeView>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr int NotFoundCode = -32011;
+
+// Folder tree roles.
+enum TreeRole {
+    TreeSortRole = Qt::UserRole + 1,
+    ShareRole,
+    PathRole,
+    LoadedRole, // children reflect the folder's listing
+    DummyRole,  // placeholder child so an unloaded folder shows an arrow
+};
+
+// Content list roles.
+enum ContentRole {
+    ContentSortRole = Qt::UserRole + 1,
+    IsFolderRole,
+    NameRole,
+    HashRole,
+    FolderShareRole,
+};
+
+enum ContentColumn { NameColumn, SizeColumn, TypeColumn, ModifiedColumn, ContentColumnCount };
+
+QString joinPath(const QString &dir, const QString &name)
+{
+    return dir.isEmpty() ? name : dir + u'/' + name;
+}
+
+QString sizeText(qint64 bytes)
+{
+    return QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeIecFormat);
+}
+
+QString filesText(qint64 n)
+{
+    return n == 1 ? BrowsePage::tr("1 file") : BrowsePage::tr("%1 files").arg(QLocale().toString(n));
+}
+
+// Folders sort before files by name; a leading 0/1 keeps them apart.
+QString nameKey(bool folder, const QString &name)
+{
+    return (folder ? u"0"_s : u"1"_s) + name.toCaseFolded();
+}
+
+QStandardItem *dummyItem()
+{
+    auto *dummy = new QStandardItem;
+    dummy->setData(true, DummyRole);
+    dummy->setFlags(Qt::NoItemFlags);
+    return dummy;
+}
+
+bool isDummy(const QStandardItem *item)
+{
+    return item && item->data(DummyRole).toBool();
+}
+
+} // namespace
+
+BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, QWidget *parent)
+    : QWidget(parent)
+    , m_friends(friends)
+    , m_lists(lists)
+    , m_friendCombo(new QComboBox(this))
+    , m_status(new QLabel(this))
+    , m_up(new QToolButton(this))
+    , m_breadcrumb(new QLabel(this))
+    , m_tree(new QTreeView(this))
+    , m_treeModel(new QStandardItemModel(this))
+    , m_contentStack(new QStackedWidget(this))
+    , m_view(new QTreeView(this))
+    , m_model(new QStandardItemModel(0, ContentColumnCount, this))
+    , m_proxy(new QSortFilterProxyModel(this))
+    , m_messagePage(new QWidget(this))
+    , m_messageTitle(new QLabel(this))
+    , m_messageText(new QLabel(this))
+{
+    auto *heading = new QLabel(tr("Browse"), this);
+    Ui::makeHeading(heading);
+
+    m_friendCombo->setMinimumContentsLength(18);
+    m_friendCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_friendCombo->setAccessibleName(tr("Friend"));
+    m_friendCombo->setIconSize(QSize(10, 10));
+    connect(m_friendCombo, &QComboBox::activated, this, &BrowsePage::onFriendChosen);
+    auto *friendLabel = new QLabel(tr("&Friend:"), this);
+    friendLabel->setBuddy(m_friendCombo);
+    Ui::makeSecondary(m_status);
+    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    auto *top = new QHBoxLayout;
+    top->addWidget(friendLabel);
+    top->addWidget(m_friendCombo);
+    top->addSpacing(8);
+    top->addWidget(m_status, 1);
+
+    // Path bar.
+    m_up->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::GoUp));
+    m_up->setToolTip(tr("Up one folder (Alt+Up)"));
+    m_up->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
+    m_up->setAutoRaise(true);
+    connect(m_up, &QToolButton::clicked, this, &BrowsePage::goUp);
+    m_breadcrumb->setTextFormat(Qt::RichText);
+    m_breadcrumb->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    m_breadcrumb->setAccessibleName(tr("Current folder"));
+    connect(m_breadcrumb, &QLabel::linkActivated, this, [this](const QString &link) {
+        // "share:<id>/<path>"; the path is everything after the first '/'.
+        const QString rest = link.mid(6);
+        const qsizetype slash = rest.indexOf(u'/');
+        navigate({rest.left(slash).toLongLong(), slash < 0 ? QString() : rest.mid(slash + 1)});
+    });
+    auto *pathBar = new QHBoxLayout;
+    pathBar->setSpacing(4);
+    pathBar->addWidget(m_up);
+    pathBar->addWidget(m_breadcrumb, 1);
+
+    // Folder tree.
+    m_treeModel->setSortRole(TreeSortRole);
+    m_tree->setModel(m_treeModel);
+    m_tree->setHeaderHidden(true);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setAccessibleName(tr("Folders"));
+    connect(m_tree, &QTreeView::expanded, this, &BrowsePage::onTreeExpanded);
+    connect(m_tree->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            &BrowsePage::onTreeSelected);
+
+    // Folder contents.
+    m_model->setHorizontalHeaderLabels({tr("Name"), tr("Size"), tr("Type"), tr("Modified")});
+    m_model->setSortRole(ContentSortRole);
+    m_proxy->setSourceModel(m_model);
+    m_proxy->setSortRole(ContentSortRole);
+    m_view->setModel(m_proxy);
+    m_view->setRootIsDecorated(false);
+    m_view->setUniformRowHeights(true);
+    m_view->setAllColumnsShowFocus(true);
+    m_view->setSortingEnabled(true);
+    m_view->sortByColumn(NameColumn, Qt::AscendingOrder);
+    m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_view->setAccessibleName(tr("Folder contents"));
+    QHeaderView *hdr = m_view->header();
+    hdr->setStretchLastSection(false);
+    hdr->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
+    hdr->resizeSection(SizeColumn, 90);
+    hdr->resizeSection(TypeColumn, 100);
+    hdr->resizeSection(ModifiedColumn, 140);
+    connect(m_view, &QTreeView::activated, this, &BrowsePage::openIndex);
+
+    auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
+    copyName->setShortcut(QKeySequence::Copy);
+    copyName->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_view->addAction(copyName);
+    connect(copyName, &QAction::triggered, this, &BrowsePage::copyNames);
+    auto *copyHash = new QAction(tr("Copy &Hash"), this);
+    connect(copyHash, &QAction::triggered, this, &BrowsePage::copyHashes);
+    connect(m_view, &QTreeView::customContextMenuRequested, this,
+            [this, copyName, copyHash](const QPoint &pos) {
+                const QModelIndex index = m_view->indexAt(pos);
+                if (!index.isValid())
+                    return;
+                QMenu menu(this);
+                const bool folder = index.siblingAtColumn(NameColumn).data(IsFolderRole).toBool();
+                if (folder) {
+                    QAction *open = menu.addAction(tr("&Open"), this, [this, index] { openIndex(index); });
+                    menu.setDefaultAction(open);
+                    menu.addSeparator();
+                }
+                menu.addAction(copyName);
+                copyHash->setEnabled(std::ranges::any_of(
+                    m_view->selectionModel()->selectedRows(NameColumn),
+                    [](const QModelIndex &i) { return !i.data(IsFolderRole).toBool(); }));
+                menu.addAction(copyHash);
+                menu.exec(m_view->viewport()->mapToGlobal(pos));
+            });
+
+    // Message page (no friends, nothing shared, errors).
+    Ui::makeHeading(m_messageTitle, 1.2);
+    Ui::makeSecondary(m_messageText);
+    m_messageText->setAlignment(Qt::AlignCenter);
+    m_messageText->setWordWrap(true);
+    auto *messageLayout = new QVBoxLayout(m_messagePage);
+    messageLayout->addStretch(1);
+    messageLayout->addWidget(m_messageTitle, 0, Qt::AlignHCenter);
+    messageLayout->addWidget(m_messageText, 0, Qt::AlignHCenter);
+    messageLayout->addStretch(2);
+    m_contentStack->addWidget(m_view);
+    m_contentStack->addWidget(m_messagePage);
+
+    auto *splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->addWidget(m_tree);
+    splitter->addWidget(m_contentStack);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({220, 600});
+    splitter->setCollapsible(1, false);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(heading);
+    layout->addLayout(top);
+    layout->addLayout(pathBar);
+    layout->addWidget(splitter, 1);
+
+    connect(m_friends, &FriendsService::friendsReset, this, &BrowsePage::rebuildFriends);
+    connect(m_friends, &FriendsService::loadedChanged, this, &BrowsePage::rebuildFriends);
+    connect(m_friends, &FriendsService::friendUpdated, this, [this](int index) {
+        updateFriendNames();
+        if (index >= 0 && index < m_friends->friends().size()
+            && m_friends->friends().at(index).id == m_friendId)
+            updateStatus();
+    });
+    connect(m_lists, &FileListService::listChanged, this, &BrowsePage::onListChanged);
+    connect(m_lists, &FileListService::connectedChanged, this, [this](bool connected) {
+        if (connected && !m_friendId.isEmpty())
+            setFriend(m_friendId); // reload after a reconnect
+    });
+    rebuildFriends();
+}
+
+// --- Friends ----------------------------------------------------------------
+
+void BrowsePage::rebuildFriends()
+{
+    QList<const Friend *> list;
+    for (const Friend &f : m_friends->friends())
+        list.append(&f);
+    std::ranges::sort(list, [](const Friend *a, const Friend *b) {
+        return QString::localeAwareCompare(a->displayName(), b->displayName()) < 0;
+    });
+    const QSignalBlocker block(m_friendCombo);
+    m_friendCombo->clear();
+    for (const Friend *f : list)
+        m_friendCombo->addItem(f->displayName(), f->id);
+    m_friendCombo->setEnabled(!list.isEmpty());
+
+    QString want = m_friendId;
+    if (want.isEmpty() || m_friendCombo->findData(want) < 0)
+        want = QSettings().value("browse/friend").toString();
+    int row = m_friendCombo->findData(want);
+    if (row < 0 && m_friendCombo->count() > 0)
+        row = 0;
+    m_friendCombo->setCurrentIndex(row);
+    updateFriendNames();
+    const QString id = row >= 0 ? m_friendCombo->itemData(row).toString() : QString();
+    if (id != m_friendId || !m_haveListing)
+        setFriend(id);
+    else
+        updateStatus();
+}
+
+void BrowsePage::updateFriendNames()
+{
+    for (int i = 0; i < m_friendCombo->count(); ++i) {
+        const Friend *f = m_friends->findFriend(m_friendCombo->itemData(i).toString());
+        if (!f)
+            continue;
+        m_friendCombo->setItemText(i, f->displayName());
+        m_friendCombo->setItemIcon(
+            i, Ui::statusDot(f->isOnline() ? QColor(0x2e, 0x9d, 0x4e)
+                                           : palette().color(QPalette::PlaceholderText)));
+    }
+}
+
+void BrowsePage::onFriendChosen()
+{
+    const QString id = m_friendCombo->currentData().toString();
+    QSettings().setValue("browse/friend", id);
+    if (id != m_friendId)
+        setFriend(id);
+}
+
+void BrowsePage::showFriend(const QString &friendId)
+{
+    showLocation(friendId, 0, {});
+}
+
+void BrowsePage::showLocation(const QString &friendId, qint64 shareId, const QString &path,
+                              const QString &select)
+{
+    const int row = m_friendCombo->findData(friendId);
+    if (row < 0)
+        return;
+    m_friendCombo->setCurrentIndex(row);
+    QSettings().setValue("browse/friend", friendId);
+    if (friendId != m_friendId)
+        setFriend(friendId);
+    navigate({shareId, path}, select);
+}
+
+void BrowsePage::setFriend(const QString &friendId)
+{
+    m_friendId = friendId;
+    m_treeModel->clear();
+    m_model->removeRows(0, m_model->rowCount());
+    m_haveListing = false;
+    m_place = {};
+    updateStatus();
+    if (friendId.isEmpty()) {
+        ++m_request;
+        updateBreadcrumb();
+        if (m_friends->isLoaded())
+            showMessage(tr("No friends yet"),
+                        tr("Add friends on the Friends page to browse the files they share with you."));
+        return;
+    }
+    loadRoots();
+    navigate({});
+}
+
+void BrowsePage::loadRoots()
+{
+    const QString friendId = m_friendId;
+    m_lists->browse(friendId, 0, {}, this, [this, friendId](const BrowseListing &l) {
+        if (friendId != m_friendId)
+            return;
+        fillTreeChildren(m_treeModel->invisibleRootItem(), l.folders);
+        selectInTree(m_place);
+    });
+}
+
+void BrowsePage::updateStatus()
+{
+    const Friend *f = m_friends->findFriend(m_friendId);
+    if (!f) {
+        m_status->clear();
+        return;
+    }
+    QStringList parts;
+    parts << (f->isOnline() ? tr("Online") : tr("Offline"));
+    if (f->listState == "error"_L1) {
+        parts << tr("Couldn't receive their file list: %1").arg(Ui::sentence(f->listError));
+    } else if (f->listState == "syncing"_L1 && f->sharedFiles == 0) {
+        parts << tr("Receiving their file list…");
+    } else if (f->listState == "none"_L1 || f->listState.isEmpty()) {
+        parts << (f->isOnline() ? tr("Receiving their file list…")
+                                : tr("Their file list arrives the next time they're online"));
+    } else {
+        parts << tr("%1, %2").arg(filesText(f->sharedFiles), sizeText(f->sharedBytes));
+        if (f->listState == "syncing"_L1)
+            parts << tr("updating…");
+        else if (!f->isOnline() && f->listSyncedAt.isValid())
+            parts << tr("list from %1")
+                         .arg(QLocale().toString(f->listSyncedAt.toLocalTime(), QLocale::ShortFormat));
+    }
+    m_status->setText(parts.join(u"  ·  "_s));
+}
+
+// --- Navigation -------------------------------------------------------------
+
+void BrowsePage::navigate(const Place &place, const QString &select)
+{
+    if (m_friendId.isEmpty())
+        return;
+    m_place = place;
+    updateBreadcrumb();
+    selectInTree(place);
+    load(place, select);
+}
+
+void BrowsePage::load(const Place &place, const QString &select)
+{
+    const int request = ++m_request;
+    const QString friendId = m_friendId;
+    m_lists->browse(
+        friendId, place.shareId, place.path, this,
+        [this, request, select](const BrowseListing &l) {
+            if (request == m_request)
+                showListing(l, select);
+        },
+        [this, request, place](const RpcError &e) {
+            if (request != m_request)
+                return;
+            if (e.code == NotFoundCode && place.shareId != 0) {
+                // Gone since: show the nearest folder that still exists.
+                const qsizetype slash = place.path.lastIndexOf(u'/');
+                const Place parent = place.path.isEmpty()
+                                         ? Place{}
+                                         : Place{place.shareId, slash < 0 ? QString() : place.path.left(slash)};
+                const QScopedValueRollback guard(m_syncingTree, true);
+                if (QStandardItem *item = treeItem(place, false))
+                    (item->parent() ? item->parent() : m_treeModel->invisibleRootItem())->removeRow(item->row());
+                navigate(parent);
+                return;
+            }
+            showMessage(tr("Couldn't open the folder"), Ui::sentence(e.message));
+        });
+}
+
+void BrowsePage::showListing(const BrowseListing &l, const QString &select)
+{
+    m_listing = l;
+    m_haveListing = true;
+    updateBreadcrumb();
+
+    // Remember the selection and scroll position across a refresh.
+    QStringList selected;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows(NameColumn))
+        selected << i.data(NameRole).toString();
+    const QString current = m_view->currentIndex().siblingAtColumn(NameColumn).data(NameRole).toString();
+    if (!select.isEmpty())
+        selected = {select};
+
+    m_model->removeRows(0, m_model->rowCount());
+    for (const BrowseFolder &f : l.folders) {
+        auto *name = new QStandardItem(Ui::folderIcon(), f.name);
+        name->setData(nameKey(true, f.name), ContentSortRole);
+        name->setData(true, IsFolderRole);
+        name->setData(f.name, NameRole);
+        name->setData(f.shareId, FolderShareRole);
+        name->setToolTip(filesText(f.files));
+        auto *size = new QStandardItem(sizeText(f.bytes));
+        size->setData(f.bytes, ContentSortRole);
+        size->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        size->setToolTip(filesText(f.files));
+        auto *type = new QStandardItem(l.shareId == 0 ? tr("Shared folder") : tr("Folder"));
+        type->setData(u"0"_s, ContentSortRole);
+        auto *modified = new QStandardItem;
+        modified->setData(QString(), ContentSortRole);
+        m_model->appendRow({name, size, type, modified});
+    }
+    for (const BrowseFile &f : l.files) {
+        auto *name = new QStandardItem(Ui::fileIcon(f.name), f.name);
+        name->setData(nameKey(false, f.name), ContentSortRole);
+        name->setData(false, IsFolderRole);
+        name->setData(f.name, NameRole);
+        name->setData(f.hash, HashRole);
+        auto *size = new QStandardItem(sizeText(f.size));
+        size->setData(f.size, ContentSortRole);
+        size->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        size->setToolTip(tr("%1 bytes").arg(QLocale().toString(f.size)));
+        auto *type = new QStandardItem(FileKinds::label(f.kind));
+        type->setData(u"1"_s + FileKinds::label(f.kind), ContentSortRole);
+        const QDateTime local = f.modTime.toLocalTime();
+        auto *modified = new QStandardItem(QLocale().toString(local, QLocale::ShortFormat));
+        modified->setData(local, ContentSortRole);
+        m_model->appendRow({name, size, type, modified});
+    }
+
+    QItemSelection sel;
+    QModelIndex currentIndex;
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        const QString name = m_model->item(row, NameColumn)->data(NameRole).toString();
+        const QModelIndex idx = m_proxy->mapFromSource(m_model->index(row, NameColumn));
+        if (selected.contains(name))
+            sel.select(idx, idx.siblingAtColumn(ContentColumnCount - 1));
+        if (name == (select.isEmpty() ? current : select))
+            currentIndex = idx;
+    }
+    if (currentIndex.isValid())
+        m_view->selectionModel()->setCurrentIndex(currentIndex, QItemSelectionModel::NoUpdate);
+    m_view->selectionModel()->select(sel, QItemSelectionModel::ClearAndSelect);
+    if (!select.isEmpty() && currentIndex.isValid()) {
+        m_view->scrollTo(currentIndex, QAbstractItemView::PositionAtCenter);
+        m_view->setFocus();
+    }
+
+    // Keep the tree in step with what this listing says.
+    QStandardItem *item = l.shareId == 0 ? m_treeModel->invisibleRootItem()
+                                         : treeItem({l.shareId, l.path}, true);
+    fillTreeChildren(item, l.folders);
+    selectInTree(m_place);
+
+    if (m_model->rowCount() > 0) {
+        m_contentStack->setCurrentWidget(m_view);
+        return;
+    }
+    const Friend *f = m_friends->findFriend(m_friendId);
+    const QString name = f ? f->displayName() : QString();
+    if (l.shareId != 0) {
+        showMessage(tr("This folder is empty"));
+    } else if (!f || f->listState == "none"_L1 || f->listState.isEmpty()
+               || (f->listState == "syncing"_L1 && f->sharedFiles == 0)) {
+        showMessage(tr("No file list yet"),
+                    f && f->isOnline() ? tr("Receiving %1's file list…").arg(name)
+                                       : tr("%1's file list arrives the next time you're both online.").arg(name));
+    } else if (f->listState == "error"_L1) {
+        showMessage(tr("No file list"), tr("Couldn't receive %1's file list: %2")
+                                            .arg(name, Ui::sentence(f->listError)));
+    } else {
+        showMessage(tr("Nothing shared"), tr("%1 doesn't share any folders with you.").arg(name));
+    }
+}
+
+void BrowsePage::showMessage(const QString &title, const QString &text)
+{
+    m_messageTitle->setText(title);
+    m_messageText->setText(text);
+    m_messageText->setVisible(!text.isEmpty());
+    Ui::fixWrappedLabelWidth(m_messageText, 380);
+    m_contentStack->setCurrentWidget(m_messagePage);
+}
+
+void BrowsePage::updateBreadcrumb()
+{
+    m_up->setEnabled(!m_friendId.isEmpty() && m_place.shareId != 0);
+    const Friend *f = m_friends->findFriend(m_friendId);
+    if (!f) {
+        m_breadcrumb->clear();
+        return;
+    }
+    auto link = [](qint64 share, const QString &path, const QString &text) {
+        return u"<a href=\"share:%1/%2\">%3</a>"_s.arg(share).arg(path.toHtmlEscaped(), text.toHtmlEscaped());
+    };
+    QStringList crumbs;
+    const QString friendName = f->displayName();
+    const bool atTop = m_place.shareId == 0;
+    crumbs << (atTop ? u"<b>%1</b>"_s.arg(friendName.toHtmlEscaped()) : link(0, {}, friendName));
+    if (!atTop) {
+        QString shareName = m_listing.shareId == m_place.shareId ? m_listing.shareName : QString();
+        if (shareName.isEmpty())
+            if (QStandardItem *item = treeItem({m_place.shareId, {}}, false))
+                shareName = item->text();
+        const QStringList parts = m_place.path.isEmpty() ? QStringList() : m_place.path.split(u'/');
+        crumbs << (parts.isEmpty() ? u"<b>%1</b>"_s.arg(shareName.toHtmlEscaped())
+                                   : link(m_place.shareId, {}, shareName));
+        QString path;
+        for (qsizetype i = 0; i < parts.size(); ++i) {
+            path = joinPath(path, parts[i]);
+            crumbs << (i + 1 == parts.size() ? u"<b>%1</b>"_s.arg(parts[i].toHtmlEscaped())
+                                             : link(m_place.shareId, path, parts[i]));
+        }
+    }
+    m_breadcrumb->setText(crumbs.join(u"  ›  "_s));
+}
+
+void BrowsePage::goUp()
+{
+    if (m_place.shareId == 0)
+        return;
+    if (m_place.path.isEmpty()) {
+        navigate({}, m_listing.shareName);
+        return;
+    }
+    const QString from = m_place.path.section(u'/', -1);
+    const qsizetype slash = m_place.path.lastIndexOf(u'/');
+    navigate({m_place.shareId, slash < 0 ? QString() : m_place.path.left(slash)}, from);
+}
+
+void BrowsePage::openIndex(const QModelIndex &proxyIndex)
+{
+    const QModelIndex name = proxyIndex.siblingAtColumn(NameColumn);
+    if (!name.data(IsFolderRole).toBool())
+        return; // downloads come later
+    if (m_place.shareId == 0)
+        navigate({name.data(FolderShareRole).toLongLong(), {}});
+    else
+        navigate({m_place.shareId, joinPath(m_place.path, name.data(NameRole).toString())});
+}
+
+void BrowsePage::onListChanged(const QString &friendId)
+{
+    if (friendId != m_friendId)
+        return;
+    updateStatus();
+    // Expanded folders reload when next expanded; the open one reloads now.
+    std::function<void(QStandardItem *)> markStale = [&](QStandardItem *item) {
+        for (int i = 0; i < item->rowCount(); ++i) {
+            QStandardItem *child = item->child(i);
+            if (isDummy(child))
+                continue;
+            child->setData(false, LoadedRole);
+            markStale(child);
+        }
+    };
+    markStale(m_treeModel->invisibleRootItem());
+    if (m_place.shareId != 0)
+        loadRoots(); // so removed shares disappear
+    load(m_place, {});
+}
+
+// --- Folder tree ------------------------------------------------------------
+
+BrowsePage::Place BrowsePage::placeOf(const QStandardItem *item)
+{
+    return {item->data(ShareRole).toLongLong(), item->data(PathRole).toString()};
+}
+
+QStandardItem *BrowsePage::treeItem(const Place &place, bool create)
+{
+    if (place.shareId == 0)
+        return nullptr;
+    QStandardItem *root = m_treeModel->invisibleRootItem();
+    QStandardItem *item = nullptr;
+    for (int i = 0; i < root->rowCount(); ++i) {
+        if (root->child(i)->data(ShareRole).toLongLong() == place.shareId) {
+            item = root->child(i);
+            break;
+        }
+    }
+    if (!item) {
+        if (!create)
+            return nullptr;
+        const QString name = m_listing.shareId == place.shareId ? m_listing.shareName : QString();
+        item = new QStandardItem(Ui::folderIcon(), name);
+        item->setData(name.toCaseFolded(), TreeSortRole);
+        item->setData(place.shareId, ShareRole);
+        item->setData(QString(), PathRole);
+        item->setData(false, LoadedRole);
+        root->appendRow(item);
+        root->sortChildren(0);
+    }
+    if (place.path.isEmpty())
+        return item;
+    QString path;
+    for (const QString &part : place.path.split(u'/')) {
+        path = joinPath(path, part);
+        QStandardItem *next = nullptr;
+        for (int i = 0; i < item->rowCount(); ++i) {
+            QStandardItem *child = item->child(i);
+            if (!isDummy(child) && child->text() == part) {
+                next = child;
+                break;
+            }
+        }
+        if (!next) {
+            if (!create)
+                return nullptr;
+            for (int i = item->rowCount() - 1; i >= 0; --i)
+                if (isDummy(item->child(i)))
+                    item->removeRow(i);
+            next = new QStandardItem(Ui::folderIcon(), part);
+            next->setData(part.toCaseFolded(), TreeSortRole);
+            next->setData(place.shareId, ShareRole);
+            next->setData(path, PathRole);
+            next->setData(false, LoadedRole);
+            item->appendRow(next);
+            item->sortChildren(0);
+        }
+        item = next;
+    }
+    return item;
+}
+
+void BrowsePage::fillTreeChildren(QStandardItem *item, const QList<BrowseFolder> &folders)
+{
+    if (!item)
+        return;
+    const QScopedValueRollback guard(m_syncingTree, true);
+    const bool top = item == m_treeModel->invisibleRootItem();
+    const Place parent = top ? Place{} : placeOf(item);
+    auto keyOf = [top](const QStandardItem *child) {
+        return top ? QString::number(child->data(ShareRole).toLongLong()) : child->text();
+    };
+    auto keyOfFolder = [top](const BrowseFolder &f) { return top ? QString::number(f.shareId) : f.name; };
+
+    QHash<QString, const BrowseFolder *> wanted;
+    for (const BrowseFolder &f : folders)
+        wanted.insert(keyOfFolder(f), &f);
+    for (int i = item->rowCount() - 1; i >= 0; --i) {
+        QStandardItem *child = item->child(i);
+        if (isDummy(child) || !wanted.contains(keyOf(child)))
+            item->removeRow(i);
+    }
+    QHash<QString, QStandardItem *> have;
+    for (int i = 0; i < item->rowCount(); ++i)
+        have.insert(keyOf(item->child(i)), item->child(i));
+    for (const BrowseFolder &f : folders) {
+        QStandardItem *child = have.value(keyOfFolder(f));
+        if (!child) {
+            child = new QStandardItem(Ui::folderIcon(), f.name);
+            child->setData(top ? f.shareId : parent.shareId, ShareRole);
+            child->setData(top ? QString() : joinPath(parent.path, f.name), PathRole);
+            child->setData(false, LoadedRole);
+            item->appendRow(child);
+        }
+        child->setText(f.name);
+        child->setData(f.name.toCaseFolded(), TreeSortRole);
+        child->setToolTip(tr("%1, %2").arg(filesText(f.files), sizeText(f.bytes)));
+        if (!f.hasFolders) {
+            if (child->rowCount() > 0)
+                child->removeRows(0, child->rowCount());
+            child->setData(true, LoadedRole);
+        } else if (child->rowCount() == 0) {
+            child->appendRow(dummyItem());
+        }
+    }
+    item->sortChildren(0);
+    if (!top)
+        item->setData(true, LoadedRole);
+}
+
+void BrowsePage::onTreeExpanded(const QModelIndex &index)
+{
+    QStandardItem *item = m_treeModel->itemFromIndex(index);
+    if (!item || item->data(LoadedRole).toBool())
+        return;
+    const Place place = placeOf(item);
+    const QString friendId = m_friendId;
+    m_lists->browse(
+        friendId, place.shareId, place.path, this,
+        [this, friendId, place](const BrowseListing &l) {
+            if (friendId == m_friendId)
+                fillTreeChildren(treeItem(place, false), l.folders);
+        },
+        [this, friendId, place](const RpcError &) {
+            if (friendId != m_friendId)
+                return;
+            if (QStandardItem *it = treeItem(place, false)) {
+                for (int i = it->rowCount() - 1; i >= 0; --i)
+                    if (isDummy(it->child(i)))
+                        it->removeRow(i);
+            }
+        });
+}
+
+void BrowsePage::onTreeSelected()
+{
+    if (m_syncingTree)
+        return;
+    QStandardItem *item = m_treeModel->itemFromIndex(m_tree->currentIndex());
+    if (!item || isDummy(item))
+        return;
+    const Place place = placeOf(item);
+    if (place != m_place)
+        navigate(place);
+}
+
+void BrowsePage::selectInTree(const Place &place)
+{
+    const QScopedValueRollback guard(m_syncingTree, true);
+    QStandardItem *item = treeItem(place, false);
+    if (item) {
+        for (QStandardItem *p = item->parent(); p; p = p->parent())
+            m_tree->expand(p->index());
+        m_tree->setCurrentIndex(item->index());
+        m_tree->scrollTo(item->index());
+    } else {
+        m_tree->setCurrentIndex({});
+        m_tree->clearSelection();
+    }
+}
+
+// --- Copy -------------------------------------------------------------------
+
+void BrowsePage::copyNames()
+{
+    QStringList names;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows(NameColumn))
+        names << i.data(NameRole).toString();
+    if (!names.isEmpty())
+        QApplication::clipboard()->setText(names.join(u'\n'));
+}
+
+void BrowsePage::copyHashes()
+{
+    QStringList hashes;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows(NameColumn))
+        if (!i.data(IsFolderRole).toBool())
+            hashes << i.data(HashRole).toString();
+    if (!hashes.isEmpty())
+        QApplication::clipboard()->setText(hashes.join(u'\n'));
+}

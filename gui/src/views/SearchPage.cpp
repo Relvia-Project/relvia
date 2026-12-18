@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/SearchPage.h"
+
+#include "client/FriendsService.h"
+#include "models/SearchModel.h"
+#include "views/UiHelpers.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMenu>
+#include <QScrollBar>
+#include <QSortFilterProxyModel>
+#include <QStackedWidget>
+#include <QTimer>
+#include <QTreeView>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr int TypingDelayMs = 250;
+constexpr int RefreshDelayMs = 1500; // after a friend's list changes
+
+struct SizeRange
+{
+    qint64 min, max;
+};
+
+constexpr qint64 MiB = 1024 * 1024;
+constexpr qint64 GiB = 1024 * MiB;
+constexpr SizeRange sizeRanges[] = {
+    {0, 0}, {0, 10 * MiB}, {10 * MiB, 100 * MiB}, {100 * MiB, GiB}, {GiB, 10 * GiB}, {10 * GiB, 0},
+};
+
+QString sizeLabel(const SizeRange &r)
+{
+    auto fmt = [](qint64 b) { return QLocale().formattedDataSize(b, 0, QLocale::DataSizeIecFormat); };
+    if (r.min == 0 && r.max == 0)
+        return SearchPage::tr("Any size");
+    if (r.min == 0)
+        return SearchPage::tr("Under %1").arg(fmt(r.max));
+    if (r.max == 0)
+        return SearchPage::tr("Over %1").arg(fmt(r.min));
+    return SearchPage::tr("%1 – %2").arg(fmt(r.min), fmt(r.max));
+}
+
+} // namespace
+
+SearchPage::SearchPage(FriendsService *friends, FileListService *lists, QWidget *parent)
+    : QWidget(parent)
+    , m_friends(friends)
+    , m_lists(lists)
+    , m_model(new SearchModel(friends, this))
+    , m_proxy(new QSortFilterProxyModel(this))
+    , m_query(new QLineEdit(this))
+    , m_kind(new QComboBox(this))
+    , m_size(new QComboBox(this))
+    , m_friendFilter(new QComboBox(this))
+    , m_onlineOnly(new QCheckBox(tr("&Online only"), this))
+    , m_stack(new QStackedWidget(this))
+    , m_view(new QTreeView(this))
+    , m_messagePage(new QWidget(this))
+    , m_messageTitle(new QLabel(this))
+    , m_messageText(new QLabel(this))
+    , m_status(new QLabel(this))
+    , m_debounce(new QTimer(this))
+{
+    auto *heading = new QLabel(tr("Search"), this);
+    Ui::makeHeading(heading);
+
+    m_query->setPlaceholderText(tr("Search your friends' files"));
+    m_query->setClearButtonEnabled(true);
+    m_query->addAction(QIcon::fromTheme(QIcon::ThemeIcon::SystemSearch), QLineEdit::LeadingPosition);
+    m_query->setAccessibleName(tr("Search"));
+    connect(m_query, &QLineEdit::textChanged, this, [this] { scheduleSearch(TypingDelayMs); });
+    connect(m_query, &QLineEdit::returnPressed, this, [this] { scheduleSearch(0); });
+
+    m_kind->addItem(tr("All types"));
+    for (const QString &k : FileKinds::all())
+        m_kind->addItem(FileKinds::label(k), k);
+    m_kind->setAccessibleName(tr("File type"));
+    for (const SizeRange &r : sizeRanges)
+        m_size->addItem(sizeLabel(r));
+    m_size->setAccessibleName(tr("Size"));
+    m_friendFilter->setAccessibleName(tr("Friend"));
+    m_friendFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_onlineOnly->setToolTip(tr("Only show files a friend who is online now has"));
+    for (QComboBox *c : {m_kind, m_size, m_friendFilter})
+        connect(c, &QComboBox::currentIndexChanged, this, [this] { scheduleSearch(0); });
+    connect(m_onlineOnly, &QCheckBox::toggled, this, [this] { scheduleSearch(0); });
+
+    auto *filters = new QHBoxLayout;
+    filters->addWidget(m_query, 1);
+    filters->addWidget(m_kind);
+    filters->addWidget(m_size);
+    filters->addWidget(m_friendFilter);
+    filters->addWidget(m_onlineOnly);
+
+    // Results. Without a sort column the proxy keeps the daemon's order,
+    // which is by relevance; clicking a header a third time returns to it.
+    m_model->setFileIconProvider([](const QString &name) { return Ui::fileIcon(name); });
+    m_proxy->setSourceModel(m_model);
+    m_proxy->setSortRole(SearchModel::SortRole);
+    m_proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
+    m_view->setModel(m_proxy);
+    m_view->setUniformRowHeights(true);
+    m_view->setAllColumnsShowFocus(true);
+    m_view->setSortingEnabled(true);
+    m_view->header()->setSortIndicatorClearable(true);
+    m_view->header()->setSortIndicator(-1, Qt::AscendingOrder);
+    m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_view->setAccessibleName(tr("Search results"));
+    QHeaderView *hdr = m_view->header();
+    hdr->setStretchLastSection(false);
+    hdr->setSectionResizeMode(SearchModel::NameColumn, QHeaderView::Stretch);
+    hdr->resizeSection(SearchModel::SizeColumn, 85);
+    hdr->resizeSection(SearchModel::TypeColumn, 85);
+    hdr->resizeSection(SearchModel::SourcesColumn, 150);
+    hdr->resizeSection(SearchModel::FolderColumn, 220);
+    connect(m_view, &QTreeView::doubleClicked, this, [this](const QModelIndex &index) {
+        // Copies open their folder; a result with copies expands instead.
+        if (!index.data(SearchModel::IsResultRole).toBool() || !m_proxy->hasChildren(index.siblingAtColumn(0)))
+            showSelectedInBrowse();
+    });
+
+    auto *showAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::FolderOpen), tr("Show in &Browse"), this);
+    connect(showAction, &QAction::triggered, this, &SearchPage::showSelectedInBrowse);
+    auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
+    copyName->setShortcut(QKeySequence::Copy);
+    copyName->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_view->addAction(copyName);
+    connect(copyName, &QAction::triggered, this, &SearchPage::copyNames);
+    auto *copyHash = new QAction(tr("Copy &Hash"), this);
+    connect(copyHash, &QAction::triggered, this, &SearchPage::copyHashes);
+    connect(m_view, &QTreeView::customContextMenuRequested, this,
+            [this, showAction, copyName, copyHash](const QPoint &pos) {
+                if (!m_view->indexAt(pos).isValid())
+                    return;
+                QMenu menu(this);
+                menu.addAction(showAction);
+                menu.addSeparator();
+                menu.addAction(copyName);
+                menu.addAction(copyHash);
+                menu.exec(m_view->viewport()->mapToGlobal(pos));
+            });
+
+    Ui::makeHeading(m_messageTitle, 1.2);
+    Ui::makeSecondary(m_messageText);
+    m_messageText->setAlignment(Qt::AlignCenter);
+    m_messageText->setWordWrap(true);
+    auto *messageLayout = new QVBoxLayout(m_messagePage);
+    messageLayout->addStretch(1);
+    messageLayout->addWidget(m_messageTitle, 0, Qt::AlignHCenter);
+    messageLayout->addWidget(m_messageText, 0, Qt::AlignHCenter);
+    messageLayout->addStretch(2);
+    m_stack->addWidget(m_messagePage);
+    m_stack->addWidget(m_view);
+
+    Ui::makeSecondary(m_status);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(heading);
+    layout->addLayout(filters);
+    layout->addWidget(m_stack, 1);
+    layout->addWidget(m_status);
+
+    m_debounce->setSingleShot(true);
+    connect(m_debounce, &QTimer::timeout, this, &SearchPage::runSearch);
+    connect(m_lists, &FileListService::listChanged, this, &SearchPage::onListChanged);
+    connect(m_lists, &FileListService::connectedChanged, this, [this](bool connected) {
+        if (connected)
+            scheduleSearch(0);
+    });
+    connect(m_friends, &FriendsService::friendsReset, this, &SearchPage::rebuildFriendFilter);
+    connect(m_friends, &FriendsService::loadedChanged, this, &SearchPage::rebuildFriendFilter);
+    connect(m_friends, &FriendsService::friendUpdated, this, [this] {
+        rebuildFriendFilter();
+        m_view->viewport()->update(); // names and online state
+    });
+    rebuildFriendFilter();
+    runSearch();
+}
+
+void SearchPage::focusSearch()
+{
+    m_query->setFocus(Qt::ShortcutFocusReason);
+    m_query->selectAll();
+}
+
+void SearchPage::setQuery(const QString &text)
+{
+    m_query->setText(text);
+    scheduleSearch(0);
+}
+
+void SearchPage::rebuildFriendFilter()
+{
+    const QString current = m_friendFilter->currentData().toString();
+    QList<const Friend *> list;
+    for (const Friend &f : m_friends->friends())
+        list.append(&f);
+    std::ranges::sort(list, [](const Friend *a, const Friend *b) {
+        return QString::localeAwareCompare(a->displayName(), b->displayName()) < 0;
+    });
+    // Rebuild only when the list or a name changed, so an open popup stays.
+    QStringList want{tr("All friends")};
+    for (const Friend *f : list)
+        want << f->displayName();
+    QStringList have;
+    for (int i = 0; i < m_friendFilter->count(); ++i)
+        have << m_friendFilter->itemText(i);
+    if (want == have)
+        return;
+    const QSignalBlocker block(m_friendFilter);
+    m_friendFilter->clear();
+    m_friendFilter->addItem(tr("All friends"));
+    for (const Friend *f : list)
+        m_friendFilter->addItem(f->displayName(), f->id);
+    const int row = m_friendFilter->findData(current);
+    m_friendFilter->setCurrentIndex(row < 0 ? 0 : row);
+    if (!current.isEmpty() && row < 0)
+        scheduleSearch(0); // the chosen friend is gone
+}
+
+SearchParams SearchPage::currentParams() const
+{
+    SearchParams p;
+    p.text = m_query->text().simplified();
+    if (const QString kind = m_kind->currentData().toString(); !kind.isEmpty())
+        p.kinds = {kind};
+    const SizeRange r = sizeRanges[std::clamp(m_size->currentIndex(), 0, int(std::size(sizeRanges)) - 1)];
+    p.minSize = r.min;
+    p.maxSize = r.max;
+    if (const QString id = m_friendFilter->currentData().toString(); !id.isEmpty())
+        p.friends = {id};
+    p.onlineOnly = m_onlineOnly->isChecked();
+    return p;
+}
+
+void SearchPage::scheduleSearch(int delayMs)
+{
+    m_debounce->start(delayMs);
+}
+
+void SearchPage::runSearch()
+{
+    m_debounce->stop();
+    const SearchParams params = currentParams();
+    const int request = ++m_request;
+    if (params.text.isEmpty()) {
+        m_shown = params;
+        m_model->clear();
+        m_status->clear();
+        if (m_friends->isLoaded() && m_friends->friends().isEmpty())
+            showMessage(tr("Search your friends' files"),
+                        tr("Add friends on the Friends page, and their shared files show up here."));
+        else
+            showMessage(tr("Search your friends' files"),
+                        tr("Type part of a name. Small typos are fine, and files several friends "
+                           "have are shown once."));
+        return;
+    }
+    if (!m_lists->isConnected())
+        return;
+    m_lists->search(
+        params, this,
+        [this, request, params](const SearchResults &r) {
+            if (request == m_request)
+                showResults(r, params);
+        },
+        [this, request](const RpcError &e) {
+            if (request != m_request)
+                return;
+            m_model->clear();
+            m_status->clear();
+            showMessage(tr("Search failed"), Ui::sentence(e.message));
+        });
+}
+
+void SearchPage::showResults(const SearchResults &results, const SearchParams &params)
+{
+    // A refresh of the same search keeps the selection and scroll position.
+    const bool refresh = params == m_shown;
+    QStringList selected;
+    QString current;
+    int scroll = 0;
+    if (refresh) {
+        for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+            if (i.data(SearchModel::IsResultRole).toBool())
+                selected << i.data(SearchModel::HashRole).toString();
+        current = m_view->currentIndex().data(SearchModel::HashRole).toString();
+        scroll = m_view->verticalScrollBar()->value();
+    }
+    QStringList expanded;
+    for (int row = 0; refresh && row < m_proxy->rowCount(); ++row) {
+        const QModelIndex i = m_proxy->index(row, 0);
+        if (m_view->isExpanded(i))
+            expanded << i.data(SearchModel::HashRole).toString();
+    }
+
+    m_shown = params;
+    m_model->setResults(results);
+
+    for (const QString &hash : std::as_const(expanded))
+        m_view->expand(m_proxy->mapFromSource(m_model->indexOfHash(hash)));
+    QItemSelection sel;
+    for (const QString &hash : std::as_const(selected)) {
+        const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(hash));
+        if (i.isValid())
+            sel.select(i, i.siblingAtColumn(SearchModel::ColumnCount - 1));
+    }
+    if (!current.isEmpty())
+        if (const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(current)); i.isValid())
+            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
+    m_view->selectionModel()->select(sel, QItemSelectionModel::ClearAndSelect);
+    if (refresh)
+        m_view->verticalScrollBar()->setValue(scroll);
+    else
+        m_view->scrollToTop();
+
+    const QLocale loc;
+    if (results.results.isEmpty()) {
+        m_status->clear();
+        const bool filtered = !params.kinds.isEmpty() || params.minSize > 0 || params.maxSize > 0
+                              || !params.friends.isEmpty() || params.onlineOnly;
+        QString text = filtered ? tr("Try fewer filters, or check the spelling.")
+                                : tr("Check the spelling, or try fewer words.");
+        const bool anyList = std::ranges::any_of(m_friends->friends(), [](const Friend &f) {
+            return f.listState != "none"_L1 && !f.listState.isEmpty();
+        });
+        if (!anyList)
+            text = tr("None of your friends' file lists have arrived yet.");
+        showMessage(tr("No files match “%1”").arg(params.text), text);
+        return;
+    }
+    m_stack->setCurrentWidget(m_view);
+    QString status = results.total == 1 ? tr("1 result") : tr("%1 results").arg(loc.toString(results.total));
+    if (results.total > results.results.size())
+        status += tr(", showing the best %1").arg(loc.toString(results.results.size()));
+    status += results.elapsedMs < 1 ? tr(" · under 1 ms")
+                                     : tr(" · %1 ms").arg(loc.toString(qRound(results.elapsedMs)));
+    m_status->setText(status);
+}
+
+void SearchPage::showMessage(const QString &title, const QString &text)
+{
+    m_messageTitle->setText(title);
+    m_messageText->setText(text);
+    m_messageText->setVisible(!text.isEmpty());
+    Ui::fixWrappedLabelWidth(m_messageText, 380);
+    m_stack->setCurrentWidget(m_messagePage);
+}
+
+void SearchPage::onListChanged()
+{
+    // Lists change in bursts while friends connect; refresh once it settles.
+    if (!m_shown.text.isEmpty() && !m_debounce->isActive())
+        scheduleSearch(RefreshDelayMs);
+}
+
+void SearchPage::showSelectedInBrowse()
+{
+    const QModelIndex index = m_view->currentIndex();
+    const SearchLocation *l = m_model->locationAt(m_proxy->mapToSource(index));
+    if (l)
+        Q_EMIT showInBrowse(l->friendId, l->shareId, l->path, l->name);
+}
+
+void SearchPage::copyNames()
+{
+    QStringList names;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+        if (const SearchLocation *l = m_model->locationAt(m_proxy->mapToSource(i)))
+            names << l->name;
+    names.removeDuplicates();
+    if (!names.isEmpty())
+        QApplication::clipboard()->setText(names.join(u'\n'));
+}
+
+void SearchPage::copyHashes()
+{
+    QStringList hashes;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+        if (const SearchResult *r = m_model->resultAt(m_proxy->mapToSource(i)))
+            hashes << r->hash;
+    hashes.removeDuplicates();
+    if (!hashes.isEmpty())
+        QApplication::clipboard()->setText(hashes.join(u'\n'));
+}
