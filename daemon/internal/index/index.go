@@ -47,6 +47,9 @@ type Options struct {
 	// OnPublish is called after files are added or removed, with the new
 	// index revision.
 	OnPublish func(rev int64)
+	// OnDir, if set, is called for every directory a scan walks (absolute
+	// path, the share root included), so a watcher can follow it.
+	OnDir func(shareID int64, dir string)
 	// NoLowPriority keeps hashing threads at normal priority (tests).
 	NoLowPriority bool
 }
@@ -284,6 +287,9 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 			return nil
 		}
 		if p == walkRoot {
+			if ix.opts.OnDir != nil && d.IsDir() {
+				ix.opts.OnDir(sh.ID, p)
+			}
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 || ix.ignored(d.Name()) {
@@ -302,7 +308,13 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 			}
 			return nil
 		}
-		if d.IsDir() || !info.Mode().IsRegular() {
+		if d.IsDir() {
+			if ix.opts.OnDir != nil {
+				ix.opts.OnDir(sh.ID, p)
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		found[rel] = walked{rel: rel, abs: p, stat: statOf(info)}

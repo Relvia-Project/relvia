@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package daemon
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+)
+
+func shareByID(t *testing.T, c *control.Client, id int64) (api.Share, bool) {
+	t.Helper()
+	for _, s := range call[[]api.Share](t, c, "shares.list", nil) {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return api.Share{}, false
+}
+
+// TestSharesEndToEnd adds a share, waits for it to be indexed, checks that
+// live edits are picked up by the watcher, and removes it again.
+func TestSharesEndToEnd(t *testing.T) {
+	c := startDaemon(t, "")
+	var events notifications
+	events.attach(c)
+	call[api.SubscribeResult](t, c, "daemon.subscribe", api.SubscribeParams{Topics: []string{"index", "share"}})
+
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644)
+	os.WriteFile(filepath.Join(root, "sub", "b.txt"), []byte("world!"), 0o644)
+
+	if err := c.Call(ctxT(t), "shares.add", api.ShareAddParams{Path: "relative"}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("relative path: %v", err)
+	}
+	sh := call[api.Share](t, c, "shares.add", api.ShareAddParams{Path: root})
+	if sh.Name != filepath.Base(root) || !sh.AllFriends {
+		t.Fatalf("added %+v", sh)
+	}
+	for _, p := range []string{root, filepath.Join(root, "sub"), filepath.Dir(root)} {
+		if err := c.Call(ctxT(t), "shares.add", api.ShareAddParams{Path: p}, nil); rpcCode(err) != control.CodeInvalidParams {
+			t.Fatalf("overlapping share %s: %v", p, err)
+		}
+	}
+
+	eventually(t, "initial index", func() bool {
+		s, _ := shareByID(t, c, sh.ID)
+		return s.Files == 2 && s.Bytes == 11
+	})
+	eventually(t, "index.progress event", func() bool {
+		return events.has(func(m string, p json.RawMessage) bool {
+			var st api.IndexStatus
+			return m == "index.progress" && json.Unmarshal(p, &st) == nil && st.FilesDone == 2
+		})
+	})
+
+	// Live edits: a new file in a subfolder, a new folder, a deletion.
+	os.WriteFile(filepath.Join(root, "sub", "c.txt"), []byte("c"), 0o644)
+	os.MkdirAll(filepath.Join(root, "new", "deeper"), 0o755)
+	os.WriteFile(filepath.Join(root, "new", "deeper", "d.txt"), []byte("dd"), 0o644)
+	os.Remove(filepath.Join(root, "a.txt"))
+	eventually(t, "watcher picking up edits", func() bool {
+		s, _ := shareByID(t, c, sh.ID)
+		return s.Files == 3 && s.Bytes == 9
+	})
+
+	off := false
+	up := call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, AllFriends: &off})
+	if up.AllFriends {
+		t.Fatalf("update %+v", up)
+	}
+	st := call[api.IndexStatus](t, c, "index.pause", nil)
+	if st.State != api.IndexPaused {
+		t.Fatalf("pause: %+v", st)
+	}
+	call[api.IndexStatus](t, c, "index.resume", nil)
+
+	call[bool](t, c, "shares.remove", api.ShareIDParams{ID: sh.ID})
+	if _, ok := shareByID(t, c, sh.ID); ok {
+		t.Fatal("share still listed")
+	}
+}

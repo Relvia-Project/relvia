@@ -246,3 +246,66 @@ type FriendSettings struct {
 type RequestsChanged struct {
 	Count int `json:"count"`
 }
+
+// Share is an entry of shares.list.
+type Share struct {
+	ID         int64    `json:"id"`
+	Path       string   `json:"path"` // daemon-side absolute path
+	Name       string   `json:"name"` // name friends see
+	AllFriends bool     `json:"allFriends"`
+	Friends    []string `json:"friends"` // friend IDs, when allFriends is false
+	Threads    int      `json:"threads"` // hashing threads; 0 = automatic
+	Files      int64    `json:"files"`   // fully indexed files
+	Bytes      int64    `json:"bytes"`
+	// Error is set when the share can't be scanned (e.g. folder missing).
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ShareAddParams is the request of shares.add.
+type ShareAddParams struct {
+	Path       string   `json:"path"`
+	Name       string   `json:"name,omitempty"`       // default: folder name
+	AllFriends *bool    `json:"allFriends,omitempty"` // default true
+	Friends    []string `json:"friends,omitempty"`
+	Threads    int      `json:"threads,omitempty"`
+}
+
+// ShareUpdateParams is the request of shares.update; absent fields are
+// unchanged.
+type ShareUpdateParams struct {
+	ID         int64     `json:"id"`
+	Name       *string   `json:"name,omitempty"`
+	AllFriends *bool     `json:"allFriends,omitempty"`
+	Friends    *[]string `json:"friends,omitempty"`
+	Threads    *int      `json:"threads,omitempty"`
+}
+
+// ShareIDParams identifies a share (shares.remove). For shares.rescan, an
+// absent or zero ID means every share.
+type ShareIDParams struct {
+	ID int64 `json:"id"`
+}
+
+// Index states.
+const (
+	IndexIdle     = "idle"
+	IndexScanning = "scanning"
+	IndexHashing  = "hashing"
+	IndexPaused   = "paused"
+)
+
+// IndexStatus is the result of index.status and the index.progress event.
+// Counters cover the current burst of work and reset once it's idle.
+type IndexStatus struct {
+	State       string  `json:"state"`
+	FilesTotal  int64   `json:"filesTotal"`
+	FilesDone   int64   `json:"filesDone"`
+	BytesTotal  int64   `json:"bytesTotal"`
+	BytesDone   int64   `json:"bytesDone"`
+	BytesPerSec float64 `json:"bytesPerSec"`
+	EtaSeconds  int64   `json:"etaSeconds"` // -1 if unknown
+	CurrentPath string  `json:"currentPath,omitempty"`
+	Errors      int64   `json:"errors"`   // files that couldn't be read
+	Revision    int64   `json:"revision"` // index revision; changes when files do
+}

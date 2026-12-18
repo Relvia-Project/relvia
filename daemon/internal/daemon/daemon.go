@@ -104,6 +104,12 @@ func Run(ctx context.Context, opts Options) error {
 		OnEvent:        fr.onEvent,
 	})
 	fr.register(srv)
+	rescan, err := time.ParseDuration(opts.Config.Index.RescanInterval)
+	if err != nil {
+		return fmt.Errorf("config: index.rescan_interval: %w", err)
+	}
+	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, rescan)
+	sh.register(srv)
 	rm := remote.New(remote.Options{
 		Log:          opts.Log.With("component", "remote"),
 		Store:        db,
@@ -125,6 +131,12 @@ func Run(ctx context.Context, opts Options) error {
 		rm.Stop()
 		l.Close()
 		return fmt.Errorf("peer network: %w", err)
+	}
+	if err := sh.start(ctx); err != nil {
+		fr.pm.Stop()
+		rm.Stop()
+		l.Close()
+		return fmt.Errorf("shares: %w", err)
 	}
 	opts.Log.Info("relviad started",
 		"version", buildinfo.Version, "pid", os.Getpid(),

@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+)
+
+// progressInterval is how often index.progress is sent while indexing.
+const progressInterval = 500 * time.Millisecond
+
+// shares serves shares.* and index.*, and runs the indexer, watcher and
+// periodic rescans.
+type shares struct {
+	db     *store.Store
+	srv    *control.Server
+	fr     *friends
+	log    *slog.Logger
+	ix     *index.Indexer
+	w      *index.Watcher
+	rescan time.Duration
+
+	mu    sync.Mutex
+	cache map[int64]store.Share
+}
+
+func newShares(ctx context.Context, db *store.Store, srv *control.Server, fr *friends, log *slog.Logger,
+	ignore []string, rescan time.Duration) *shares {
+	s := &shares{db: db, srv: srv, fr: fr, log: log, rescan: rescan, cache: map[int64]store.Share{}}
+	s.ix = index.New(ctx, index.Options{
+		Store:  db,
+		Log:    log,
+		Ignore: ignore,
+		OnDir:  func(id int64, dir string) { s.w.Add(id, dir) },
+	})
+	s.w = index.NewWatcher(s.ix, s.share)
+	return s
+}
+
+func (s *shares) register(srv *control.Server) {
+	srv.Register("shares.list", s.list)
+	srv.Register("shares.add", s.add)
+	srv.Register("shares.remove", s.remove)
+	srv.Register("shares.update", s.update)
+	srv.Register("shares.rescan", s.rescanMethod)
+	srv.Register("index.status", func(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+		return s.status(ctx), nil
+	})
+	srv.Register("index.pause", func(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+		s.ix.Pause()
+		return s.status(ctx), nil
+	})
+	srv.Register("index.resume", func(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+		s.ix.Resume()
+		return s.status(ctx), nil
+	})
+}
+
+// start loads the shares, scans them all and runs the background loops.
+func (s *shares) start(ctx context.Context) error {
+	all, err := s.db.Shares(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for _, sh := range all {
+		s.cache[sh.ID] = sh
+	}
+	s.mu.Unlock()
+	for _, sh := range all {
+		s.ix.Scan(sh, "")
+	}
+	go s.w.Run(ctx)
+	go s.progressLoop(ctx)
+	if s.rescan > 0 {
+		go func() {
+			t := time.NewTicker(s.rescan)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					s.scanAll()
+				}
+			}
+		}()
+	}
+	return nil
+}
+
+func (s *shares) share(id int64) (store.Share, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sh, ok := s.cache[id]
+	return sh, ok
+}
+
+func (s *shares) scanAll() {
+	s.mu.Lock()
+	all := make([]store.Share, 0, len(s.cache))
+	for _, sh := range s.cache {
+		all = append(all, sh)
+	}
+	s.mu.Unlock()
+	for _, sh := range all {
+		s.ix.Scan(sh, "")
+	}
+}
+
+func (s *shares) status(ctx context.Context) api.IndexStatus {
+	st := s.ix.Status()
+	rev, _ := s.db.Revision(ctx)
+	out := api.IndexStatus{
+		State:       st.State,
+		FilesTotal:  st.FilesTotal,
+		FilesDone:   st.FilesDone,
+		BytesTotal:  st.BytesTotal,
+		BytesDone:   st.BytesDone,
+		BytesPerSec: st.BytesPerSec,
+		EtaSeconds:  -1,
+		CurrentPath: st.CurrentPath,
+		Errors:      st.Errors,
+		Revision:    rev,
+	}
+	if st.BytesPerSec > 0 && st.BytesTotal >= st.BytesDone {
+		out.EtaSeconds = int64(float64(st.BytesTotal-st.BytesDone) / st.BytesPerSec)
+	}
+	return out
+}
+
+// progressLoop sends index.progress while there's work (and once when it
+// stops), and share.listChanged when indexed files change.
+func (s *shares) progressLoop(ctx context.Context) {
+	t := time.NewTicker(progressInterval)
+	defer t.Stop()
+	var last api.IndexStatus
+	errs := map[int64]string{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		st := s.status(ctx)
+		if st.State != api.IndexIdle || st.State != last.State || st.Revision != last.Revision {
+			if st != last {
+				s.srv.Broadcast("index.progress", st)
+			}
+		}
+		shareErrs := s.ix.Status().ShareErrors
+		errsChanged := len(shareErrs) != len(errs)
+		for k, v := range shareErrs {
+			if errs[k] != v {
+				errsChanged = true
+			}
+		}
+		if st.Revision != last.Revision || errsChanged {
+			s.srv.Broadcast("share.listChanged", struct{}{})
+		}
+		errs = shareErrs
+		last = st
+	}
+}
+
+func (s *shares) list(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+	all, err := s.db.Shares(ctx)
+	if err != nil {
+		return nil, err
+	}
+	totals, err := s.db.ShareTotals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	errs := s.ix.Status().ShareErrors
+	out := make([]api.Share, 0, len(all))
+	for _, sh := range all {
+		friends := make([]string, 0, len(sh.Friends))
+		for _, f := range sh.Friends {
+			friends = append(friends, f.String())
+		}
+		t := totals[sh.ID]
+		out = append(out, api.Share{
+			ID: sh.ID, Path: sh.Path, Name: sh.Name, AllFriends: sh.AllFriends, Friends: friends,
+			Threads: sh.Threads, Files: t.Files, Bytes: t.Bytes, Error: errs[sh.ID],
+			CreatedAt: sh.CreatedAt.UTC(),
+		})
+	}
+	return out, nil
+}
+
+func decode[T any](p json.RawMessage) (T, error) {
+	var v T
+	if len(p) == 0 {
+		return v, control.InvalidParams("params required")
+	}
+	if err := json.Unmarshal(p, &v); err != nil {
+		return v, control.InvalidParams("invalid params: %v", err)
+	}
+	return v, nil
+}
+
+func (s *shares) resolveFriends(ids []string) ([]identity.PeerID, error) {
+	out := make([]identity.PeerID, 0, len(ids))
+	known := s.fr.friendIDs()
+	for _, id := range ids {
+		pid, err := resolve(id, known)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pid)
+	}
+	return out, nil
+}
+
+// samePath compares paths the way the daemon's filesystem usually does.
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// within reports whether p is inside (or equal to) dir.
+func within(p, dir string) bool {
+	if samePath(p, dir) {
+		return true
+	}
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.ShareAddParams](p)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(req.Path) {
+		return nil, control.InvalidParams("path must be absolute")
+	}
+	path := filepath.Clean(req.Path)
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil, control.InvalidParams("not a folder: %s", path)
+	}
+	existing, err := s.db.Shares(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range existing {
+		if within(path, e.Path) {
+			return nil, control.InvalidParams("%s is already shared (as part of %s)", path, e.Path)
+		}
+		if within(e.Path, path) {
+			return nil, control.InvalidParams("%s contains the shared folder %s; remove that share first", path, e.Path)
+		}
+	}
+	sh := store.Share{
+		Path: path, Name: strings.TrimSpace(req.Name), AllFriends: req.AllFriends == nil || *req.AllFriends,
+		Threads: max(req.Threads, 0), CreatedAt: time.Now(),
+	}
+	if sh.Name == "" {
+		sh.Name = filepath.Base(path)
+		if sh.Name == string(filepath.Separator) || sh.Name == "." || strings.HasSuffix(sh.Name, ":\\") {
+			sh.Name = strings.TrimRight(filepath.VolumeName(path), ":")
+			if sh.Name == "" {
+				sh.Name = "root"
+			}
+		}
+	}
+	if sh.Friends, err = s.resolveFriends(req.Friends); err != nil {
+		return nil, err
+	}
+	if sh.ID, err = s.db.AddShare(ctx, sh); err != nil {
+		if errors.Is(err, store.ErrExists) {
+			return nil, control.InvalidParams("%s is already shared", path)
+		}
+		return nil, err
+	}
+	s.mu.Lock()
+	s.cache[sh.ID] = sh
+	s.mu.Unlock()
+	s.log.Info("share added", "path", path, "id", sh.ID)
+	s.ix.Scan(sh, "")
+	s.srv.Broadcast("share.listChanged", struct{}{})
+	return s.one(ctx, sh.ID)
+}
+
+func (s *shares) one(ctx context.Context, id int64) (api.Share, error) {
+	l, err := s.list(ctx, nil, nil)
+	if err != nil {
+		return api.Share{}, err
+	}
+	for _, sh := range l.([]api.Share) {
+		if sh.ID == id {
+			return sh, nil
+		}
+	}
+	return api.Share{}, control.InvalidParams("no such share: %d", id)
+}
+
+func (s *shares) remove(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.ShareIDParams](p)
+	if err != nil {
+		return nil, err
+	}
+	s.ix.Forget(req.ID)
+	s.w.RemoveShare(req.ID)
+	if err := s.db.DeleteShare(ctx, req.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, control.InvalidParams("no such share: %d", req.ID)
+		}
+		return nil, err
+	}
+	s.mu.Lock()
+	delete(s.cache, req.ID)
+	s.mu.Unlock()
+	s.log.Info("share removed", "id", req.ID)
+	s.srv.Broadcast("share.listChanged", struct{}{})
+	return true, nil
+}
+
+func (s *shares) update(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.ShareUpdateParams](p)
+	if err != nil {
+		return nil, err
+	}
+	sh, err := s.db.Share(ctx, req.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, control.InvalidParams("no such share: %d", req.ID)
+		}
+		return nil, err
+	}
+	if req.Name != nil {
+		if n := strings.TrimSpace(*req.Name); n != "" {
+			sh.Name = n
+		}
+	}
+	if req.AllFriends != nil {
+		sh.AllFriends = *req.AllFriends
+	}
+	if req.Friends != nil {
+		if sh.Friends, err = s.resolveFriends(*req.Friends); err != nil {
+			return nil, err
+		}
+	}
+	if req.Threads != nil {
+		sh.Threads = max(*req.Threads, 0)
+	}
+	if err := s.db.UpdateShare(ctx, sh); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.cache[sh.ID] = sh
+	s.mu.Unlock()
+	s.srv.Broadcast("share.listChanged", struct{}{})
+	return s.one(ctx, sh.ID)
+}
+
+func (s *shares) rescanMethod(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	var req api.ShareIDParams
+	if len(p) > 0 && string(p) != "null" {
+		if err := json.Unmarshal(p, &req); err != nil {
+			return nil, control.InvalidParams("invalid params: %v", err)
+		}
+	}
+	if req.ID == 0 {
+		s.scanAll()
+		return true, nil
+	}
+	sh, ok := s.share(req.ID)
+	if !ok {
+		return nil, control.InvalidParams("no such share: %d", req.ID)
+	}
+	s.ix.Scan(sh, "")
+	return true, nil
+}

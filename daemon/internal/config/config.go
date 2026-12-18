@@ -21,7 +21,22 @@ type Config struct {
 	Log     LogConfig     `toml:"log"`
 	Control ControlConfig `toml:"control"`
 	Peer    PeerConfig    `toml:"peer"`
+	Index   IndexConfig   `toml:"index"`
 }
+
+// IndexConfig controls share scanning.
+type IndexConfig struct {
+	// RescanInterval is how often every share is fully rescanned as a
+	// safety net for missed filesystem events, as a Go duration ("6h").
+	// "0" turns periodic rescans off.
+	RescanInterval string `toml:"rescan_interval"`
+	// Ignore adds file and folder name patterns (glob, case-insensitive)
+	// that are never shared.
+	Ignore []string `toml:"ignore"`
+}
+
+// DefaultRescanInterval is the default periodic full-rescan interval.
+const DefaultRescanInterval = "6h"
 
 // LogConfig controls daemon logging.
 type LogConfig struct {
@@ -50,7 +65,8 @@ const DefaultPeerListen = ":47530"
 
 // Default returns the built-in defaults.
 func Default() Config {
-	return Config{Log: LogConfig{Level: "info"}, Peer: PeerConfig{Listen: DefaultPeerListen}}
+	return Config{Log: LogConfig{Level: "info"}, Peer: PeerConfig{Listen: DefaultPeerListen},
+		Index: IndexConfig{RescanInterval: DefaultRescanInterval}}
 }
 
 const defaultFile = `# Relvia daemon configuration.
@@ -74,6 +90,14 @@ listen = ":47530"
 # Extra addresses to put in your friend code, before the detected ones,
 # e.g. a dynamic DNS name or your router's public address:
 # addresses = ["myhost.ddns.net:47530"]
+
+[index]
+# How often shares are fully rescanned in case filesystem events were missed
+# (network drives, watcher overflows). "0" turns it off.
+rescan_interval = "6h"
+# Extra file/folder name patterns never to share (dotfiles, hidden/system
+# files and partial downloads are always skipped):
+# ignore = ["*.nfo", "Sample"]
 `
 
 // Load reads the config file at path. If it does not exist, a commented
