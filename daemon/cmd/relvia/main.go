@@ -33,7 +33,21 @@ Commands:
   controllers list              list paired GUIs
   controllers revoke ID         unpair a GUI and disconnect it
   controllers rename ID NAME    rename a paired GUI
+  id                            show your name, fingerprint and friend code
+  code                          print just your friend code
+  name [NAME]                   show or set the name your friends see
+  friends [list]                list friends and whether they're online
+  friends add [--nickname N] CODE  add a friend from their friend code
+  friends remove ID             remove a friend and disconnect them
+  friends rename ID [NICKNAME]  set (or clear) your own name for a friend
+  friends requests              list pending friend requests
+  friends accept|reject ID      answer a friend request
+  friends block|unblock ID      block a friend or requester / lift a block
+  friends blocked               list blocked people
+  friends settings [--requests on|off]  allow friend requests
   version                       print the CLI version
+
+IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
 
 Global flags:
 `
@@ -85,6 +99,14 @@ func run(args []string, out io.Writer) error {
 		return cmdRemote(g, rest, out)
 	case "controllers":
 		return cmdControllers(g, rest, out)
+	case "id":
+		return cmdID(g, out)
+	case "code":
+		return cmdCode(g, out)
+	case "name":
+		return cmdName(g, rest, out)
+	case "friends":
+		return cmdFriends(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil
