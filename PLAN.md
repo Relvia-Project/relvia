@@ -986,6 +986,62 @@ Each phase ends with something runnable and tested.
   - Friend requests to a NATed friend: if B accepts A's request but can't reach A, A only
     notices on its next retry (`requestRetry`, 1 min).
 
+### Phase 6b — STUN
+Today our external address comes only from the router (UPnP/PCP) or from friends who are
+online. That leaves two gaps:
+- A user who forwarded a port by hand, on a router without UPnP, has only a LAN address in
+  their friend code until some friend has connected and reported what it sees. So a new
+  friend often can't make the first connection unless the user types an extra address into
+  Settings.
+- The diagnosis stays "unknown" until friends outside the network are online. Telling a
+  symmetric NAT apart needs two of them.
+
+Public STUN servers fill both gaps. STUN is used rather than an HTTP "what's my IP" service
+because it reports the external **IP and port** of the socket the query comes from. Querying
+from the peer socket itself therefore gives the mapping friends would see.
+
+- **Client**: a small STUN Binding client, hand-written or `pion/stun`. It runs on the peer UDP
+  socket and shares it with QUIC through `quic.Transport.WriteTo` and `ReadNonQUICPacket`, so
+  the answer describes the real mapping.
+- **When it runs**: at startup, after a network change or `Rebind`, and every 10–15 minutes.
+  Requests time out after a few seconds with one retry. Failures are logged and shown, never
+  fatal.
+- **Servers**: two by default, on different providers (e.g. `stun.l.google.com:19302` and
+  `stun.cloudflare.com:3478`). The list is configurable.
+- **One more source of facts**: STUN sits alongside the UPnP/PCP external address and what
+  friends observe:
+  - Two servers seeing different external ports means a symmetric NAT, known on first run.
+  - An external address that differs from the router's reported one points to CGNAT or
+    double NAT, as friends' observations already do.
+  - If the external address is one of our own interface addresses, there is no NAT (public).
+- **Friend code**: when the mapping is endpoint-independent (the same external IP:port from
+  both servers), the STUN address goes into the advertised addresses. Changes reach friends
+  through `ProfileUpdate` as usual.
+- **Port test unchanged**: STUN can't tell whether unsolicited inbound traffic gets through
+  (RFC 5780 filtering tests need rare special servers). Friends' dial-back stays the only
+  source for open or closed, and the class shared with friends still depends on it. Without a
+  port test, STUN alone can give *NAT*, *Symmetric NAT*, *CGNAT* or "probably public, port
+  untested".
+- **On by default, can be switched off**: config `[peer] stun = true|false` and
+  `stun_servers = [...]`, settings keys `net.stun` / `net.stunServers`, the same precedence as
+  the other network settings, and fields in `net.getSettings` / `net.setSettings`. Settings ▸
+  Network gets a checkbox ("Ask public STUN servers for my internet address") with a note that
+  the servers learn our IP address. `relvia net set --stun on|off` does the same from the CLI.
+- **Privacy**: the STUN server learns our IP address and when the daemon runs, but not that
+  it's Relvia; STUN is everywhere because of WebRTC. Hiding Relvia use from network observers
+  is already out of scope (§11). No other data is sent.
+- **Display**: `net.status` gains a `stun` object (state, servers asked, the addresses they
+  saw, last checked, error). The diagnosis says where each fact came from ("seen by STUN" or
+  "seen by Alice"), in the GUI and in `relvia net status`.
+- **Tests**: a fake STUN server in tests (including one that reports a different port, to
+  simulate symmetric NAT), QUIC and STUN sharing a socket, classification with STUN inputs,
+  and settings persistence. Docker: `scripts/nat/nat-test.sh` gains a STUN server on the
+  "internet" network, so that a NATed node knows its class before any friend connects, and
+  with `MASQUERADE --random` detects a symmetric NAT.
+- **Exit**: on first run, with no friends online, a node behind NAT shows its class, and a node
+  with a hand-forwarded port has its public address in its friend code. Switching STUN off
+  stops all STUN traffic and keeps it stopped after a restart.
+
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
   identity export/import, per-profile window layout.
