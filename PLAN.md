@@ -52,7 +52,7 @@ run with `-race` to make up for the weaker compile-time concurrency checks.
 
 | Concern | Choice | Why |
 |---|---|---|
-| Toolchain | Go 1.23+, **`CGO_ENABLED=0`** | Trivial cross-compilation (windows/amd64, linux/amd64, linux/arm64, linux/arm). |
+| Toolchain | Go 1.26+ (required by current `golang.org/x/sys`), **`CGO_ENABLED=0`** | Trivial cross-compilation (windows/amd64, linux/amd64, linux/arm64, linux/arm). |
 | Transport | **QUIC** via `quic-go` (TLS 1.3 from `crypto/tls`) | Encryption and authentication built in. Many independent streams over one connection suit parallel chunk requests with no head-of-line blocking. Runs over UDP, so NAT hole punching is possible (with TCP that is much harder). Mature; used by Syncthing and Caddy. |
 | Identity | Ed25519 (`crypto/ed25519`), self-signed X.509 cert per identity (`crypto/x509`) | Standard library only. The public key *is* the identity. TLS certs are just a carrier for it, and a custom `VerifyPeerCertificate` pins peer keys (the same model as Syncthing). |
 | Hashing | `github.com/zeebo/blake3` | BLAKE3 with SIMD assembly. Fast, and safe to use for content addressing. |
@@ -83,7 +83,8 @@ Electron, Tauri and other webview shells. The candidates were:
 - Avalonia, Slint, egui, iced: these draw their own widgets, so they don't look native on either
   OS, and their data-heavy table and tree views are less mature.
 
-The build uses CMake. Target Qt 6.8 LTS.
+The build uses CMake. **Minimum Qt 6.8** (LTS; Debian 13 ships 6.8.2, verified in CI). Development
+happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may be used.
 
 ### Daemon ↔ GUI control API
 **JSON-RPC 2.0, newline-delimited.** It uses the same protocol on two transports:
@@ -609,6 +610,14 @@ Each phase ends with something runnable and tested.
   handling, status bar.
 - `relvia` CLI with `status`.
 - **Exit**: GUI launches on both OSes, starts or connects to the local daemon, shows status.
+- **Status: done (2026-12-17).** Notes for Phase 0b:
+  - The GUI's `JsonRpcConnection` is built directly on `QLocalSocket`. Phase 0b generalises it
+    to any `QIODevice`-style transport (adding `QSslSocket`). The daemon's server already
+    accepts any `net.Listener`.
+  - The Linux build and tests run headless in CI (Debian 13 / Qt 6.8.2). The Linux GUI hasn't
+    been checked visually on a real desktop yet.
+  - On Windows, Qt test output needs `QT_FORCE_STDERR_LOGGING=1` (set by CMake) to show up
+    outside a console window.
 
 ### Phase 0b — Remote control
 - Daemon controller identity and TLS listener, pairing (codes, session-bound HMAC proofs, rate
