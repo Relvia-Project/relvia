@@ -1,0 +1,7 @@
+# Only daemon/ is copied into images; keep build output out of the context.
+.git
+gui/build
+build
+daemon/bin
+packaging/out
+.relvia-dev

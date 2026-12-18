@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Relvia
+GenericName=File Sharing
+Comment=Share folders with your friends
+Exec=relvia-gui %U
+Icon=relvia
+Terminal=false
+Categories=Network;FileTransfer;P2P;Qt;
+Keywords=share;friends;download;p2p;
+StartupWMClass=relvia-gui

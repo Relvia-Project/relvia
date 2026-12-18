@@ -15,6 +15,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Network)
 qt_standard_project_setup(REQUIRES 6.8)
 
+# Release builds pass the version, e.g. -DRELVIA_VERSION=1.2.3.
+set(RELVIA_VERSION "${PROJECT_VERSION}" CACHE STRING "Version the GUI reports")
+set(RELVIA_PACKAGING_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../packaging")
+
 if(MSVC)
     add_compile_options(/W4 /permissive-)
 else()
@@ -149,7 +153,39 @@ qt_add_executable(relvia-gui WIN32
 target_link_libraries(relvia-gui PRIVATE relvia_client relvia_models Qt6::Widgets)
 # Show in Folder uses the freedesktop FileManager1 D-Bus interface on Linux
 # (Qt6::DBus and RELVIA_HAVE_DBUS come with relvia_client).
-target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${RELVIA_VERSION}")
+if(WIN32)
+    # The icon and version information of the .exe.
+    string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.([0-9]+)" _v "${RELVIA_VERSION}")
+    if(_v)
+        set(RELVIA_VERSION_RC "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+    else()
+        set(RELVIA_VERSION_RC "0,0,0,0")
+    endif()
+    set(RELVIA_ICO "${RELVIA_PACKAGING_DIR}/icons/relvia.ico")
+    configure_file(src/relvia.rc.in ${CMAKE_CURRENT_BINARY_DIR}/relvia.rc @ONLY)
+    target_sources(relvia-gui PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/relvia.rc)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS relvia-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(UNIX AND NOT APPLE)
+    install(FILES ${RELVIA_PACKAGING_DIR}/linux/relvia.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    foreach(size 16 22 24 32 48 64 128 256 512)
+        install(FILES ${RELVIA_PACKAGING_DIR}/icons/relvia-${size}.png
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
+                RENAME relvia.png)
+    endforeach()
+endif()
+
+# Renders views/AppIcon to packaging/icons (run by hand after changing it).
+add_executable(relvia-render-icons EXCLUDE_FROM_ALL
+    tools/render-icons.cpp
+    src/views/AppIcon.cpp
+    src/views/AppIcon.h)
+target_include_directories(relvia-render-icons PRIVATE src)
+target_link_libraries(relvia-render-icons PRIVATE Qt6::Gui)
 
 # `cmake --build --preset <p> --target run` starts the GUI with the preset's
 # environment (Qt and compiler DLLs on PATH).
