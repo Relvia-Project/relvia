@@ -644,9 +644,14 @@ Each phase ends with something runnable and tested.
 - **Exit**: a desktop GUI pairs with a daemon on another machine (Linux VM or NAS), controls it
   exactly like a local one, and loses access as soon as it's revoked. A GUI installed on a
   machine with **no daemon installed** works fully against the remote daemon.
-- **Status: implemented (2026-12-17); the exit test on a second machine is still to do.**
-  Pairing, login, pinning and revocation are covered by daemon tests and by a GUI end-to-end
-  test against a real daemon on localhost. Notes:
+- **Status: done (2026-12-17).** Pairing, login, pinning and revocation are covered by daemon
+  tests and by a GUI end-to-end test against a real daemon. The exit test used a Linux daemon in
+  a Docker container (enabled and paired with the `relvia` CLI there), reached through the
+  Windows host's LAN address by a GUI with no daemon installed. It checked pairing, control
+  (`daemon.status`, `fs.*`, controllers), automatic reconnection after a daemon restart, loss of
+  access on revocation (no retry loop) and Pair Again, a wrong code being refused, and a
+  reinstalled daemon being reported as an identity change. Not yet tried: a separate physical
+  machine on the LAN (Windows firewall prompts and the like). Notes:
   - Pairing uses a certificate-bound HMAC and controller tokens instead of controller keypairs
     and TLS exporters (see §2a for why).
   - The remote folder picker moves to Phase 2, where shares are first added; `fs.roots` and
