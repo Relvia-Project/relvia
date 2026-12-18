@@ -23,6 +23,61 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type TransferStatus int32
+
+const (
+	TransferStatus_TRANSFER_OK TransferStatus = 0
+	// No file with this content is shared with the requester.
+	TransferStatus_TRANSFER_NOT_FOUND TransferStatus = 1
+	// Too many requests are being served; try again shortly.
+	TransferStatus_TRANSFER_BUSY TransferStatus = 2
+	// The file changed or can't be read; it is being indexed again.
+	TransferStatus_TRANSFER_UNAVAILABLE TransferStatus = 3
+)
+
+// Enum value maps for TransferStatus.
+var (
+	TransferStatus_name = map[int32]string{
+		0: "TRANSFER_OK",
+		1: "TRANSFER_NOT_FOUND",
+		2: "TRANSFER_BUSY",
+		3: "TRANSFER_UNAVAILABLE",
+	}
+	TransferStatus_value = map[string]int32{
+		"TRANSFER_OK":          0,
+		"TRANSFER_NOT_FOUND":   1,
+		"TRANSFER_BUSY":        2,
+		"TRANSFER_UNAVAILABLE": 3,
+	}
+)
+
+func (x TransferStatus) Enum() *TransferStatus {
+	p := new(TransferStatus)
+	*p = x
+	return p
+}
+
+func (x TransferStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TransferStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_peer_proto_enumTypes[0].Descriptor()
+}
+
+func (TransferStatus) Type() protoreflect.EnumType {
+	return &file_peer_proto_enumTypes[0]
+}
+
+func (x TransferStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TransferStatus.Descriptor instead.
+func (TransferStatus) EnumDescriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{0}
+}
+
 // Envelope frames every message on a peer connection's control stream.
 // Frames are a 4-byte big-endian length followed by the serialized Envelope.
 type Envelope struct {
@@ -38,6 +93,10 @@ type Envelope struct {
 	//	*Envelope_FileListHeader
 	//	*Envelope_FileListDir
 	//	*Envelope_FileListEnd
+	//	*Envelope_HashListRequest
+	//	*Envelope_HashListReply
+	//	*Envelope_ChunkRequest
+	//	*Envelope_ChunkReply
 	Msg           isEnvelope_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -161,6 +220,42 @@ func (x *Envelope) GetFileListEnd() *FileListEnd {
 	return nil
 }
 
+func (x *Envelope) GetHashListRequest() *HashListRequest {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_HashListRequest); ok {
+			return x.HashListRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHashListReply() *HashListReply {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_HashListReply); ok {
+			return x.HashListReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetChunkRequest() *ChunkRequest {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_ChunkRequest); ok {
+			return x.ChunkRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetChunkReply() *ChunkReply {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_ChunkReply); ok {
+			return x.ChunkReply
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Msg interface {
 	isEnvelope_Msg()
 }
@@ -202,6 +297,23 @@ type Envelope_FileListEnd struct {
 	FileListEnd *FileListEnd `protobuf:"bytes,20,opt,name=file_list_end,json=fileListEnd,proto3,oneof"`
 }
 
+type Envelope_HashListRequest struct {
+	// 64-79: transfers.
+	HashListRequest *HashListRequest `protobuf:"bytes,64,opt,name=hash_list_request,json=hashListRequest,proto3,oneof"`
+}
+
+type Envelope_HashListReply struct {
+	HashListReply *HashListReply `protobuf:"bytes,65,opt,name=hash_list_reply,json=hashListReply,proto3,oneof"`
+}
+
+type Envelope_ChunkRequest struct {
+	ChunkRequest *ChunkRequest `protobuf:"bytes,66,opt,name=chunk_request,json=chunkRequest,proto3,oneof"`
+}
+
+type Envelope_ChunkReply struct {
+	ChunkReply *ChunkReply `protobuf:"bytes,67,opt,name=chunk_reply,json=chunkReply,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Msg() {}
 
 func (*Envelope_Ping) isEnvelope_Msg() {}
@@ -219,6 +331,14 @@ func (*Envelope_FileListHeader) isEnvelope_Msg() {}
 func (*Envelope_FileListDir) isEnvelope_Msg() {}
 
 func (*Envelope_FileListEnd) isEnvelope_Msg() {}
+
+func (*Envelope_HashListRequest) isEnvelope_Msg() {}
+
+func (*Envelope_HashListReply) isEnvelope_Msg() {}
+
+func (*Envelope_ChunkRequest) isEnvelope_Msg() {}
+
+func (*Envelope_ChunkReply) isEnvelope_Msg() {}
 
 // Hello is the first message each side sends on the control stream.
 type Hello struct {
@@ -854,12 +974,225 @@ func (x *FileListEnd) GetFiles() uint64 {
 	return 0
 }
 
+// HashListRequest asks for a file's chunk hashes. A TRANSFER_OK reply is
+// followed by 32 bytes per chunk; the requester checks them against the
+// root hash before using them.
+type HashListRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RootHash      []byte                 `protobuf:"bytes,1,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HashListRequest) Reset() {
+	*x = HashListRequest{}
+	mi := &file_peer_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HashListRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HashListRequest) ProtoMessage() {}
+
+func (x *HashListRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HashListRequest.ProtoReflect.Descriptor instead.
+func (*HashListRequest) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *HashListRequest) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+func (x *HashListRequest) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+type HashListReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        TransferStatus         `protobuf:"varint,1,opt,name=status,proto3,enum=relvia.v1.TransferStatus" json:"status,omitempty"`
+	ChunkSize     uint32                 `protobuf:"varint,2,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"` // 1 MiB
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HashListReply) Reset() {
+	*x = HashListReply{}
+	mi := &file_peer_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HashListReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HashListReply) ProtoMessage() {}
+
+func (x *HashListReply) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HashListReply.ProtoReflect.Descriptor instead.
+func (*HashListReply) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *HashListReply) GetStatus() TransferStatus {
+	if x != nil {
+		return x.Status
+	}
+	return TransferStatus_TRANSFER_OK
+}
+
+func (x *HashListReply) GetChunkSize() uint32 {
+	if x != nil {
+		return x.ChunkSize
+	}
+	return 0
+}
+
+// ChunkRequest asks for one chunk. A TRANSFER_OK reply is followed by the
+// chunk's bytes: chunk_size of them, fewer for the file's last chunk.
+type ChunkRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RootHash      []byte                 `protobuf:"bytes,1,opt,name=root_hash,json=rootHash,proto3" json:"root_hash,omitempty"`
+	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Index         uint64                 `protobuf:"varint,3,opt,name=index,proto3" json:"index,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChunkRequest) Reset() {
+	*x = ChunkRequest{}
+	mi := &file_peer_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChunkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChunkRequest) ProtoMessage() {}
+
+func (x *ChunkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChunkRequest.ProtoReflect.Descriptor instead.
+func (*ChunkRequest) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ChunkRequest) GetRootHash() []byte {
+	if x != nil {
+		return x.RootHash
+	}
+	return nil
+}
+
+func (x *ChunkRequest) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ChunkRequest) GetIndex() uint64 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+type ChunkReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        TransferStatus         `protobuf:"varint,1,opt,name=status,proto3,enum=relvia.v1.TransferStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChunkReply) Reset() {
+	*x = ChunkReply{}
+	mi := &file_peer_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChunkReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChunkReply) ProtoMessage() {}
+
+func (x *ChunkReply) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChunkReply.ProtoReflect.Descriptor instead.
+func (*ChunkReply) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ChunkReply) GetStatus() TransferStatus {
+	if x != nil {
+		return x.Status
+	}
+	return TransferStatus_TRANSFER_OK
+}
+
 var File_peer_proto protoreflect.FileDescriptor
 
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xa6\x04\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xae\x06\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
@@ -869,7 +1202,12 @@ const file_peer_proto_rawDesc = "" +
 	"\x11file_list_request\x18\x11 \x01(\v2\x1a.relvia.v1.FileListRequestH\x00R\x0ffileListRequest\x12E\n" +
 	"\x10file_list_header\x18\x12 \x01(\v2\x19.relvia.v1.FileListHeaderH\x00R\x0efileListHeader\x12<\n" +
 	"\rfile_list_dir\x18\x13 \x01(\v2\x16.relvia.v1.FileListDirH\x00R\vfileListDir\x12<\n" +
-	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEndB\x05\n" +
+	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEnd\x12H\n" +
+	"\x11hash_list_request\x18@ \x01(\v2\x1a.relvia.v1.HashListRequestH\x00R\x0fhashListRequest\x12B\n" +
+	"\x0fhash_list_reply\x18A \x01(\v2\x18.relvia.v1.HashListReplyH\x00R\rhashListReply\x12>\n" +
+	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
+	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
+	"chunkReplyB\x05\n" +
 	"\x03msgJ\x04\b\x15\x10@\"\xe2\x01\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
@@ -909,7 +1247,26 @@ const file_peer_proto_rawDesc = "" +
 	"\x05mtime\x18\x03 \x01(\x03R\x05mtime\x12\x1b\n" +
 	"\troot_hash\x18\x04 \x01(\fR\brootHash\"#\n" +
 	"\vFileListEnd\x12\x14\n" +
-	"\x05files\x18\x01 \x01(\x04R\x05filesB,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
+	"\x05files\x18\x01 \x01(\x04R\x05files\"B\n" +
+	"\x0fHashListRequest\x12\x1b\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\"a\n" +
+	"\rHashListReply\x121\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x19.relvia.v1.TransferStatusR\x06status\x12\x1d\n" +
+	"\n" +
+	"chunk_size\x18\x02 \x01(\rR\tchunkSize\"U\n" +
+	"\fChunkRequest\x12\x1b\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x14\n" +
+	"\x05index\x18\x03 \x01(\x04R\x05index\"?\n" +
+	"\n" +
+	"ChunkReply\x121\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x19.relvia.v1.TransferStatusR\x06status*f\n" +
+	"\x0eTransferStatus\x12\x0f\n" +
+	"\vTRANSFER_OK\x10\x00\x12\x16\n" +
+	"\x12TRANSFER_NOT_FOUND\x10\x01\x12\x11\n" +
+	"\rTRANSFER_BUSY\x10\x02\x12\x18\n" +
+	"\x14TRANSFER_UNAVAILABLE\x10\x03B,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
 
 var (
 	file_peer_proto_rawDescOnce sync.Once
@@ -923,42 +1280,54 @@ func file_peer_proto_rawDescGZIP() []byte {
 	return file_peer_proto_rawDescData
 }
 
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_peer_proto_goTypes = []any{
-	(*Envelope)(nil),        // 0: relvia.v1.Envelope
-	(*Hello)(nil),           // 1: relvia.v1.Hello
-	(*Ping)(nil),            // 2: relvia.v1.Ping
-	(*Pong)(nil),            // 3: relvia.v1.Pong
-	(*ProfileUpdate)(nil),   // 4: relvia.v1.ProfileUpdate
-	(*FileListUpdate)(nil),  // 5: relvia.v1.FileListUpdate
-	(*FileListRequest)(nil), // 6: relvia.v1.FileListRequest
-	(*FileListHeader)(nil),  // 7: relvia.v1.FileListHeader
-	(*SharedFolder)(nil),    // 8: relvia.v1.SharedFolder
-	(*FileListDir)(nil),     // 9: relvia.v1.FileListDir
-	(*FileEntry)(nil),       // 10: relvia.v1.FileEntry
-	(*FileListEnd)(nil),     // 11: relvia.v1.FileListEnd
-	(*Address)(nil),         // 12: relvia.v1.Address
+	(TransferStatus)(0),     // 0: relvia.v1.TransferStatus
+	(*Envelope)(nil),        // 1: relvia.v1.Envelope
+	(*Hello)(nil),           // 2: relvia.v1.Hello
+	(*Ping)(nil),            // 3: relvia.v1.Ping
+	(*Pong)(nil),            // 4: relvia.v1.Pong
+	(*ProfileUpdate)(nil),   // 5: relvia.v1.ProfileUpdate
+	(*FileListUpdate)(nil),  // 6: relvia.v1.FileListUpdate
+	(*FileListRequest)(nil), // 7: relvia.v1.FileListRequest
+	(*FileListHeader)(nil),  // 8: relvia.v1.FileListHeader
+	(*SharedFolder)(nil),    // 9: relvia.v1.SharedFolder
+	(*FileListDir)(nil),     // 10: relvia.v1.FileListDir
+	(*FileEntry)(nil),       // 11: relvia.v1.FileEntry
+	(*FileListEnd)(nil),     // 12: relvia.v1.FileListEnd
+	(*HashListRequest)(nil), // 13: relvia.v1.HashListRequest
+	(*HashListReply)(nil),   // 14: relvia.v1.HashListReply
+	(*ChunkRequest)(nil),    // 15: relvia.v1.ChunkRequest
+	(*ChunkReply)(nil),      // 16: relvia.v1.ChunkReply
+	(*Address)(nil),         // 17: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
-	1,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
-	2,  // 1: relvia.v1.Envelope.ping:type_name -> relvia.v1.Ping
-	3,  // 2: relvia.v1.Envelope.pong:type_name -> relvia.v1.Pong
-	4,  // 3: relvia.v1.Envelope.profile_update:type_name -> relvia.v1.ProfileUpdate
-	5,  // 4: relvia.v1.Envelope.file_list_update:type_name -> relvia.v1.FileListUpdate
-	6,  // 5: relvia.v1.Envelope.file_list_request:type_name -> relvia.v1.FileListRequest
-	7,  // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
-	9,  // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
-	11, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
-	12, // 9: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	12, // 10: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	12, // 11: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	8,  // 12: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
-	10, // 13: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	2,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
+	3,  // 1: relvia.v1.Envelope.ping:type_name -> relvia.v1.Ping
+	4,  // 2: relvia.v1.Envelope.pong:type_name -> relvia.v1.Pong
+	5,  // 3: relvia.v1.Envelope.profile_update:type_name -> relvia.v1.ProfileUpdate
+	6,  // 4: relvia.v1.Envelope.file_list_update:type_name -> relvia.v1.FileListUpdate
+	7,  // 5: relvia.v1.Envelope.file_list_request:type_name -> relvia.v1.FileListRequest
+	8,  // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
+	10, // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
+	12, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
+	13, // 9: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
+	14, // 10: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
+	15, // 11: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
+	16, // 12: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
+	17, // 13: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	17, // 14: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	17, // 15: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	9,  // 16: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	11, // 17: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	0,  // 18: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
+	0,  // 19: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -977,19 +1346,24 @@ func file_peer_proto_init() {
 		(*Envelope_FileListHeader)(nil),
 		(*Envelope_FileListDir)(nil),
 		(*Envelope_FileListEnd)(nil),
+		(*Envelope_HashListRequest)(nil),
+		(*Envelope_HashListReply)(nil),
+		(*Envelope_ChunkRequest)(nil),
+		(*Envelope_ChunkReply)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   12,
+			NumEnums:      1,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_peer_proto_goTypes,
 		DependencyIndexes: file_peer_proto_depIdxs,
+		EnumInfos:         file_peer_proto_enumTypes,
 		MessageInfos:      file_peer_proto_msgTypes,
 	}.Build()
 	File_peer_proto = out.File

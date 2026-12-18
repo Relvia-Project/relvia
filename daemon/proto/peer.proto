@@ -23,6 +23,12 @@ message Envelope {
     FileListHeader file_list_header = 18;
     FileListDir file_list_dir = 19;
     FileListEnd file_list_end = 20;
+
+    // 64-79: transfers.
+    HashListRequest hash_list_request = 64;
+    HashListReply hash_list_reply = 65;
+    ChunkRequest chunk_request = 66;
+    ChunkReply chunk_reply = 67;
   }
   // 21-31: more file-list messages. 32-47: availability (Phase 5).
   // 48-63: reachability, introductions and relay (Phase 6).
@@ -112,4 +118,46 @@ message FileEntry {
 
 message FileListEnd {
   uint64 files = 1; // FileEntry count sent, as a check
+}
+
+// --- Transfers ---------------------------------------------------------------
+//
+// Files are identified by root hash and size (see internal/index). Each
+// request opens its own stream: one request frame out, one reply frame
+// back, and on success the raw bytes after it. Requests name content,
+// never paths, and are answered only from files the requester may see.
+
+// HashListRequest asks for a file's chunk hashes. A TRANSFER_OK reply is
+// followed by 32 bytes per chunk; the requester checks them against the
+// root hash before using them.
+message HashListRequest {
+  bytes root_hash = 1;
+  uint64 size = 2;
+}
+
+message HashListReply {
+  TransferStatus status = 1;
+  uint32 chunk_size = 2; // 1 MiB
+}
+
+// ChunkRequest asks for one chunk. A TRANSFER_OK reply is followed by the
+// chunk's bytes: chunk_size of them, fewer for the file's last chunk.
+message ChunkRequest {
+  bytes root_hash = 1;
+  uint64 size = 2;
+  uint64 index = 3;
+}
+
+message ChunkReply {
+  TransferStatus status = 1;
+}
+
+enum TransferStatus {
+  TRANSFER_OK = 0;
+  // No file with this content is shared with the requester.
+  TRANSFER_NOT_FOUND = 1;
+  // Too many requests are being served; try again shortly.
+  TRANSFER_BUSY = 2;
+  // The file changed or can't be read; it is being indexed again.
+  TRANSFER_UNAVAILABLE = 3;
 }
