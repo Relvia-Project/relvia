@@ -27,7 +27,7 @@ apt-get install -y -qq --no-install-recommends ca-certificates wget file g++ mak
 
 # Qt and Go.
 pip3 install -q aqtinstall
-aqt install-qt -O "$work/qt" linux desktop "$QT_VERSION" linux_gcc_64 >/dev/null
+(cd "$work" && aqt install-qt -O "$work/qt" linux desktop "$QT_VERSION" linux_gcc_64 >/dev/null)
 qt="$work/qt/$QT_VERSION/gcc_64"
 wget -q -O- "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" | tar -C "$work" -xz
 export PATH="$work/go/bin:$PATH"
