@@ -57,7 +57,8 @@ type Options struct {
 	Log *slog.Logger
 	// Port is the local UDP port to forward.
 	Port uint16
-	// OnChange is called when the status changes.
+	// OnChange is called when the status changes, from the mapper's own
+	// goroutine (never from Start).
 	OnChange func(Status)
 
 	// For tests: the router's address, its NAT-PMP/PCP port, and a UPnP
@@ -123,7 +124,11 @@ func New(opts Options) *Mapper {
 func (m *Mapper) Start(ctx context.Context) {
 	ctx, m.cancel = context.WithCancel(ctx)
 	m.done = make(chan struct{})
-	m.setStatus(Status{State: StateProbing})
+	// Not setStatus: OnChange is never called from Start, so callers may
+	// start a mapper while holding a lock that OnChange takes.
+	m.mu.Lock()
+	m.status = Status{State: StateProbing}
+	m.mu.Unlock()
 	go m.run(ctx)
 }
 

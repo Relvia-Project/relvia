@@ -318,3 +318,33 @@ func TestRebind(t *testing.T) {
 		t.Fatal("failed rebind moved the port")
 	}
 }
+
+// A node on a real interface starts port mapping and LAN discovery while
+// starting up; that used to deadlock (the mapper reported "probing" back to
+// the manager while the manager held its lock).
+func TestStartWithPortMappingAndLAN(t *testing.T) {
+	done := make(chan *node, 1)
+	go func() {
+		done <- newNodeWith(t, "a", false, func(o *Options) {
+			o.Listen = "0.0.0.0:0"
+			o.PortMapping = true
+			o.LANDiscovery = true
+			o.LANPort = 47599
+			o.PortMap = portmap.Options{
+				Gateway: func() (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil },
+				PMPPort: 9, // discard: nothing answers
+				NoUPnP:  true,
+			}
+		})
+	}()
+	select {
+	case n := <-done:
+		r := n.m.Reachability()
+		if r.Summary == "" {
+			t.Fatalf("no summary: %+v", r)
+		}
+		n.stop()
+	case <-time.After(10 * time.Second):
+		t.Fatal("Start did not return")
+	}
+}

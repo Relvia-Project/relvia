@@ -151,6 +151,7 @@ func (m *Manager) startMapperLocked() {
 	opts.OnChange = m.mappingChanged
 	m.mapper = portmap.New(opts)
 	m.mapper.Start(m.ctx)
+	m.mapping = m.mapper.Status()
 }
 
 func (m *Manager) stopMapper() {
