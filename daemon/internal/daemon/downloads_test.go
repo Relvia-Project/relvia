@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package daemon
+
+import (
+	"bytes"
+	"encoding/json"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/transfer"
+)
+
+func randomBytes(n int, seed byte) []byte {
+	b := make([]byte, n)
+	rand.NewChaCha8([32]byte{seed}).Read(b)
+	return b
+}
+
+func download(t *testing.T, c *control.Client, id int64) (api.Download, bool) {
+	t.Helper()
+	for _, d := range call[api.DownloadList](t, c, "downloads.list", nil).Downloads {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return api.Download{}, false
+}
+
+func waitDownload(t *testing.T, c *control.Client, id int64, state string) api.Download {
+	t.Helper()
+	var d api.Download
+	eventually(t, "download "+state, func() bool {
+		d, _ = download(t, c, id)
+		return d.State == state
+	})
+	return d
+}
+
+func fileByName(t *testing.T, l api.BrowseListing, name string) api.BrowseFile {
+	t.Helper()
+	for _, f := range l.Files {
+		if f.Name == name {
+			return f
+		}
+	}
+	t.Fatalf("no %s in %+v", name, l)
+	return api.BrowseFile{}
+}
+
+func sameContent(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("%s differs from the original", path)
+	}
+}
+
+// TestDownloadsEndToEnd is the Phase 4 daemon test: Bob downloads a file
+// and a folder from Alice through the control API, the files land in his
+// download folder (a share, so they count as files he has), Alice lists the
+// upload, and a queued download survives a restart.
+func TestDownloadsEndToEnd(t *testing.T) {
+	alice := startDaemon(t, "")
+	bobHome := t.TempDir()
+	bob, stopBob := startDaemonIn(t, bobHome, "")
+
+	films := t.TempDir()
+	big := randomBytes(3*1024*1024+4321, 1)
+	second := randomBytes(1024*1024+7, 2)
+	writeFiles(t, films, map[string]string{
+		"big.bin":               string(big),
+		"second.bin":            string(second),
+		"Show/S1/e1.txt":        "episode one",
+		"Show/S1/e2.txt":        "episode two",
+		"Show/extra.txt":        "extra",
+		"Show/S1/Deep/note.txt": "",
+	})
+	sh := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: films, Name: "Films"})
+	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == 6 })
+	aID, bID := befriend(t, alice, bob)
+	eventually(t, "Bob has Alice's list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == 6
+	})
+
+	var bobEvents notifications
+	bobEvents.attach(bob)
+	call[api.SubscribeResult](t, bob, "daemon.subscribe", api.SubscribeParams{Topics: []string{"download"}})
+
+	// The download folder becomes a share of its own, visible to friends.
+	dlDir := filepath.Join(t.TempDir(), "Relvia downloads")
+	no := false
+	st := call[api.DownloadSettings](t, bob, "downloads.setSettings", api.DownloadSettingsParams{Dir: &dlDir, ShareDownloads: &no})
+	if st.Dir != dlDir || st.ShareDownloads || st.ShareID == 0 || st.SharePath != dlDir || st.ShareError != "" {
+		t.Fatalf("settings %+v", st)
+	}
+	dlShare, _ := shareByID(t, bob, st.ShareID)
+	if dlShare.AllFriends || len(dlShare.Friends) != 0 || dlShare.Name != "Downloads" {
+		t.Fatalf("download share %+v", dlShare)
+	}
+	yes := true
+	call[api.DownloadSettings](t, bob, "downloads.setSettings", api.DownloadSettingsParams{ShareDownloads: &yes})
+	if s, _ := shareByID(t, bob, st.ShareID); !s.AllFriends {
+		t.Fatalf("sharing downloads didn't change the share: %+v", s)
+	}
+
+	// One file.
+	sid := browse(t, bob, aID.ID, 0, "").Folders[0].ShareID
+	f := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin")
+	d := call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.Fingerprint, Hash: f.Hash,
+		Size: f.Size, Name: f.Name})
+	if d.Friend != aID.ID || d.Dir != dlDir || d.Chunks != 4 {
+		t.Fatalf("added %+v", d)
+	}
+	d = waitDownload(t, bob, d.ID, api.DownloadCompleted)
+	if d.Path != filepath.Join(dlDir, "big.bin") || d.DoneBytes != int64(len(big)) || d.ChunksDone != 4 ||
+		d.CompletedAt == nil || d.EtaSeconds != -1 {
+		t.Fatalf("completed %+v", d)
+	}
+	sameContent(t, d.Path, big)
+	if !bobEvents.has(func(m string, p json.RawMessage) bool {
+		var ev api.Download
+		return m == "download.state" && json.Unmarshal(p, &ev) == nil && ev.ID == d.ID && ev.State == api.DownloadCompleted
+	}) {
+		t.Fatal("no download.state event for the completion")
+	}
+	// Indexed at once, without hashing it again: Alice's file shows as had.
+	eventually(t, "marked as had", func() bool {
+		h := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin").Have
+		return h != nil && h.ShareID == st.ShareID && h.Path == "big.bin"
+	})
+	// Alice sees the upload.
+	ups := call[api.UploadsEvent](t, alice, "uploads.list", nil)
+	if len(ups.Uploads) != 1 || ups.Uploads[0].Friend != bID.ID || ups.Uploads[0].Bytes != int64(len(big)) ||
+		ups.Uploads[0].ShareName != "Films" || ups.Uploads[0].Path != "big.bin" {
+		t.Fatalf("uploads %+v", ups)
+	}
+
+	// A folder, with its structure.
+	res := call[api.DownloadAddFolderResult](t, bob, "downloads.addFolder", api.DownloadAddFolderParams{
+		Friend: aID.ID, ShareID: sid, Path: "Show"})
+	if res.Files != 4 || res.Group.Name != "Show" || res.Bytes != int64(len("episode one")*2+len("extra")) {
+		t.Fatalf("folder %+v", res)
+	}
+	list := call[api.DownloadList](t, bob, "downloads.list", nil)
+	if len(list.Groups) != 1 || list.Groups[0].ID != res.Group.ID {
+		t.Fatalf("groups %+v", list.Groups)
+	}
+	for _, d := range list.Downloads {
+		if d.GroupID == res.Group.ID {
+			waitDownload(t, bob, d.ID, api.DownloadCompleted)
+		}
+	}
+	for rel, want := range map[string]string{"S1/e1.txt": "episode one", "S1/e2.txt": "episode two",
+		"extra.txt": "extra", "S1/Deep/note.txt": ""} {
+		sameContent(t, filepath.Join(dlDir, "Show", filepath.FromSlash(rel)), []byte(want))
+	}
+
+	// Elsewhere than the download folder: assembled there, not indexed.
+	other := t.TempDir()
+	e := fileByName(t, browse(t, bob, aID.ID, sid, "Show"), "extra.txt")
+	d2 := call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.ID, Hash: e.Hash,
+		Size: e.Size, Name: e.Name, Dir: other})
+	d2 = waitDownload(t, bob, d2.ID, api.DownloadCompleted)
+	if d2.Path != filepath.Join(other, "extra.txt") {
+		t.Fatalf("elsewhere: %s", d2.Path)
+	}
+	if _, err := os.Stat(filepath.Join(other, transfer.IncompleteDir)); !os.IsNotExist(err) {
+		t.Fatalf("incomplete folder left in %s", other)
+	}
+
+	// Clearing drops finished downloads (and the group) from the list only.
+	call[bool](t, bob, "downloads.clear", nil)
+	if l := call[api.DownloadList](t, bob, "downloads.list", nil); len(l.Downloads) != 0 || len(l.Groups) != 0 {
+		t.Fatalf("after clear: %+v", l)
+	}
+	sameContent(t, filepath.Join(dlDir, "big.bin"), big)
+
+	// Queued, then the daemon restarts: it carries on afterwards. Adding
+	// the same file again returns the same download.
+	g := fileByName(t, browse(t, bob, aID.ID, sid, ""), "second.bin")
+	add := api.DownloadAddParams{Friend: aID.ID, Hash: g.Hash, Size: g.Size, Name: g.Name}
+	d3 := call[api.Download](t, bob, "downloads.add", add)
+	if again := call[api.Download](t, bob, "downloads.add", add); again.ID != d3.ID {
+		if again.State != api.DownloadCompleted || d3.State != api.DownloadCompleted {
+			t.Fatalf("added twice: %d and %d", d3.ID, again.ID)
+		}
+	}
+	stopBob()
+	bob, _ = startDaemonIn(t, bobHome, "")
+	d3 = waitDownload(t, bob, d3.ID, api.DownloadCompleted)
+	sameContent(t, d3.Path, second)
+
+	// Errors.
+	if err := bob.Call(ctxT(t), "downloads.pause", api.DownloadIDsParams{IDs: []int64{999}}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("pause unknown: %v", err)
+	}
+	if err := bob.Call(ctxT(t), "downloads.add", api.DownloadAddParams{Friend: aID.ID, Hash: "zz", Name: "x"}, nil); err == nil {
+		t.Fatal("bad hash accepted")
+	}
+	if err := bob.Call(ctxT(t), "downloads.addFolder", api.DownloadAddFolderParams{Friend: aID.ID, ShareID: sid, Path: "nope"}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("missing folder: %v", err)
+	}
+}

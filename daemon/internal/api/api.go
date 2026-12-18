@@ -360,6 +360,15 @@ type BrowseFile struct {
 	Hash    string     `json:"hash"` // root hash, hex
 	Kind    string     `json:"kind"` // video, audio, image, archive, document, other
 	Have    *LocalCopy `json:"have,omitempty"`
+	// Downloading is set while we're downloading this content.
+	Downloading *DownloadRef `json:"downloading,omitempty"`
+}
+
+// DownloadRef points at an unfinished download of a file in a listing.
+type DownloadRef struct {
+	ID        int64  `json:"id"`
+	State     string `json:"state"`
+	DoneBytes int64  `json:"doneBytes"`
 }
 
 // LocalCopy is our own copy of a friend's file: same content, found in one
@@ -418,6 +427,8 @@ type SearchResult struct {
 	// Locations lists the copies, best match first.
 	Locations []SearchLocation `json:"locations"`
 	Have      *LocalCopy       `json:"have,omitempty"` // we already have it
+	// Downloading is set while we're downloading this content.
+	Downloading *DownloadRef `json:"downloading,omitempty"`
 }
 
 // SearchResults is the result of search.query.
@@ -432,4 +443,166 @@ type SearchResults struct {
 // sync state) changed.
 type FileListChanged struct {
 	Friend string `json:"friend"`
+}
+
+// Download states.
+const (
+	DownloadQueued    = "queued"
+	DownloadActive    = "active"
+	DownloadPaused    = "paused"
+	DownloadCompleted = "completed"
+	DownloadFailed    = "failed"
+)
+
+// Download is one file in downloads.list, and the download.state event.
+type Download struct {
+	ID      int64  `json:"id"`
+	GroupID int64  `json:"groupId,omitempty"` // its folder download, if any
+	Name    string `json:"name"`              // as the friend names it
+	Hash    string `json:"hash"`
+	Size    int64  `json:"size"`
+	// RelDir is the folder within a folder download ('/'-separated).
+	RelDir string `json:"relDir,omitempty"`
+	Dir    string `json:"dir"`            // daemon-side folder it goes to
+	Path   string `json:"path,omitempty"` // daemon-side file, once completed
+	Friend string `json:"friend"`         // who it was added from
+	// Current is the friend it's coming from right now.
+	Current string `json:"current,omitempty"`
+	// State: queued, active, paused, completed or failed.
+	State string `json:"state"`
+	// Status details a queued or active download: waiting (no friend with
+	// the file is online), connecting, checking, downloading or finishing.
+	Status string `json:"status,omitempty"`
+	// Error is why it's paused or failed, or the last problem while queued.
+	Error       string     `json:"error,omitempty"`
+	DoneBytes   int64      `json:"doneBytes"`
+	BytesPerSec float64    `json:"bytesPerSec"`
+	EtaSeconds  int64      `json:"etaSeconds"` // -1: unknown
+	Chunks      int64      `json:"chunks"`
+	ChunksDone  int64      `json:"chunksDone"`
+	Position    int64      `json:"position"` // in the queue, from 1
+	AddedAt     time.Time  `json:"addedAt"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+}
+
+// DownloadGroup is a folder download.
+type DownloadGroup struct {
+	ID      int64     `json:"id"`
+	Name    string    `json:"name"`
+	Dir     string    `json:"dir"` // where its folder was created
+	AddedAt time.Time `json:"addedAt"`
+}
+
+// DownloadList is the result of downloads.list.
+type DownloadList struct {
+	Downloads []Download      `json:"downloads"`
+	Groups    []DownloadGroup `json:"groups"`
+}
+
+// DownloadAddParams is the request of downloads.add: a file from a
+// friend's list (browse or search).
+type DownloadAddParams struct {
+	Friend string `json:"friend"`
+	Hash   string `json:"hash"`
+	Size   int64  `json:"size"`
+	Name   string `json:"name"`
+	// Dir is the daemon-side folder to save it in (default: the download
+	// folder).
+	Dir string `json:"dir,omitempty"`
+}
+
+// DownloadAddFolderParams is the request of downloads.addFolder: a folder
+// of a friend's share (Path "" for the whole share), with everything in it.
+type DownloadAddFolderParams struct {
+	Friend  string `json:"friend"`
+	ShareID int64  `json:"shareId"`
+	Path    string `json:"path,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+}
+
+// DownloadAddFolderResult is the result of downloads.addFolder.
+type DownloadAddFolderResult struct {
+	Group DownloadGroup `json:"group"`
+	Files int           `json:"files"`
+	Bytes int64         `json:"bytes"`
+}
+
+// DownloadIDsParams selects downloads, individually or by folder download.
+type DownloadIDsParams struct {
+	IDs    []int64 `json:"ids,omitempty"`
+	Groups []int64 `json:"groups,omitempty"`
+	// KeepPartial (downloads.cancel) keeps unfinished downloads' part
+	// files, so adding the same file again resumes it.
+	KeepPartial bool `json:"keepPartial,omitempty"`
+}
+
+// DownloadMoveParams is the request of downloads.move.
+type DownloadMoveParams struct {
+	IDs    []int64 `json:"ids,omitempty"`
+	Groups []int64 `json:"groups,omitempty"`
+	To     string  `json:"to"` // top, up, down or bottom
+}
+
+// DownloadProgress is one running download in a download.progress event.
+type DownloadProgress struct {
+	ID          int64   `json:"id"`
+	Status      string  `json:"status,omitempty"`
+	DoneBytes   int64   `json:"doneBytes"`
+	ChunksDone  int64   `json:"chunksDone"`
+	BytesPerSec float64 `json:"bytesPerSec"`
+	EtaSeconds  int64   `json:"etaSeconds"`
+}
+
+// DownloadProgressEvent is the download.progress event, sent about twice a
+// second while downloads run (and once when they stop).
+type DownloadProgressEvent struct {
+	Downloads   []DownloadProgress `json:"downloads"`
+	BytesPerSec float64            `json:"bytesPerSec"` // all downloads
+}
+
+// DownloadSettings is the result of downloads.getSettings.
+type DownloadSettings struct {
+	// Dir is the download folder. It's always indexed, so finished
+	// downloads count as files we have.
+	Dir string `json:"dir"`
+	// ShareDownloads: friends can see the download folder.
+	ShareDownloads bool `json:"shareDownloads"`
+	MaxActive      int  `json:"maxActive"` // downloads running at once
+	// ShareID is the share covering the download folder (0 until the
+	// folder is first used). SharePath differs from Dir when the folder is
+	// inside another share, whose visibility then applies.
+	ShareID   int64  `json:"shareId,omitempty"`
+	SharePath string `json:"sharePath,omitempty"`
+	// ShareError says why the folder couldn't be made a share.
+	ShareError string `json:"shareError,omitempty"`
+}
+
+// DownloadSettingsParams is the request of downloads.setSettings.
+type DownloadSettingsParams struct {
+	Dir            *string `json:"dir,omitempty"`
+	ShareDownloads *bool   `json:"shareDownloads,omitempty"`
+	MaxActive      *int    `json:"maxActive,omitempty"`
+}
+
+// Upload is a file a friend is downloading from us (or did recently).
+type Upload struct {
+	Friend       string    `json:"friend"`
+	Name         string    `json:"name"`
+	Hash         string    `json:"hash"`
+	Size         int64     `json:"size"`
+	ShareID      int64     `json:"shareId"`
+	ShareName    string    `json:"shareName"`
+	Path         string    `json:"path"` // within the share, '/'-separated
+	Bytes        int64     `json:"bytes"`
+	BytesPerSec  float64   `json:"bytesPerSec"`
+	Active       bool      `json:"active"`
+	StartedAt    time.Time `json:"startedAt"`
+	LastActiveAt time.Time `json:"lastActiveAt"`
+}
+
+// UploadsEvent is the upload.progress event: the uploads list, sent every
+// second while uploads are active (and once when they stop).
+type UploadsEvent struct {
+	Uploads     []Upload `json:"uploads"`
+	BytesPerSec float64  `json:"bytesPerSec"`
 }

@@ -27,7 +27,7 @@ const (
 )
 
 // registerFileLists serves browse.list and search.query.
-func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
+func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, dl *downloads) {
 	srv.Register("browse.list", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
 		var req api.BrowseParams
 		if err := control.DecodeParams(p, &req); err != nil {
@@ -65,8 +65,10 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
 		if err != nil {
 			return nil, err
 		}
+		busy := dl.unfinished(keys)
 		for i, k := range keys {
 			out.Files[i].Have = localCopy(have, k)
+			out.Files[i].Downloading = busy[k]
 		}
 		return out, nil
 	})
@@ -135,8 +137,10 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
 		if err != nil {
 			return nil, err
 		}
+		busy := dl.unfinished(keys)
 		for i, k := range keys {
 			out.Results[i].Have = localCopy(have, k)
+			out.Results[i].Downloading = busy[k]
 		}
 		return out, nil
 	})

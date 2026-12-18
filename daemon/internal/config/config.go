@@ -18,10 +18,22 @@ import (
 // runtime will live in the database; this file holds what a headless install
 // needs before any GUI has connected.
 type Config struct {
-	Log     LogConfig     `toml:"log"`
-	Control ControlConfig `toml:"control"`
-	Peer    PeerConfig    `toml:"peer"`
-	Index   IndexConfig   `toml:"index"`
+	Log       LogConfig       `toml:"log"`
+	Control   ControlConfig   `toml:"control"`
+	Peer      PeerConfig      `toml:"peer"`
+	Index     IndexConfig     `toml:"index"`
+	Transfers TransfersConfig `toml:"transfers"`
+}
+
+// TransfersConfig controls downloads. The GUI's settings, once changed,
+// take precedence.
+type TransfersConfig struct {
+	// DownloadDir is the initial download folder (default: Downloads/Relvia
+	// in the user's home folder).
+	DownloadDir string `toml:"download_dir"`
+	// ShareDownloads makes the download folder visible to all friends
+	// (default true); otherwise it's indexed but shared with nobody.
+	ShareDownloads *bool `toml:"share_downloads"`
 }
 
 // IndexConfig controls share scanning.
@@ -105,6 +117,13 @@ rescan_interval = "6h"
 # Linux: most folders to watch for changes (0 = half the system limit,
 # fs.inotify.max_user_watches). Shares that don't fit rely on rescans.
 # max_watches = 0
+
+[transfers]
+# Where downloads go (default: Downloads/Relvia in your home folder). The
+# folder is always indexed, so finished downloads count as files you have.
+# download_dir = "/srv/relvia/downloads"
+# Let all friends see the download folder (true) or nobody (false).
+# share_downloads = true
 `
 
 // Load reads the config file at path. If it does not exist, a commented

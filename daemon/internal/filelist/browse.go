@@ -212,3 +212,73 @@ func (s *Service) Search(q Query) (Results, error) {
 	out.Elapsed = time.Since(start)
 	return out, nil
 }
+
+// TreeFile is a file found by Tree.
+type TreeFile struct {
+	RelDir string // folder below the starting one, '/'-separated ("" in it)
+	File
+}
+
+// ErrTooMany is returned when a folder holds more files than asked for.
+var ErrTooMany = errors.New("too many files")
+
+// Tree lists every file in a folder of a friend's share and below (path ""
+// for the whole share), up to limit files. It also returns the share's
+// name.
+func (s *Service) Tree(p identity.PeerID, shareID int64, path string, limit int) ([]TreeFile, string, error) {
+	path = strings.Trim(path, "/")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.lists[p]
+	if l == nil {
+		return nil, "", ErrNotFound
+	}
+	sh, ok := l.shares[shareID]
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	if _, ok := sh.dirs[path]; !ok {
+		return nil, "", ErrNotFound
+	}
+	var out []TreeFile
+	var walk func(dir, rel string) error
+	walk = func(dir, rel string) error {
+		d := sh.dirs[dir]
+		names := make([]string, 0, len(d.files))
+		for name := range d.files {
+			names = append(names, name)
+		}
+		slices.SortFunc(names, compareNames)
+		for _, name := range names {
+			doc, ok := s.ix.Doc(d.files[name])
+			if !ok {
+				continue
+			}
+			if len(out) >= limit {
+				return ErrTooMany
+			}
+			out = append(out, TreeFile{RelDir: rel, File: File{Name: name, Size: doc.Size, Mtime: doc.Mtime,
+				Hash: doc.Hash}})
+		}
+		subs := make([]string, 0, len(d.subdirs))
+		for name := range d.subdirs {
+			subs = append(subs, name)
+		}
+		slices.SortFunc(subs, compareNames)
+		for _, name := range subs {
+			sub, subRel := name, name
+			if dir != "" {
+				sub = dir + "/" + name
+			}
+			if rel != "" {
+				subRel = rel + "/" + name
+			}
+			if err := walk(sub, subRel); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err := walk(path, "")
+	return out, sh.name, err
+}

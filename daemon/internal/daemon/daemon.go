@@ -26,6 +26,7 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/remote"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/tlsutil"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/transfer"
 	"git.drakia.xyz/Relvia/slop/daemon/proto"
 )
 
@@ -100,8 +101,10 @@ func Run(ctx context.Context, opts Options) error {
 		listen = opts.Config.Peer.Listen
 	}
 	fr := &friends{id: id, db: db, srv: srv}
-	// fl is set before the peer manager starts, so its callbacks see it.
+	// fl and dl are set before the peer manager starts, so its callbacks
+	// see them.
 	var fl *filelist.Service
+	dl := &downloads{db: db, srv: srv, fr: fr, log: opts.Log.With("component", "transfer")}
 	fr.pm = peer.New(peer.Options{
 		Log:            opts.Log.With("component", "peer"),
 		Identity:       id,
@@ -110,19 +113,21 @@ func Run(ctx context.Context, opts Options) error {
 		Addresses:      opts.Config.Peer.Addresses,
 		Name:           name,
 		AcceptRequests: acceptRequests,
-		Features:       []string{filelist.Feature},
+		Features:       []string{filelist.Feature, transfer.Feature},
 		OnEvent: func(ev peer.Event) {
 			fr.onEvent(ev)
 			switch ev.Kind {
 			case peer.SessionStarted:
 				fl.PeerConnected(ev.ID)
+				dl.m.Schedule()
 			case peer.FriendsChanged:
 				fl.FriendsChanged()
+				dl.friendsChanged()
 			}
 		},
 		OnMessage: func(p identity.PeerID, env *pb.Envelope) { fl.HandleMessage(p, env) },
 		OnStream: func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
-			if !fl.HandleStream(p, first, st) {
+			if !fl.HandleStream(p, first, st) && !dl.up.HandleStream(p, first, st) {
 				st.CancelRead(streamUnknown)
 				st.CancelWrite(streamUnknown)
 			}
@@ -142,6 +147,7 @@ func Run(ctx context.Context, opts Options) error {
 		Shares:  sh.all,
 		Friends: fr.friendIDs,
 		OnChange: func(p identity.PeerID) {
+			dl.m.ListsChanged()
 			srv.Broadcast("filelist.changed", api.FileListChanged{Friend: p.String()})
 			if st, ok := fr.pm.Friend(p); ok {
 				srv.Broadcast("friend.status", fr.toAPI(st))
@@ -150,7 +156,33 @@ func Run(ctx context.Context, opts Options) error {
 	})
 	fr.fl = fl
 	sh.onListChanged = fl.LocalChanged
-	registerFileLists(srv, fr, fl)
+
+	dlDir, shareDownloads, maxActive, err := loadDownloadSettings(ctx, db, opts.Config.Transfers)
+	if err != nil {
+		return err
+	}
+	dl.sh, dl.fl = sh, fl
+	dl.dir, dl.share, dl.maxActive = dlDir, shareDownloads, maxActive
+	dl.up = transfer.NewUploader(ctx, transfer.UploaderOptions{
+		Log:     opts.Log.With("component", "upload"),
+		Store:   db,
+		Shares:  sh.all,
+		Friends: fr.friendIDs,
+		Stale:   sh.stale,
+	})
+	dl.m = transfer.NewManager(ctx, transfer.ManagerOptions{
+		Log:       opts.Log.With("component", "download"),
+		Store:     db,
+		Peers:     fr.pm,
+		Friends:   fr.friendIDs,
+		MaxActive: maxActive,
+		Completed: func(path string, _ int64, root, chunks []byte) {
+			sh.addIndexed(context.WithoutCancel(ctx), path, root, chunks)
+		},
+		Changed: dl.changed,
+	})
+	dl.register(srv)
+	registerFileLists(srv, fr, fl, dl)
 	rm := remote.New(remote.Options{
 		Log:          opts.Log.With("component", "remote"),
 		Store:        db,
@@ -185,6 +217,14 @@ func Run(ctx context.Context, opts Options) error {
 		l.Close()
 		return fmt.Errorf("file lists: %w", err)
 	}
+	if err := dl.m.Start(); err != nil {
+		fl.Stop()
+		fr.pm.Stop()
+		rm.Stop()
+		l.Close()
+		return fmt.Errorf("downloads: %w", err)
+	}
+	go dl.progressLoop(ctx)
 	opts.Log.Info("relviad started",
 		"version", buildinfo.Version, "pid", os.Getpid(),
 		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir,
@@ -195,6 +235,8 @@ func Run(ctx context.Context, opts Options) error {
 
 	err = srv.Serve(ctx, l, control.ServeOptions{})
 	rm.Stop()
+	dl.m.Stop()
+	dl.up.Close()
 	fl.Stop()
 	fr.pm.Stop()
 	srv.Wait()

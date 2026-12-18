@@ -317,31 +317,42 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	if !filepath.IsAbs(req.Path) {
-		return nil, control.InvalidParams("path must be absolute")
+	sh := store.Share{
+		Path: req.Path, Name: strings.TrimSpace(req.Name), AllFriends: req.AllFriends == nil || *req.AllFriends,
+		Threads: max(req.Threads, 0), Watch: req.Watch == nil || *req.Watch, RescanMinutes: max(req.RescanMinutes, 0),
 	}
-	path := filepath.Clean(req.Path)
+	if sh.Friends, err = s.resolveFriends(req.Friends); err != nil {
+		return nil, err
+	}
+	if sh, err = s.create(ctx, sh); err != nil {
+		return nil, err
+	}
+	return s.one(ctx, sh.ID)
+}
+
+// create validates and stores a new share, and starts indexing it.
+func (s *shares) create(ctx context.Context, sh store.Share) (store.Share, error) {
+	if !filepath.IsAbs(sh.Path) {
+		return sh, control.InvalidParams("path must be absolute")
+	}
+	path := filepath.Clean(sh.Path)
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
-		return nil, control.InvalidParams("not a folder: %s", path)
+		return sh, control.InvalidParams("not a folder: %s", path)
 	}
 	existing, err := s.db.Shares(ctx)
 	if err != nil {
-		return nil, err
+		return sh, err
 	}
 	for _, e := range existing {
 		if within(path, e.Path) {
-			return nil, control.InvalidParams("%s is already shared (as part of %s)", path, e.Path)
+			return sh, control.InvalidParams("%s is already shared (as part of %s)", path, e.Path)
 		}
 		if within(e.Path, path) {
-			return nil, control.InvalidParams("%s contains the shared folder %s; remove that share first", path, e.Path)
+			return sh, control.InvalidParams("%s contains the shared folder %s; remove that share first", path, e.Path)
 		}
 	}
-	sh := store.Share{
-		Path: path, Name: strings.TrimSpace(req.Name), AllFriends: req.AllFriends == nil || *req.AllFriends,
-		Threads: max(req.Threads, 0), CreatedAt: time.Now(),
-		Watch: req.Watch == nil || *req.Watch, RescanMinutes: max(req.RescanMinutes, 0),
-	}
+	sh.Path, sh.CreatedAt = path, time.Now()
 	if sh.Name == "" {
 		sh.Name = filepath.Base(path)
 		if sh.Name == string(filepath.Separator) || sh.Name == "." || strings.HasSuffix(sh.Name, ":\\") {
@@ -351,14 +362,14 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 			}
 		}
 	}
-	if sh.Friends, err = s.resolveFriends(req.Friends); err != nil {
-		return nil, err
+	if sh.Friends == nil {
+		sh.Friends = []identity.PeerID{}
 	}
 	if sh.ID, err = s.db.AddShare(ctx, sh); err != nil {
 		if errors.Is(err, store.ErrExists) {
-			return nil, control.InvalidParams("%s is already shared", path)
+			return sh, control.InvalidParams("%s is already shared", path)
 		}
-		return nil, err
+		return sh, err
 	}
 	s.mu.Lock()
 	s.cache[sh.ID] = sh
@@ -371,7 +382,61 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 	s.ix.Scan(sh, "")
 	s.srv.Broadcast("share.listChanged", struct{}{})
 	s.listChanged()
-	return s.one(ctx, sh.ID)
+	return sh, nil
+}
+
+// containing returns the share a path is in (or is), if any.
+func (s *shares) containing(p string) (store.Share, bool) {
+	for _, sh := range s.all() {
+		if within(p, sh.Path) {
+			return sh, true
+		}
+	}
+	return store.Share{}, false
+}
+
+// setVisibility shows a share to every friend or to nobody.
+func (s *shares) setVisibility(ctx context.Context, id int64, all bool) error {
+	sh, err := s.db.Share(ctx, id)
+	if err != nil {
+		return err
+	}
+	if sh.AllFriends == all && (all || len(sh.Friends) == 0) {
+		return nil
+	}
+	sh.AllFriends, sh.Friends = all, []identity.PeerID{}
+	if err := s.db.UpdateShare(ctx, sh); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cache[sh.ID] = sh
+	s.mu.Unlock()
+	s.srv.Broadcast("share.listChanged", struct{}{})
+	s.listChanged()
+	return nil
+}
+
+// addIndexed records a finished download in the index, if it landed in a
+// share.
+func (s *shares) addIndexed(ctx context.Context, p string, root, chunks []byte) {
+	sh, ok := s.containing(p)
+	if !ok {
+		return
+	}
+	rel, err := filepath.Rel(sh.Path, p)
+	if err != nil {
+		return
+	}
+	if _, err := s.ix.AddFile(ctx, sh, filepath.ToSlash(rel), root, chunks); err != nil {
+		s.log.Warn("index downloaded file", "path", p, "err", err)
+	}
+}
+
+// stale rescans the folder of an indexed file that changed on disk.
+func (s *shares) stale(shareID int64, relPath string) {
+	if sh, ok := s.share(shareID); ok {
+		s.ix.Scan(sh, store.ParentDir(relPath))
+	}
 }
 
 func (s *shares) one(ctx context.Context, id int64) (api.Share, error) {
