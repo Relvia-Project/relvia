@@ -614,9 +614,11 @@ list names, types and sizes only. They never return file contents.
 | Autostart | Startup registry key / optional Windows service | systemd `--user` unit, or a system unit for servers/NAS |
 | GUI profiles & path mappings | `QSettings` (registry, `HKCU\Software\Relvia`) | `QSettings` (`~/.config/Relvia/relvia-gui.conf`) |
 
-**Headless/NAS:** all daemon locations can be overridden with `--data-dir` or `RELVIA_HOME`. The
-Docker image uses `/config` (identity, DB, config) and expects shares and download folders
-mounted as volumes. It exposes UDP 47530 (peers) and TCP 47531 (remote control).
+**Headless/NAS:** all daemon locations can be overridden with `--home` or `RELVIA_HOME`. The
+Docker image uses `/config` (identity, DB, config, logs) and `/downloads`, and expects shared
+folders mounted as volumes. It exposes UDP 47530 (peers) and TCP 47531 (remote control).
+Controller tokens of the GUI are in the OS keychain (Windows Credential Manager, the Secret
+Service), not in `QSettings`.
 
 ---
 
@@ -1098,6 +1100,55 @@ from the peer socket itself therefore gives the mapping friends would see.
 - **Exit**: a non-technical friend can install, add a friend, and download a file without
   reading docs. A daemon in Docker on a NAS is set up and controlled from a desktop GUI by
   following the guide.
+- **Status: mostly done (2026-12-18).** Left: the test pass on spinning disks and network
+  drives, the exit test with real people, Flatpak, and the optional "Fetch to this computer".
+  - Transfers: `downloads.setSequential` / *Download in Order* picks a download's chunks in
+    order. Alternate speed limits (`altUploadLimit` / `altDownloadLimit`) apply on a weekly
+    schedule (`schedule {enabled, from, to, days}`; a window may cross midnight), checked
+    every 15 s; `download.settingsChanged` reports `altActive`.
+  - Identity: `identity.export` / `identity.import` (PEM-armoured JSON with the key, name,
+    friends and blocked keys; encrypted with Argon2id and XChaCha20-Poly1305 unless saved
+    without a passphrase). An import keeps the old key file, adds friends and blocks, and
+    restarts the daemon in-process with the new identity. CLI `relvia identity export|import`,
+    GUI Settings ▸ General.
+  - GUI: notification area icon and notifications (downloads, friend requests, friends coming
+    online), close to tray, start at sign-in (`--minimized`), stop the local daemon on quit;
+    window layout per connection profile; controller tokens in Windows Credential Manager or
+    the Secret Service (moved from the settings on first use, kept there if no keychain
+    exists). Settings tabs: General, Transfers (with the schedule), Sharing, Network, Privacy,
+    Remote Control, Advanced (data and log folders, log level, a log viewer following `log.tail`,
+    versions to copy).
+  - Indexing: names never shared (`index.ignore`, `*`/`?` patterns, added to the built-in
+    list; changing them rescans every share) and the full rescan interval
+    (`index.rescanMinutes`, 0 = never; a share's own interval still wins), via
+    `index.getSettings` / `index.setSettings`, `relvia index settings` and Settings ▸ Sharing.
+  - Logs: the daemon keeps its last 1000 lines for `log.tail`; `log.setLevel` changes the
+    level at once and keeps it (`--log-level` still wins). CLI `relvia log [-n N] [-f]` and
+    `relvia log level`.
+  - First-run setup: `daemon.status.setupDone`, set by `daemon.setupComplete` (a daemon with
+    friends or shares already counts as set up). The GUI's setup wizard asks for the name, the
+    download folder with the pre-ticked "Share files you download…", folders to share, shows
+    the network check and the friend code, and can go straight to Add Friend. Headless:
+    `relvia setup` (asks, or takes `--name`, `--download-dir`, `--share-downloads`, `--share`,
+    `--yes`).
+  - Hardening: fuzz targets for framed peer messages, LAN beacons, STUN responses, friends'
+    folder paths (they must stay inside the download folder), the JSON-RPC server as a remote
+    client that hasn't logged in, friend codes and identity backups (`scripts/ci/fuzz.sh`).
+    `TestSoak` (`RELVIA_SOAK=<duration>`): four daemons, all friends, download each other's
+    files while daemons restart at random; every download must finish intact and no
+    goroutines may be left. A 10-minute run passed (1092 downloads, 23 restarts).
+  - Packaging (`packaging/`, `scripts/release/`, see `packaging/README.md`): a scratch
+    Docker image for amd64/arm64/armv7 (`/config`, `/downloads`, remote control on, Compose
+    example), static daemon tarballs, `relvia-daemon` .deb/.rpm with per-user and system
+    systemd units, a `relvia-gui` .deb built against the distribution's Qt, an AppImage
+    with Qt 6.8 and the daemon (built on Ubuntu 22.04), and an Inno Setup installer (app,
+    daemon or both; per-user without administrator rights; start at sign-in; `relvia` on
+    PATH). The app icon is rendered from `AppIcon` by `relvia-render-icons`. The headless
+    guide is `docs/headless.md`.
+  - Checked: the Docker image runs setup, pairing and remote control; the .debs install on
+    a clean Debian 13; the AppImage starts its daemon and the setup wizard on a Debian 12 with
+    no Qt; the installer, run silently under Wine, installs each choice, writes the Run and
+    PATH entries, and removes them again on uninstall.
 
 ---
 
