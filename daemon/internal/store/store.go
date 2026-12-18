@@ -39,6 +39,32 @@ var migrations = []string{
 		last_seen_at INTEGER NOT NULL DEFAULT 0,
 		last_addr    TEXT NOT NULL DEFAULT ''
 	);`,
+	// 2: friends, pending friend requests and blocked keys. Keyed by peer
+	// ID (BLAKE3 of the public key); addresses are JSON arrays of host:port.
+	`CREATE TABLE friends (
+		peer_id      BLOB PRIMARY KEY,
+		public_key   BLOB NOT NULL,
+		name         TEXT NOT NULL,
+		nickname     TEXT NOT NULL DEFAULT '',
+		addresses    TEXT NOT NULL DEFAULT '[]',
+		added_at     INTEGER NOT NULL,
+		last_seen_at INTEGER NOT NULL DEFAULT 0,
+		last_addr    TEXT NOT NULL DEFAULT ''
+	);
+	CREATE TABLE friend_requests (
+		peer_id     BLOB PRIMARY KEY,
+		public_key  BLOB NOT NULL,
+		name        TEXT NOT NULL,
+		addresses   TEXT NOT NULL DEFAULT '[]',
+		received_at INTEGER NOT NULL,
+		last_addr   TEXT NOT NULL DEFAULT ''
+	);
+	CREATE TABLE blocked (
+		peer_id    BLOB PRIMARY KEY,
+		public_key BLOB NOT NULL,
+		name       TEXT NOT NULL,
+		blocked_at INTEGER NOT NULL
+	);`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

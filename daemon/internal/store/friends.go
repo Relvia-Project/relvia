@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+)
+
+// ErrExists is returned when adding a row that's already there.
+var ErrExists = errors.New("already exists")
+
+// Friend is a trusted peer.
+type Friend struct {
+	ID         identity.PeerID
+	PublicKey  []byte
+	Name       string   // the name they chose (from their code or Hello)
+	Nickname   string   // our local name for them; empty if none
+	Addresses  []string // host:port hints, newest knowledge first
+	AddedAt    time.Time
+	LastSeenAt time.Time // zero if never connected
+	LastAddr   string    // address of the last connection
+}
+
+// FriendRequest is an unknown peer that connected and asked to be added.
+type FriendRequest struct {
+	ID         identity.PeerID
+	PublicKey  []byte
+	Name       string
+	Addresses  []string
+	ReceivedAt time.Time // most recent attempt
+	LastAddr   string
+}
+
+// BlockedPeer is a key whose friend requests are silently dropped.
+type BlockedPeer struct {
+	ID        identity.PeerID
+	PublicKey []byte
+	Name      string
+	BlockedAt time.Time
+}
+
+func encodeAddrs(a []string) string {
+	if a == nil {
+		a = []string{}
+	}
+	b, _ := json.Marshal(a)
+	return string(b)
+}
+
+func decodeAddrs(s string) []string {
+	var a []string
+	if json.Unmarshal([]byte(s), &a) != nil || a == nil {
+		return []string{}
+	}
+	return a
+}
+
+func peerID(b []byte) identity.PeerID {
+	var id identity.PeerID
+	copy(id[:], b)
+	return id
+}
+
+// AddFriend stores a new friend, removing any pending request or block for
+// the same key. It returns ErrExists if they're already a friend.
+func (s *Store) AddFriend(ctx context.Context, f Friend) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM friends WHERE peer_id = ?`, f.ID[:]).Scan(&one)
+		if err == nil {
+			return ErrExists
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO friends (peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			f.ID[:], f.PublicKey, f.Name, f.Nickname, encodeAddrs(f.Addresses),
+			unix(f.AddedAt), unix(f.LastSeenAt), f.LastAddr); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, f.ID[:]); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM blocked WHERE peer_id = ?`, f.ID[:])
+		return err
+	})
+}
+
+const friendCols = `peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr`
+
+func scanFriend(sc interface{ Scan(...any) error }) (Friend, error) {
+	var f Friend
+	var id []byte
+	var addrs string
+	var added, seen int64
+	if err := sc.Scan(&id, &f.PublicKey, &f.Name, &f.Nickname, &addrs, &added, &seen, &f.LastAddr); err != nil {
+		return f, err
+	}
+	f.ID = peerID(id)
+	f.Addresses = decodeAddrs(addrs)
+	f.AddedAt, f.LastSeenAt = fromUnix(added), fromUnix(seen)
+	return f, nil
+}
+
+// Friend returns one friend.
+func (s *Store) Friend(ctx context.Context, id identity.PeerID) (Friend, error) {
+	f, err := scanFriend(s.db.QueryRowContext(ctx, `SELECT `+friendCols+` FROM friends WHERE peer_id = ?`, id[:]))
+	if errors.Is(err, sql.ErrNoRows) {
+		return f, ErrNotFound
+	}
+	return f, err
+}
+
+// Friends lists all friends in the order they were added.
+func (s *Store) Friends(ctx context.Context) ([]Friend, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+friendCols+` FROM friends ORDER BY added_at, peer_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Friend
+	for rows.Next() {
+		f, err := scanFriend(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// DeleteFriend removes a friend.
+func (s *Store) DeleteFriend(ctx context.Context, id identity.PeerID) error {
+	return s.expectOne(s.db.ExecContext(ctx, `DELETE FROM friends WHERE peer_id = ?`, id[:]))
+}
+
+// SetFriendNickname sets our local name for a friend ("" clears it).
+func (s *Store) SetFriendNickname(ctx context.Context, id identity.PeerID, nickname string) error {
+	return s.expectOne(s.db.ExecContext(ctx, `UPDATE friends SET nickname = ? WHERE peer_id = ?`, nickname, id[:]))
+}
+
+// UpdateFriendProfile records what a friend told us about themselves.
+func (s *Store) UpdateFriendProfile(ctx context.Context, id identity.PeerID, name string, addrs []string) error {
+	return s.expectOne(s.db.ExecContext(ctx,
+		`UPDATE friends SET name = ?, addresses = ? WHERE peer_id = ?`, name, encodeAddrs(addrs), id[:]))
+}
+
+// TouchFriend records a connection to a friend.
+func (s *Store) TouchFriend(ctx context.Context, id identity.PeerID, addr string, at time.Time) error {
+	return s.expectOne(s.db.ExecContext(ctx,
+		`UPDATE friends SET last_seen_at = ?, last_addr = ? WHERE peer_id = ?`, unix(at), addr, id[:]))
+}
+
+// PutFriendRequest records (or refreshes) a pending request.
+func (s *Store) PutFriendRequest(ctx context.Context, r FriendRequest) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO friend_requests (peer_id, public_key, name, addresses, received_at, last_addr)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(peer_id) DO UPDATE SET name = excluded.name, addresses = excluded.addresses,
+		   received_at = excluded.received_at, last_addr = excluded.last_addr`,
+		r.ID[:], r.PublicKey, r.Name, encodeAddrs(r.Addresses), unix(r.ReceivedAt), r.LastAddr)
+	return err
+}
+
+const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr`
+
+func scanRequest(sc interface{ Scan(...any) error }) (FriendRequest, error) {
+	var r FriendRequest
+	var id []byte
+	var addrs string
+	var at int64
+	if err := sc.Scan(&id, &r.PublicKey, &r.Name, &addrs, &at, &r.LastAddr); err != nil {
+		return r, err
+	}
+	r.ID, r.Addresses, r.ReceivedAt = peerID(id), decodeAddrs(addrs), fromUnix(at)
+	return r, nil
+}
+
+// FriendRequest returns one pending request.
+func (s *Store) FriendRequest(ctx context.Context, id identity.PeerID) (FriendRequest, error) {
+	r, err := scanRequest(s.db.QueryRowContext(ctx, `SELECT `+requestCols+` FROM friend_requests WHERE peer_id = ?`, id[:]))
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	return r, err
+}
+
+// FriendRequests lists pending requests, newest first.
+func (s *Store) FriendRequests(ctx context.Context) ([]FriendRequest, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+requestCols+` FROM friend_requests ORDER BY received_at DESC, peer_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FriendRequest
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CountFriendRequests returns the number of pending requests.
+func (s *Store) CountFriendRequests(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM friend_requests`).Scan(&n)
+	return n, err
+}
+
+// DeleteFriendRequest drops a pending request.
+func (s *Store) DeleteFriendRequest(ctx context.Context, id identity.PeerID) error {
+	return s.expectOne(s.db.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, id[:]))
+}
+
+// Block adds a key to the deny list and removes it as a friend and as a
+// pending request.
+func (s *Store) Block(ctx context.Context, b BlockedPeer) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO blocked (peer_id, public_key, name, blocked_at) VALUES (?, ?, ?, ?)
+			 ON CONFLICT(peer_id) DO UPDATE SET name = excluded.name`,
+			b.ID[:], b.PublicKey, b.Name, unix(b.BlockedAt)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM friends WHERE peer_id = ?`, b.ID[:]); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, b.ID[:])
+		return err
+	})
+}
+
+// Unblock removes a key from the deny list.
+func (s *Store) Unblock(ctx context.Context, id identity.PeerID) error {
+	return s.expectOne(s.db.ExecContext(ctx, `DELETE FROM blocked WHERE peer_id = ?`, id[:]))
+}
+
+// IsBlocked reports whether a key is on the deny list.
+func (s *Store) IsBlocked(ctx context.Context, id identity.PeerID) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM blocked WHERE peer_id = ?`, id[:]).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// BlockedPeers lists the deny list, most recently blocked first.
+func (s *Store) BlockedPeers(ctx context.Context) ([]BlockedPeer, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT peer_id, public_key, name, blocked_at FROM blocked ORDER BY blocked_at DESC, peer_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BlockedPeer
+	for rows.Next() {
+		var b BlockedPeer
+		var id []byte
+		var at int64
+		if err := rows.Scan(&id, &b.PublicKey, &b.Name, &at); err != nil {
+			return nil, err
+		}
+		b.ID, b.BlockedAt = peerID(id), fromUnix(at)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
