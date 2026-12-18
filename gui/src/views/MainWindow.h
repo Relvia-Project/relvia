@@ -8,6 +8,8 @@
 class DisconnectedPage;
 class FriendsPage;
 class FriendsService;
+class SharesPage;
+class SharesService;
 class ProfileStore;
 class QLabel;
 class QListWidget;
@@ -42,6 +44,7 @@ private:
     void showSettings();
     void showFriendsPage();
     void updateFriendsSummary();
+    void updateIndexSummary();
     void copyMyCode();
     bool localDaemonAvailable() const;
     void restoreSettings();
@@ -51,6 +54,8 @@ private:
     ProfileStore *m_profiles;
     FriendsService *m_friends;
     FriendsPage *m_friendsPage = nullptr;
+    SharesService *m_shares;
+    SharesPage *m_sharesPage = nullptr;
     int m_friendsRow = -1;
     QList<QAction *> m_connectedActions; // enabled only while connected
     QMenu *m_connectMenu = nullptr;
@@ -64,5 +69,6 @@ private:
     QLabel *m_connText;
     QLabel *m_friendsIcon;
     QLabel *m_friendsText;
+    QLabel *m_indexText;
     QList<QAction *> m_pageActions;
 };

@@ -2,6 +2,7 @@
 #include "views/MainWindow.h"
 
 #include "client/FriendsService.h"
+#include "client/SharesService.h"
 #include "models/StatusIcon.h"
 #include "views/ConnectionsDialog.h"
 #include "views/DisconnectedPage.h"
@@ -9,6 +10,7 @@
 #include "views/PairDialog.h"
 #include "views/SettingsDialog.h"
 #include "views/PlaceholderPage.h"
+#include "views/SharesPage.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -41,6 +43,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_client(client)
     , m_profiles(profiles)
     , m_friends(new FriendsService(client, this))
+    , m_shares(new SharesService(client, this))
     , m_root(new QStackedWidget(this))
     , m_disconnected(new DisconnectedPage(client, this))
     , m_mainArea(new QSplitter(Qt::Horizontal, this))
@@ -50,6 +53,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_connText(new QLabel(this))
     , m_friendsIcon(new QLabel(this))
     , m_friendsText(new QLabel(this))
+    , m_indexText(new QLabel(this))
 {
     setMinimumSize(720, 480);
 
@@ -83,6 +87,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     connect(m_disconnected, &DisconnectedPage::manageConnectionsRequested, this,
             &MainWindow::manageConnections);
     connect(m_disconnected, &DisconnectedPage::pairAgainRequested, this, &MainWindow::pairAgain);
+    connect(m_shares, &SharesService::indexStatusChanged, this, &MainWindow::updateIndexSummary);
     connect(m_friends, &FriendsService::summaryChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_friends, &FriendsService::loadedChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_friends, &FriendsService::requestsChanged, this, &MainWindow::updateFriendsSummary);
@@ -106,9 +111,8 @@ void MainWindow::createPages()
     addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
             new PlaceholderPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
                                 tr("Browse a friend's shared folders.")));
-    addPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"),
-            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"),
-                                tr("Choose the folders you share with your friends.")));
+    m_sharesPage = new SharesPage(m_client, m_shares, m_friends, this);
+    addPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"), m_sharesPage);
     m_nav->setCurrentRow(0);
 }
 
@@ -205,7 +209,27 @@ void MainWindow::createStatusBar()
     friendsLayout->setSpacing(6);
     friendsLayout->addWidget(m_friendsIcon);
     friendsLayout->addWidget(m_friendsText);
+    m_indexText->setAccessibleName(tr("Indexing progress"));
+    m_indexText->hide();
+    statusBar()->addPermanentWidget(m_indexText);
     statusBar()->addPermanentWidget(friendsBox);
+}
+
+void MainWindow::updateIndexSummary()
+{
+    const IndexStatus &st = m_shares->indexStatus();
+    const QString text = indexSummary(st);
+    if (text.isEmpty()) {
+        m_indexText->hide();
+        return;
+    }
+    // Keep the status bar short: "Indexing 40%" plus the full line as a tooltip.
+    QString shortText = st.isPaused() ? tr("Indexing paused") : tr("Indexing…");
+    if (st.bytesTotal > 0)
+        shortText += u" %1%"_s.arg(int(100.0 * double(st.bytesDone) / double(st.bytesTotal)));
+    m_indexText->setText(shortText);
+    m_indexText->setToolTip(text);
+    m_indexText->show();
 }
 
 void MainWindow::updateFriendsSummary()

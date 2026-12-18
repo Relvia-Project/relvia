@@ -40,6 +40,10 @@ add_library(relvia_client STATIC
     src/client/Pairing.cpp
     src/client/Pairing.h
     src/client/RpcError.h
+    src/client/Shares.cpp
+    src/client/Shares.h
+    src/client/SharesService.cpp
+    src/client/SharesService.h
 )
 target_include_directories(relvia_client PUBLIC src)
 target_link_libraries(relvia_client PUBLIC Qt6::Core Qt6::Network)
@@ -75,6 +79,12 @@ qt_add_executable(relvia-gui WIN32
     src/views/PairDialog.h
     src/views/PlaceholderPage.cpp
     src/views/PlaceholderPage.h
+    src/views/RemoteFolderDialog.cpp
+    src/views/RemoteFolderDialog.h
+    src/views/ShareDialog.cpp
+    src/views/ShareDialog.h
+    src/views/SharesPage.cpp
+    src/views/SharesPage.h
     src/views/SettingsDialog.cpp
     src/views/SettingsDialog.h
     src/views/UiHelpers.cpp
