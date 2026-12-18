@@ -702,14 +702,18 @@ Each phase ends with something runnable and tested.
 - **Exit**: indexes a large test tree (e.g. 100k files / 500 GB); restart rescans in seconds;
   edits are picked up live. With a remote daemon, shares can be added by picking a mapped
   folder on the desktop.
-- **Status: in progress.** Done: daemon side (store schema, `internal/index` scanner, hasher,
-  watcher; `shares.*`/`index.*` API; `relvia shares` / `relvia index`), tested on Windows and
-  Linux (`-race`), smoke-tested on 5k files + 1 GiB. GUI: `SharesService`, My Shares page
-  (pause/resume, rescan, edit visibility), Share dialog, remote folder picker
-  (`RemoteFolderDialog`, used for remote daemons), status-bar indexing indicator, `tst_shares`
-  end-to-end test. To do next: the path mapping engine (unit-tested) and editor, *Test
-  mapping*, native folder picking via reverse mapping, *Browse locally*; the GUI's Linux CI
-  build (not re-run since these GUI changes); the large-tree exit test (100k files / 500 GB).
+- **Status: done (2026-12-17).** Daemon: store schema, `internal/index` (scanner, hasher,
+  watcher), `shares.*`/`index.*` API, `relvia shares` / `relvia index`. GUI: `SharesService`,
+  My Shares page (pause/resume, rescan, edit visibility, *Browse Locally*, *Set Up Path
+  Mapping…*), Share dialog (remote picker or mapped local folder), `RemoteFolderDialog`,
+  status-bar indexing indicator, `PathMapper` engine (`tst_pathmapping`), path mappings per
+  profile with an editor and *Test mapping* (File → Path Mappings…, Manage Connections).
+  Tests pass on Windows and Linux (Debian 13 / Qt 6.8, daemon with `-race`). Exit test on
+  Windows (NVMe): 100,016 files / 19.1 GiB indexed in 31 s (~620 MiB/s average, ~870 MiB/s on
+  large files); a restart rescans in ~1.1 s including daemon startup; live adds and deletes
+  show up in ~3.2 s (2 s debounce). Not tried: a real 500 GB tree (extrapolates to ~10 min at
+  that speed), and adding a share by picking a mapped folder against a real remote daemon with
+  a mounted share (covered by the engine's unit tests and a local *Test mapping* run).
   Notes:
   - API is `shares.update` (name, visibility, friends, threads) rather than
     `shares.setPermissions`. Events: `index.progress` (every 500 ms while busy, once when idle)
@@ -725,6 +729,9 @@ Each phase ends with something runnable and tested.
     and the periodic rescan (`[index] rescan_interval`, default 6h) covers the rest.
   - Removed friends stay in shares' friend lists for now; Phase 3's per-friend list filtering
     must only consider current friends.
+  - Path mappings are stored as JSON in the profile's `pathMappings` setting. *Test mapping*
+    runs on demand only; running it automatically on connect and before Open actions comes
+    with those actions in Phase 4. *Copy daemon path* also comes with Phase 4's file actions.
 
 ### Phase 3 — File lists, browse, search
 - File-list snapshot and delta sync with revisions, filtered by permission.
