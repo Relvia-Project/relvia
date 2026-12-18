@@ -83,6 +83,11 @@ type PeerConfig struct {
 	// Introductions lets mutual friends introduce you to friends you can't
 	// reach directly, and you them (default true).
 	Introductions *bool `toml:"introductions"`
+	// STUN asks public STUN servers for our internet address and port
+	// (default true). STUNServers replaces the default servers, as
+	// "host:port".
+	STUN        *bool    `toml:"stun"`
+	STUNServers []string `toml:"stun_servers"`
 }
 
 // DefaultPeerListen is the default peer address (UDP, all interfaces).
@@ -125,6 +130,10 @@ listen = ":47530"
 # Let friends you both know introduce you when you can't reach each other
 # directly, and introduce your friends to each other.
 # introductions = true
+# Ask public STUN servers which internet address and port they see this
+# daemon at. They learn your IP address, nothing else.
+# stun = true
+# stun_servers = ["stun.l.google.com:19302", "stun.cloudflare.com:3478"]
 
 [index]
 # How often shares are fully rescanned in case filesystem events were missed

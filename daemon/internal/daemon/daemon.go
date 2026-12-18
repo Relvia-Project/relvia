@@ -115,6 +115,8 @@ func Run(ctx context.Context, opts Options) error {
 		PortMapping:    ns.portMapping,
 		LANDiscovery:   ns.lanDiscovery,
 		Introductions:  ns.introductions,
+		STUN:           ns.stun,
+		STUNServers:    ns.stunServers,
 		Name:           name,
 		AcceptRequests: acceptRequests,
 		Features:       []string{filelist.Feature, transfer.Feature, transfer.SwarmFeature},

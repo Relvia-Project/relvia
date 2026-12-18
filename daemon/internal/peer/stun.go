@@ -346,6 +346,8 @@ func (m *Manager) stunQuery(ctx context.Context, tr *quic.Transport, bind netip.
 	}
 }
 
+var errLoopbackOnly = errors.New("not asked: Relvia listens on loopback only")
+
 // resolveSTUN finds the address to ask a server at from our socket: one of
 // the socket's family, and loopback only from a loopback socket (tests),
 // never otherwise.
@@ -361,6 +363,9 @@ func resolveSTUN(ctx context.Context, server string, bind netip.AddrPort) (netip
 	var ips []netip.Addr
 	if a, err := netip.ParseAddr(host); err == nil {
 		ips = []netip.Addr{a}
+	} else if bind.Addr().IsLoopback() && host != "localhost" {
+		// Not even a DNS query for a server we couldn't reach.
+		return netip.AddrPort{}, errLoopbackOnly
 	} else {
 		rctx, cancel := context.WithTimeout(ctx, stunResolve)
 		defer cancel()
@@ -390,7 +395,7 @@ func resolveSTUN(ctx context.Context, server string, bind netip.AddrPort) (netip
 	}
 	if !pick.IsValid() {
 		if loop {
-			return netip.AddrPort{}, errors.New("not asked: Relvia listens on loopback only")
+			return netip.AddrPort{}, errLoopbackOnly
 		}
 		return netip.AddrPort{}, errors.New("no address of " + host + " is usable from " + b.String())
 	}

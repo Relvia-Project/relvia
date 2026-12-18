@@ -29,7 +29,12 @@ const (
 	settingNetLANDiscovery  = "net.lanDiscovery"
 	settingNetIntroductions = "net.introductions"
 	settingNetAddresses     = "net.addresses"
+	settingNetSTUN          = "net.stun"
+	settingNetSTUNServers   = "net.stunServers"
 )
+
+// maxSTUNServers is how many STUN servers may be listed.
+const maxSTUNServers = 8
 
 // unreachableAfter is how many failed attempts in a row make an offline
 // friend count as unreachable in net.status.
@@ -42,6 +47,8 @@ type netSettings struct {
 	portMapping   bool
 	lanDiscovery  bool
 	introductions bool
+	stun          bool
+	stunServers   []string // nil: the defaults
 }
 
 func boolSetting(ctx context.Context, db *store.Store, key string, def *bool) (bool, error) {
@@ -89,6 +96,22 @@ func loadNetSettings(ctx context.Context, db *store.Store, cfg config.PeerConfig
 	}
 	if ns.introductions, err = boolSetting(ctx, db, settingNetIntroductions, cfg.Introductions); err != nil {
 		return ns, err
+	}
+	if ns.stun, err = boolSetting(ctx, db, settingNetSTUN, cfg.STUN); err != nil {
+		return ns, err
+	}
+	switch v, ok, e := db.Setting(ctx, settingNetSTUNServers); {
+	case e != nil:
+		return ns, e
+	case ok:
+		if err := json.Unmarshal([]byte(v), &ns.stunServers); err != nil {
+			ns.stunServers = nil
+		}
+	default:
+		ns.stunServers = cfg.STUNServers
+	}
+	if len(ns.stunServers) == 0 {
+		ns.stunServers = nil
 	}
 	return ns, nil
 }
@@ -159,10 +182,14 @@ func (n *netsvc) apiSettings() api.NetSettings {
 	if addrs == nil {
 		addrs = []string{}
 	}
+	servers := slices.Clone(ns.stunServers)
+	if servers == nil {
+		servers = slices.Clone(peer.DefaultSTUNServers)
+	}
 	return api.NetSettings{
 		ListenPort: &port, ListenAddress: &ns.listen, ListenManaged: ns.managed,
 		PortMapping: &ns.portMapping, LANDiscovery: &ns.lanDiscovery, Introductions: &ns.introductions,
-		Addresses: &addrs,
+		Addresses: &addrs, STUN: &ns.stun, STUNServers: &servers,
 	}
 }
 
@@ -216,9 +243,31 @@ func (n *netsvc) status() api.NetStatus {
 		out.Suggestions = []string{}
 	}
 	for _, o := range r.Observations {
+		if o.Server != "" {
+			out.Observations = append(out.Observations, api.Observation{
+				Source: "stun", Server: o.Server, Name: o.Server, Address: o.Addr.String(), Outside: o.Outside,
+			})
+			continue
+		}
 		out.Observations = append(out.Observations, api.Observation{
-			Friend: o.Friend.String(), Name: n.friendName(o.Friend), Address: o.Addr.String(), Outside: o.Outside,
+			Source: "friend", Friend: o.Friend.String(), Name: n.friendName(o.Friend), Address: o.Addr.String(), Outside: o.Outside,
 		})
+	}
+	sst := r.STUN
+	out.STUN = api.STUNStatus{State: string(sst.State), Servers: sst.Servers, Answers: []api.STUNAnswer{},
+		At: timeOrNil(sst.At), Error: sst.Error, Running: sst.Running}
+	if out.STUN.Servers == nil {
+		out.STUN.Servers = []string{}
+	}
+	for _, a := range sst.Results {
+		ans := api.STUNAnswer{Server: a.Server, Error: a.Error}
+		if a.Addr.IsValid() {
+			ans.Address = a.Addr.String()
+		}
+		if a.Mapped.IsValid() {
+			ans.Mapped = a.Mapped.String()
+		}
+		out.STUN.Answers = append(out.STUN.Answers, ans)
 	}
 	mp := r.Mapping
 	out.PortMapping = api.PortMapping{State: string(mp.State), Protocol: string(mp.Protocol),
@@ -299,6 +348,21 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 			return nil, control.InvalidParams("at most %d addresses", identity.MaxAddresses)
 		}
 	}
+	var stunServers []string
+	if req.STUNServers != nil {
+		for _, s := range *req.STUNServers {
+			host, port, err := net.SplitHostPort(s)
+			if p, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || p < 1 || p > 65535 {
+				return nil, control.InvalidParams("invalid STUN server %q: want host:port", s)
+			}
+			if !slices.Contains(stunServers, s) {
+				stunServers = append(stunServers, s)
+			}
+		}
+		if len(stunServers) > maxSTUNServers {
+			return nil, control.InvalidParams("at most %d STUN servers", maxSTUNServers)
+		}
+	}
 
 	if listen != cur.listen {
 		if err := pm.Rebind(listen); err != nil {
@@ -331,6 +395,22 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 	if err := setBool(req.Introductions, settingNetIntroductions, &cur.introductions, pm.SetIntroductions); err != nil {
 		return nil, err
 	}
+	if req.STUNServers != nil {
+		b, _ := json.Marshal(stunServers)
+		if stunServers == nil {
+			b = []byte("[]")
+		}
+		if err := n.db.SetSetting(ctx, settingNetSTUNServers, string(b)); err != nil {
+			return nil, err
+		}
+		if !slices.Equal(cur.stunServers, stunServers) {
+			cur.stunServers = stunServers
+			pm.SetSTUNServers(stunServers)
+		}
+	}
+	if err := setBool(req.STUN, settingNetSTUN, &cur.stun, pm.SetSTUN); err != nil {
+		return nil, err
+	}
 	if req.Addresses != nil {
 		b, _ := json.Marshal(addrs)
 		if addrs == nil {
@@ -352,6 +432,6 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 
 // String forms for logs.
 func (ns netSettings) String() string {
-	return fmt.Sprintf("listen=%s mapping=%v lan=%v intros=%v addresses=%v",
-		ns.listen, ns.portMapping, ns.lanDiscovery, ns.introductions, ns.addresses)
+	return fmt.Sprintf("listen=%s mapping=%v lan=%v intros=%v stun=%v %v addresses=%v",
+		ns.listen, ns.portMapping, ns.lanDiscovery, ns.introductions, ns.stun, ns.stunServers, ns.addresses)
 }

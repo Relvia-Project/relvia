@@ -722,6 +722,11 @@ type NetSettings struct {
 	// Addresses are put first in the friend code: a dynamic DNS name or a
 	// forwarded public address, as host:port.
 	Addresses *[]string `json:"addresses,omitempty"`
+	// STUN asks public STUN servers for our internet address.
+	STUN *bool `json:"stun,omitempty"`
+	// STUNServers are the servers asked, as host:port. Setting an empty
+	// list restores the defaults.
+	STUNServers *[]string `json:"stunServers,omitempty"`
 }
 
 // PortMapping is the state of automatic port mapping.
@@ -738,10 +743,13 @@ type PortMapping struct {
 	Expires          *time.Time `json:"expires,omitempty"`
 }
 
-// Observation is where a connected friend sees us.
+// Observation is where a connected friend, or a STUN server, sees us.
 type Observation struct {
-	Friend  string `json:"friend"` // ID
-	Name    string `json:"name"`
+	// Source: friend or stun.
+	Source  string `json:"source"`
+	Friend  string `json:"friend,omitempty"` // ID
+	Server  string `json:"server,omitempty"` // the STUN server, host:port
+	Name    string `json:"name"`             // the friend's name or the server
 	Address string `json:"address"`
 	// Outside: the friend reaches us over the internet, not the LAN.
 	Outside bool `json:"outside"`
@@ -759,6 +767,28 @@ type PortTest struct {
 	At         *time.Time `json:"at,omitempty"`
 	Error      string     `json:"error,omitempty"`
 	Running    bool       `json:"running"`
+}
+
+// STUNStatus is the latest round of STUN queries.
+type STUNStatus struct {
+	// State: off, pending (not asked yet), ok (a server answered), failed
+	// (none answered) or unavailable (no server could be asked, e.g. when
+	// the daemon listens on loopback only).
+	State   string       `json:"state"`
+	Servers []string     `json:"servers"`
+	Answers []STUNAnswer `json:"answers"`
+	At      *time.Time   `json:"at,omitempty"`
+	Error   string       `json:"error,omitempty"`
+	Running bool         `json:"running"`
+}
+
+// STUNAnswer is one server's answer.
+type STUNAnswer struct {
+	Server string `json:"server"`
+	// Address is where the server was asked, Mapped where it saw us.
+	Address string `json:"address,omitempty"`
+	Mapped  string `json:"mapped,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // NetStatus is the result of net.status and the net.reachability event.
@@ -780,6 +810,7 @@ type NetStatus struct {
 	Observations []Observation `json:"observations"`
 	PortMapping  PortMapping   `json:"portMapping"`
 	PortTest     PortTest      `json:"portTest"`
+	STUN         STUNStatus    `json:"stun"`
 	// Plain-language diagnosis.
 	Summary     string   `json:"summary"`
 	Explanation string   `json:"explanation"`

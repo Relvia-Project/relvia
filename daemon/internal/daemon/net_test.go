@@ -9,6 +9,8 @@ import (
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/stun"
 )
 
 func TestNetAPI(t *testing.T) {
@@ -80,5 +82,74 @@ func TestNetSettingsPersist(t *testing.T) {
 	got := call[api.NetSettings](t, c, "net.getSettings", nil)
 	if *got.LANDiscovery || !*got.PortMapping {
 		t.Fatalf("after restart %+v", got)
+	}
+}
+
+// TestNetSTUN covers the STUN settings and status, with a STUN server on
+// loopback (the daemon listens on loopback in tests, so it never asks the
+// default servers).
+func TestNetSTUN(t *testing.T) {
+	dir := t.TempDir()
+	c, stop := startDaemonIn(t, dir, "")
+	st := call[api.NetStatus](t, c, "net.status", nil)
+	s := st.Settings
+	if s.STUN == nil || !*s.STUN || s.STUNServers == nil || !slices.Equal(*s.STUNServers, peer.DefaultSTUNServers) {
+		t.Fatalf("default settings %+v", s)
+	}
+	eventually(t, "STUN unavailable on loopback", func() bool {
+		st := call[api.NetStatus](t, c, "net.status", nil)
+		return st.STUN.State == "unavailable" && st.STUN.Error != "" && len(st.STUN.Answers) == 2
+	})
+
+	var out api.NetSettings
+	for _, bad := range []string{"no-port", ":3478", "host:0", "host:http"} {
+		list := []string{bad}
+		if err := c.Call(ctxT(t), "net.setSettings", api.NetSettings{STUNServers: &list}, &out); err == nil {
+			t.Errorf("STUN server %q accepted", bad)
+		}
+	}
+
+	srv, err := stun.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	go srv.Serve()
+	list := []string{srv.Addr().String()}
+	out = call[api.NetSettings](t, c, "net.setSettings", api.NetSettings{STUNServers: &list})
+	if !slices.Equal(*out.STUNServers, list) {
+		t.Fatalf("servers %v", *out.STUNServers)
+	}
+	eventually(t, "STUN answer", func() bool {
+		st := call[api.NetStatus](t, c, "net.status", nil)
+		return st.STUN.State == "ok" && len(st.STUN.Answers) == 1 && st.STUN.Answers[0].Mapped == st.ListenAddress &&
+			slices.ContainsFunc(st.Observations, func(o api.Observation) bool { return o.Source == "stun" && o.Server == list[0] })
+	})
+
+	off := false
+	out = call[api.NetSettings](t, c, "net.setSettings", api.NetSettings{STUN: &off})
+	if *out.STUN {
+		t.Fatal("still on")
+	}
+	eventually(t, "STUN off", func() bool {
+		st := call[api.NetStatus](t, c, "net.status", nil)
+		return st.STUN.State == "off" && len(st.Observations) == 0
+	})
+	stop()
+
+	// Off, and the server list, survive a restart.
+	c, _ = startDaemonIn(t, dir, "")
+	got := call[api.NetSettings](t, c, "net.getSettings", nil)
+	if *got.STUN || !slices.Equal(*got.STUNServers, list) {
+		t.Fatalf("after restart %+v", got)
+	}
+	if st := call[api.NetStatus](t, c, "net.status", nil); st.STUN.State != "off" {
+		t.Fatalf("STUN %+v after restart", st.STUN)
+	}
+	// An empty list restores the defaults.
+	empty := []string{}
+	got = call[api.NetSettings](t, c, "net.setSettings", api.NetSettings{STUNServers: &empty})
+	if !slices.Equal(*got.STUNServers, peer.DefaultSTUNServers) {
+		t.Fatalf("defaults %v", *got.STUNServers)
 	}
 }
