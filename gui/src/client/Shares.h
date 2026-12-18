@@ -20,10 +20,23 @@ struct Share
     qint64 files = 0;
     qint64 bytes = 0;
     QString error; // set when the share can't be scanned
-    QString watch; // watching, tooManyFolders, unavailable
+    bool watchEnabled = true; // the "watch for changes" setting
+    QString watch;            // watching, off, tooManyFolders, unavailable
+    int rescanMinutes = 0;    // 0 = the daemon default
+    int defaultRescanMinutes = 0;
     QDateTime createdAt;
 
     static Share fromJson(const QJsonObject &o);
+};
+
+// What shares.add and shares.update set.
+struct ShareSettings
+{
+    QString name; // empty: the folder name (add) / unchanged (update)
+    bool allFriends = true;
+    QStringList friends; // when !allFriends
+    bool watch = true;
+    int rescanMinutes = 0; // 0 = the daemon default
 };
 
 // index.status / index.progress

@@ -107,6 +107,9 @@ var migrations = []string{
 	`ALTER TABLE files ADD COLUMN dir TEXT NOT NULL DEFAULT '';
 	UPDATE files SET dir = rtrim(rtrim(rel_path, replace(rel_path, '/', '')), '/');
 	CREATE INDEX files_dir ON files (share_id, dir);`,
+	// 5: per-share change watching and rescan interval (0 = the default).
+	`ALTER TABLE shares ADD COLUMN watch INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE shares ADD COLUMN rescan_minutes INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

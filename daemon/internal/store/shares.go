@@ -20,8 +20,12 @@ type Share struct {
 	Name       string // display name shown to friends
 	AllFriends bool   // visible to every friend; otherwise only to Friends
 	Friends    []identity.PeerID
-	Threads    int // hashing threads for this share; 0 = automatic
-	CreatedAt  time.Time
+	Threads    int  // hashing threads for this share; 0 = automatic
+	Watch      bool // watch for changes as they happen
+	// RescanMinutes is how often the share is fully rescanned; 0 = the
+	// daemon's default interval.
+	RescanMinutes int
+	CreatedAt     time.Time
 }
 
 // IndexedFile is one fully hashed file in a share.
@@ -59,8 +63,9 @@ func (s *Store) AddShare(ctx context.Context, sh Share) (int64, error) {
 			return err
 		}
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO shares (path, name, all_friends, threads, created_at) VALUES (?, ?, ?, ?, ?)`,
-			sh.Path, sh.Name, sh.AllFriends, sh.Threads, sh.CreatedAt.Unix())
+			`INSERT INTO shares (path, name, all_friends, threads, watch, rescan_minutes, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			sh.Path, sh.Name, sh.AllFriends, sh.Threads, sh.Watch, sh.RescanMinutes, sh.CreatedAt.Unix())
 		if err != nil {
 			return err
 		}
@@ -89,8 +94,8 @@ func setShareFriends(ctx context.Context, tx *sql.Tx, id int64, friends []identi
 func (s *Store) UpdateShare(ctx context.Context, sh Share) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
-			`UPDATE shares SET name = ?, all_friends = ?, threads = ? WHERE id = ?`,
-			sh.Name, sh.AllFriends, sh.Threads, sh.ID)
+			`UPDATE shares SET name = ?, all_friends = ?, threads = ?, watch = ?, rescan_minutes = ? WHERE id = ?`,
+			sh.Name, sh.AllFriends, sh.Threads, sh.Watch, sh.RescanMinutes, sh.ID)
 		if err != nil {
 			return err
 		}
@@ -104,7 +109,7 @@ func (s *Store) UpdateShare(ctx context.Context, sh Share) error {
 // Shares returns every share, oldest first.
 func (s *Store) Shares(ctx context.Context) ([]Share, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, path, name, all_friends, threads, created_at FROM shares ORDER BY id`)
+		`SELECT id, path, name, all_friends, threads, watch, rescan_minutes, created_at FROM shares ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +117,8 @@ func (s *Store) Shares(ctx context.Context) ([]Share, error) {
 	for rows.Next() {
 		var sh Share
 		var created int64
-		if err := rows.Scan(&sh.ID, &sh.Path, &sh.Name, &sh.AllFriends, &sh.Threads, &created); err != nil {
+		if err := rows.Scan(&sh.ID, &sh.Path, &sh.Name, &sh.AllFriends, &sh.Threads, &sh.Watch,
+			&sh.RescanMinutes, &created); err != nil {
 			rows.Close()
 			return nil, err
 		}

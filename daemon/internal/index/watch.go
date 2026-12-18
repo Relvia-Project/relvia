@@ -141,8 +141,8 @@ func (w *Watcher) Run(ctx context.Context) {
 		case <-timer.C:
 			for id, dirs := range pending {
 				sh, ok := w.share(id)
-				if !ok {
-					continue
+				if !ok || !sh.Watch {
+					continue // removed, or watching was turned off meanwhile
 				}
 				if dirs[""] || len(dirs) > watchMaxDirs {
 					w.ix.Scan(sh, "")

@@ -729,10 +729,17 @@ Each phase ends with something runnable and tested.
     are compared with that folder's rows, changed files stream into the hashing pipeline, and
     folders the walk didn't reach are dropped afterwards. Memory no longer grows with share
     size (only the set of folder names visited is kept).
-  - The watcher adds a watch per directory as scans walk them; if watches run out it logs once
-    and the periodic rescan (`[index] rescan_interval`, default 6h) covers the rest. Planned
-    for multi-TB shares (in order): a recursive `ReadDirectoryChangesW` watcher per share on
-    Windows, an inotify watch budget on Linux, and a per-share "watch for changes" setting.
+  - Watching: on Windows one recursive `ReadDirectoryChangesW` handle per share root (no
+    per-folder handles, so folders can still be renamed; reopened every minute after errors,
+    then a full rescan). On Linux, inotify watches per folder as scans walk them, within a
+    budget (`[index] max_watches`, default half of `fs.inotify.max_user_watches`). A share
+    that doesn't fit, or hits the kernel limit, is dropped from watching entirely rather than
+    watched partially. Subfolder scans skip anything under ignored, hidden or symlinked
+    folders, since a recursive watcher reports changes there too.
+  - Each share has a "watch for changes" setting and its own full-rescan interval (0 = the
+    daemon's `[index] rescan_interval`, default 6h). `shares.list` reports `watch`:
+    `watching`, `off`, `tooManyFolders` or `unavailable`; CLI `--watch on|off`, `--rescan`.
+  - Later (Phase 7): cheaper safety rescans, e.g. only opening folders whose mtime changed.
   - Removed friends stay in shares' friend lists for now; Phase 3's per-friend list filtering
     must only consider current friends.
   - Path mappings are stored as JSON in the profile's `pathMappings` setting. *Test mapping*

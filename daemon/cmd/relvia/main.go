@@ -46,9 +46,11 @@ Commands:
   friends blocked               list blocked people
   friends settings [--requests on|off]  allow friend requests
   shares [list]                 list shared folders
-  shares add [--name N] [--friends ID,...] [--threads N] PATH  share a folder
+  shares add [--name N] [--friends ID,...] [--threads N] [--watch on|off] [--rescan DUR] PATH
+                                share a folder
   shares remove ID              stop sharing a folder
-  shares set ID [--name N] [--all | --friends ID,...] [--threads N]  change a share
+  shares set ID [--name N] [--all | --friends ID,...] [--threads N] [--watch on|off]
+                [--rescan DUR|default]  change a share
   shares rescan [ID]            rescan one share, or all of them
   index [status]                show indexing progress
   index pause|resume            pause or resume hashing

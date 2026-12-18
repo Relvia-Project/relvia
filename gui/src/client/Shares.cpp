@@ -19,6 +19,9 @@ Share Share::fromJson(const QJsonObject &o)
     s.bytes = o.value("bytes"_L1).toInteger();
     s.error = o.value("error"_L1).toString();
     s.watch = o.value("watch"_L1).toString();
+    s.watchEnabled = o.value("watchEnabled"_L1).toBool(true);
+    s.rescanMinutes = o.value("rescanMinutes"_L1).toInt();
+    s.defaultRescanMinutes = o.value("defaultRescanMinutes"_L1).toInt();
     s.createdAt = QDateTime::fromString(o.value("createdAt"_L1).toString(), Qt::ISODateWithMs);
     return s;
 }

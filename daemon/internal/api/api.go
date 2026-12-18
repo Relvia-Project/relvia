@@ -259,10 +259,16 @@ type Share struct {
 	Bytes      int64    `json:"bytes"`
 	// Error is set when the share can't be scanned (e.g. folder missing).
 	Error string `json:"error,omitempty"`
-	// Watch is whether changes are seen live: "watching",
+	// WatchEnabled is the share's "watch for changes" setting.
+	WatchEnabled bool `json:"watchEnabled"`
+	// Watch is whether changes are seen live: "watching", "off" (setting),
 	// "tooManyFolders" (found by rescans instead) or "unavailable".
-	Watch     string    `json:"watch"`
-	CreatedAt time.Time `json:"createdAt"`
+	Watch string `json:"watch"`
+	// RescanMinutes is the full-rescan interval; 0 = the daemon default
+	// (DefaultRescanMinutes says what that is).
+	RescanMinutes        int       `json:"rescanMinutes"`
+	DefaultRescanMinutes int       `json:"defaultRescanMinutes"` // 0 = periodic rescans off
+	CreatedAt            time.Time `json:"createdAt"`
 }
 
 // ShareAddParams is the request of shares.add.
@@ -272,6 +278,9 @@ type ShareAddParams struct {
 	AllFriends *bool    `json:"allFriends,omitempty"` // default true
 	Friends    []string `json:"friends,omitempty"`
 	Threads    int      `json:"threads,omitempty"`
+	Watch      *bool    `json:"watch,omitempty"` // default true
+	// RescanMinutes: full-rescan interval, 0 = the daemon default.
+	RescanMinutes int `json:"rescanMinutes,omitempty"`
 }
 
 // ShareUpdateParams is the request of shares.update; absent fields are
@@ -282,6 +291,9 @@ type ShareUpdateParams struct {
 	AllFriends *bool     `json:"allFriends,omitempty"`
 	Friends    *[]string `json:"friends,omitempty"`
 	Threads    *int      `json:"threads,omitempty"`
+	Watch      *bool     `json:"watch,omitempty"`
+	// RescanMinutes: full-rescan interval, 0 = the daemon default.
+	RescanMinutes *int `json:"rescanMinutes,omitempty"`
 }
 
 // ShareIDParams identifies a share (shares.remove). For shares.rescan, an

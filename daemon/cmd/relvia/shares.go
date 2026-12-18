@@ -39,6 +39,49 @@ func splitIDs(s string) []string {
 	return out
 }
 
+// parseOnOff parses an on/off flag value.
+func parseOnOff(name, v string) (*bool, error) {
+	switch strings.ToLower(v) {
+	case "":
+		return nil, nil
+	case "on", "yes", "true":
+		t := true
+		return &t, nil
+	case "off", "no", "false":
+		f := false
+		return &f, nil
+	}
+	return nil, fmt.Errorf("--%s takes on or off", name)
+}
+
+// parseRescan parses a rescan interval ("12h", "30m", "default" or "0").
+func parseRescan(v string) (*int, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if v == "default" || v == "0" {
+		z := 0
+		return &z, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Minute {
+		return nil, fmt.Errorf("--rescan takes a duration of at least 1m (e.g. 12h), or default")
+	}
+	m := int(d / time.Minute)
+	return &m, nil
+}
+
+// formatMinutes formats an interval as "24h", "90m" or "1h30m".
+func formatMinutes(m int) string {
+	switch {
+	case m%60 == 0:
+		return fmt.Sprintf("%dh", m/60)
+	case m < 60:
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dh%dm", m/60, m%60)
+}
+
 func parseShareID(s string) (int64, error) {
 	id, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || id <= 0 {
@@ -77,6 +120,11 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 				path += "  (too many folders to watch; changes found by rescans)"
 			case "unavailable":
 				path += "  (not watched for changes)"
+			case "off":
+				path += "  (watching off)"
+			}
+			if s.RescanMinutes > 0 {
+				path += "  (rescanned every " + formatMinutes(s.RescanMinutes) + ")"
 			}
 			fmt.Fprintf(tw, "%d\t%s\t%d\t%s\t%s\t%s\n", s.ID, s.Name, s.Files, formatBytes(s.Bytes), vis, path)
 		}
@@ -86,17 +134,30 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 		name := fs.String("name", "", "name friends see (default: the folder name)")
 		friends := fs.String("friends", "", "comma-separated friend IDs; only they see it (default: all friends)")
 		threads := fs.Int("threads", 0, "hashing threads for this folder's drive (0 = automatic)")
+		watch := fs.String("watch", "", "watch for changes: on (default) or off")
+		rescan := fs.String("rescan", "", "full rescan interval, e.g. 24h (default: the daemon's)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return errors.New("usage: relvia shares add [--name N] [--friends ID,...] [--threads N] PATH")
+			return errors.New("usage: relvia shares add [--name N] [--friends ID,...] [--threads N] [--watch on|off] [--rescan DUR] PATH")
+		}
+		w, err := parseOnOff("watch", *watch)
+		if err != nil {
+			return err
+		}
+		rs, err := parseRescan(*rescan)
+		if err != nil {
+			return err
 		}
 		path, err := filepath.Abs(fs.Arg(0))
 		if err != nil {
 			return err
 		}
-		p := api.ShareAddParams{Path: path, Name: *name, Threads: *threads}
+		p := api.ShareAddParams{Path: path, Name: *name, Threads: *threads, Watch: w}
+		if rs != nil {
+			p.RescanMinutes = *rs
+		}
 		if ids := splitIDs(*friends); len(ids) > 0 {
 			all := false
 			p.AllFriends, p.Friends = &all, ids
@@ -126,8 +187,10 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 		all := fs.Bool("all", false, "make it visible to all friends")
 		friends := fs.String("friends", "", "comma-separated friend IDs; only they see it")
 		threads := fs.Int("threads", -1, "hashing threads (0 = automatic)")
+		watch := fs.String("watch", "", "watch for changes: on or off")
+		rescan := fs.String("rescan", "", "full rescan interval, e.g. 24h, or default")
 		if len(args) < 2 {
-			return errors.New("usage: relvia shares set ID [--name N] [--all | --friends ID,...] [--threads N]")
+			return errors.New("usage: relvia shares set ID [--name N] [--all | --friends ID,...] [--threads N] [--watch on|off] [--rescan DUR|default]")
 		}
 		id, err := parseShareID(args[1])
 		if err != nil {
@@ -149,6 +212,12 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 		}
 		if *threads >= 0 {
 			p.Threads = threads
+		}
+		if p.Watch, err = parseOnOff("watch", *watch); err != nil {
+			return err
+		}
+		if p.RescanMinutes, err = parseRescan(*rescan); err != nil {
+			return err
 		}
 		var s api.Share
 		if err := call(g, "shares.update", p, &s); err != nil {

@@ -27,13 +27,10 @@ public:
     const QList<Share> &shares() const { return m_shares; }
     const IndexStatus &indexStatus() const { return m_status; }
 
-    // Visibility: allFriends, or only the given friend IDs.
-    void addShare(const QString &path, const QString &name, bool allFriends,
-                  const QStringList &friends, QObject *context, Done done);
+    void addShare(const QString &path, const ShareSettings &settings, QObject *context, Done done);
     void removeShare(qint64 id, QObject *context, Done done);
-    // Changes name and visibility; an empty name keeps the current one.
-    void updateShare(qint64 id, const QString &name, bool allFriends, const QStringList &friends,
-                     QObject *context, Done done);
+    // An empty name keeps the current one.
+    void updateShare(qint64 id, const ShareSettings &settings, QObject *context, Done done);
     void rescan(qint64 id, QObject *context, Done done); // id 0 = all shares
     void setPaused(bool paused, QObject *context, Done done);
 

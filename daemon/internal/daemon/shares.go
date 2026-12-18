@@ -35,19 +35,28 @@ type shares struct {
 	w      *index.Watcher
 	rescan time.Duration
 
-	mu    sync.Mutex
-	cache map[int64]store.Share
+	mu       sync.Mutex
+	cache    map[int64]store.Share
+	lastFull map[int64]time.Time // last periodic full scan (or when added)
 }
+
+// rescanCheck is how often shares are checked for a due periodic rescan.
+const rescanCheck = time.Minute
 
 func newShares(ctx context.Context, db *store.Store, srv *control.Server, fr *friends, log *slog.Logger,
 	ignore []string, maxWatches int, rescan time.Duration) *shares {
-	s := &shares{db: db, srv: srv, fr: fr, log: log, rescan: rescan, cache: map[int64]store.Share{}}
+	s := &shares{db: db, srv: srv, fr: fr, log: log, rescan: rescan, cache: map[int64]store.Share{},
+		lastFull: map[int64]time.Time{}}
 	s.ix = index.New(ctx, index.Options{
 		Store:      db,
 		Log:        log,
 		Ignore:     ignore,
 		MaxWatches: maxWatches,
-		OnDir:      func(id int64, dir string) { s.w.Add(id, dir) },
+		OnDir: func(id int64, dir string) {
+			if sh, ok := s.share(id); ok && sh.Watch {
+				s.w.Add(id, dir)
+			}
+		},
 	})
 	s.w = index.NewWatcher(s.ix, s.share)
 	return s
@@ -78,32 +87,66 @@ func (s *shares) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	s.mu.Lock()
 	for _, sh := range all {
 		s.cache[sh.ID] = sh
+		s.lastFull[sh.ID] = now
 	}
 	s.mu.Unlock()
 	for _, sh := range all {
-		s.w.AddShare(sh)
+		if sh.Watch {
+			s.w.AddShare(sh)
+		}
 		s.ix.Scan(sh, "")
 	}
 	go s.w.Run(ctx)
 	go s.progressLoop(ctx)
-	if s.rescan > 0 {
-		go func() {
-			t := time.NewTicker(s.rescan)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					s.scanAll()
-				}
+	go func() {
+		t := time.NewTicker(rescanCheck)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				s.periodicRescans(now)
 			}
-		}()
-	}
+		}
+	}()
 	return nil
+}
+
+// rescanInterval is a share's full-rescan interval (0 = never).
+func (s *shares) rescanInterval(sh store.Share) time.Duration {
+	if sh.RescanMinutes > 0 {
+		return time.Duration(sh.RescanMinutes) * time.Minute
+	}
+	return s.rescan
+}
+
+// periodicRescans starts the full rescans that are due.
+func (s *shares) periodicRescans(now time.Time) {
+	var due []store.Share
+	s.mu.Lock()
+	for id, sh := range s.cache {
+		if iv := s.rescanInterval(sh); iv > 0 && now.Sub(s.lastFull[id]) >= iv {
+			s.lastFull[id] = now
+			due = append(due, sh)
+		}
+	}
+	s.mu.Unlock()
+	for _, sh := range due {
+		s.ix.Scan(sh, "")
+	}
+}
+
+// watchState is a share's watch state for the API.
+func (s *shares) watchState(sh store.Share) string {
+	if !sh.Watch {
+		return "off"
+	}
+	return s.w.State(sh.ID)
 }
 
 func (s *shares) share(id int64) (store.Share, bool) {
@@ -199,8 +242,10 @@ func (s *shares) list(ctx context.Context, _ *control.Session, _ json.RawMessage
 		t := totals[sh.ID]
 		out = append(out, api.Share{
 			ID: sh.ID, Path: sh.Path, Name: sh.Name, AllFriends: sh.AllFriends, Friends: friends,
-			Threads: sh.Threads, Files: t.Files, Bytes: t.Bytes, Error: errs[sh.ID], Watch: s.w.State(sh.ID),
-			CreatedAt: sh.CreatedAt.UTC(),
+			Threads: sh.Threads, Files: t.Files, Bytes: t.Bytes, Error: errs[sh.ID],
+			WatchEnabled: sh.Watch, Watch: s.watchState(sh), RescanMinutes: sh.RescanMinutes,
+			DefaultRescanMinutes: int(s.rescan / time.Minute),
+			CreatedAt:            sh.CreatedAt.UTC(),
 		})
 	}
 	return out, nil
@@ -278,6 +323,7 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 	sh := store.Share{
 		Path: path, Name: strings.TrimSpace(req.Name), AllFriends: req.AllFriends == nil || *req.AllFriends,
 		Threads: max(req.Threads, 0), CreatedAt: time.Now(),
+		Watch: req.Watch == nil || *req.Watch, RescanMinutes: max(req.RescanMinutes, 0),
 	}
 	if sh.Name == "" {
 		sh.Name = filepath.Base(path)
@@ -299,9 +345,12 @@ func (s *shares) add(ctx context.Context, _ *control.Session, p json.RawMessage)
 	}
 	s.mu.Lock()
 	s.cache[sh.ID] = sh
+	s.lastFull[sh.ID] = time.Now()
 	s.mu.Unlock()
 	s.log.Info("share added", "path", path, "id", sh.ID)
-	s.w.AddShare(sh)
+	if sh.Watch {
+		s.w.AddShare(sh)
+	}
 	s.ix.Scan(sh, "")
 	s.srv.Broadcast("share.listChanged", struct{}{})
 	return s.one(ctx, sh.ID)
@@ -335,6 +384,7 @@ func (s *shares) remove(ctx context.Context, _ *control.Session, p json.RawMessa
 	}
 	s.mu.Lock()
 	delete(s.cache, req.ID)
+	delete(s.lastFull, req.ID)
 	s.mu.Unlock()
 	s.log.Info("share removed", "id", req.ID)
 	s.srv.Broadcast("share.listChanged", struct{}{})
@@ -369,12 +419,28 @@ func (s *shares) update(ctx context.Context, _ *control.Session, p json.RawMessa
 	if req.Threads != nil {
 		sh.Threads = max(*req.Threads, 0)
 	}
+	wasWatched := sh.Watch
+	if req.Watch != nil {
+		sh.Watch = *req.Watch
+	}
+	if req.RescanMinutes != nil {
+		sh.RescanMinutes = max(*req.RescanMinutes, 0)
+	}
 	if err := s.db.UpdateShare(ctx, sh); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	s.cache[sh.ID] = sh
 	s.mu.Unlock()
+	switch {
+	case wasWatched && !sh.Watch:
+		s.w.RemoveShare(sh.ID)
+	case !wasWatched && sh.Watch:
+		// Start watching, and catch up on changes missed meanwhile (a full
+		// scan also adds the per-folder watches on Linux).
+		s.w.AddShare(sh)
+		s.ix.Scan(sh, "")
+	}
 	s.srv.Broadcast("share.listChanged", struct{}{})
 	return s.one(ctx, sh.ID)
 }

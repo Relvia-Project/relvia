@@ -7,6 +7,7 @@
 #include "views/RemoteFolderDialog.h"
 #include "views/UiHelpers.h"
 
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -19,6 +20,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 using namespace Qt::StringLiterals;
@@ -35,6 +37,8 @@ ShareDialog::ShareDialog(DaemonClient *client, SharesService *shares, FriendsSer
     , m_all(new QRadioButton(tr("&All friends"), this))
     , m_some(new QRadioButton(tr("&Only these friends:"), this))
     , m_friendList(new QListWidget(this))
+    , m_watch(new QCheckBox(tr("&Watch for changes as they happen"), this))
+    , m_rescanHours(new QSpinBox(this))
     , m_error(new QLabel(this))
     , m_buttons(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this))
 {
@@ -61,6 +65,10 @@ ShareDialog::ShareDialog(DaemonClient *client, SharesService *shares, FriendsSer
         m_name->setText(existing->name);
         m_nameEdited = true;
         selected = existing->friends;
+        m_watch->setChecked(existing->watchEnabled);
+        m_rescanHours->setValue((existing->rescanMinutes + 59) / 60);
+    } else {
+        m_watch->setChecked(true);
     }
     (existing && !existing->allFriends ? m_some : m_all)->setChecked(true);
     for (const Friend &f : friends->friends()) {
@@ -86,6 +94,21 @@ ShareDialog::ShareDialog(DaemonClient *client, SharesService *shares, FriendsSer
     visibility->addWidget(m_some);
     visibility->addWidget(m_friendList);
     form->addRow(tr("Visible to:"), visibility);
+    m_watch->setToolTip(tr("Turn off for large folders that rarely change; they're still "
+                           "rescanned on the schedule below."));
+    m_rescanHours->setRange(0, 24 * 30);
+    m_rescanHours->setSuffix(tr(" h"));
+    m_rescanHours->setSpecialValueText(tr("Default"));
+    m_rescanHours->setAccessibleName(tr("Full rescan interval in hours"));
+    m_rescanHours->setToolTip(tr("How often the whole folder is checked for changes the watcher "
+                                 "may have missed. Default uses the daemon's setting."));
+    auto *rescanRow = new QHBoxLayout;
+    rescanRow->addWidget(m_rescanHours);
+    rescanRow->addStretch();
+    form->addRow(tr("Changes:"), m_watch);
+    auto *rescanLabel = new QLabel(tr("&Rescan every:"), this);
+    rescanLabel->setBuddy(m_rescanHours);
+    form->addRow(rescanLabel, rescanRow);
     auto *note = new QLabel(tr("Friends only see shares they're allowed to, not even their names."), this);
     Ui::makeSecondary(note);
     note->setWordWrap(true);
@@ -198,10 +221,10 @@ void ShareDialog::accept()
         }
         QDialog::accept();
     };
-    const bool all = m_all->isChecked();
+    const ShareSettings settings{m_name->text(), m_all->isChecked(), checkedFriends(),
+                                 m_watch->isChecked(), m_rescanHours->value() * 60};
     if (m_id)
-        m_shares->updateShare(m_id, m_name->text(), all, checkedFriends(), this, done);
+        m_shares->updateShare(m_id, settings, this, done);
     else
-        m_shares->addShare(m_path->text().trimmed(), m_name->text(), all, checkedFriends(), this,
-                           done);
+        m_shares->addShare(m_path->text().trimmed(), settings, this, done);
 }

@@ -77,10 +77,12 @@ private Q_SLOTS:
         const QString root = QDir::toNativeSeparators(dir.path());
 
         QString err;
-        QVERIFY(!wait([&](auto done) { service.addShare(u"relative"_s, {}, true, {}, this, done); },
+        QVERIFY(!wait([&](auto done) { service.addShare(u"relative"_s, {}, this, done); },
                       &err));
         QVERIFY(!err.isEmpty());
-        QVERIFY(wait([&](auto done) { service.addShare(root, u"Stuff"_s, true, {}, this, done); }));
+        ShareSettings settings;
+        settings.name = u"Stuff"_s;
+        QVERIFY(wait([&](auto done) { service.addShare(root, settings, this, done); }));
         QVERIFY(QTest::qWaitFor(
             [&] { return service.shares().size() == 1 && service.shares()[0].files == 2; }, 15000));
         QCOMPARE(service.shares()[0].name, u"Stuff"_s);
@@ -92,9 +94,19 @@ private Q_SLOTS:
         QVERIFY(QTest::qWaitFor([&] { return service.shares()[0].files == 3; }, 15000));
 
         const qint64 id = service.shares()[0].id;
-        QVERIFY(wait([&](auto done) { service.updateShare(id, u"Renamed"_s, false, {}, this, done); }));
+        QVERIFY(wait([&](auto done) {
+            ShareSettings changed;
+            changed.name = u"Renamed"_s;
+            changed.allFriends = false;
+            changed.watch = false;
+            changed.rescanMinutes = 720;
+            service.updateShare(id, changed, this, done);
+        }));
         QVERIFY(QTest::qWaitFor([&] { return service.shares()[0].name == u"Renamed"_s; }, 5000));
         QVERIFY(!service.shares()[0].allFriends);
+        QVERIFY(!service.shares()[0].watchEnabled);
+        QCOMPARE(service.shares()[0].watch, u"off"_s);
+        QCOMPARE(service.shares()[0].rescanMinutes, 720);
 
         QVERIFY(wait([&](auto done) { service.setPaused(true, this, done); }));
         QVERIFY(QTest::qWaitFor([&] { return service.indexStatus().isPaused(); }, 5000));

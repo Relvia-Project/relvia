@@ -175,6 +175,9 @@ void SharesPage::reload()
             item->setText(4, tr("%1 (not watched: too many folders)").arg(s.path));
             item->setToolTip(4, tr("This share has more folders than the daemon may watch, so "
                                    "changes are found by periodic rescans instead of right away."));
+        } else if (s.watch == "off"_L1) {
+            item->setText(4, tr("%1 (watching off)").arg(s.path));
+            item->setToolTip(4, tr("Changes are found by periodic rescans."));
         } else if (s.watch == "unavailable"_L1) {
             item->setText(4, tr("%1 (not watched)").arg(s.path));
             item->setToolTip(4, tr("The daemon can't watch this folder for changes; they're found "

@@ -105,14 +105,25 @@ void SharesService::call(const QString &method, const QJsonValue &params, QObjec
         });
 }
 
-void SharesService::addShare(const QString &path, const QString &name, bool allFriends,
-                             const QStringList &friends, QObject *context, Done done)
+namespace {
+QJsonObject settingsJson(const ShareSettings &s)
 {
-    QJsonObject p{{u"path"_s, path}, {u"allFriends"_s, allFriends}};
-    if (!name.trimmed().isEmpty())
-        p.insert(u"name"_s, name.trimmed());
-    if (!allFriends)
-        p.insert(u"friends"_s, QJsonArray::fromStringList(friends));
+    QJsonObject p{{u"allFriends"_s, s.allFriends},
+                  {u"watch"_s, s.watch},
+                  {u"rescanMinutes"_s, qMax(0, s.rescanMinutes)}};
+    if (!s.name.trimmed().isEmpty())
+        p.insert(u"name"_s, s.name.trimmed());
+    if (!s.allFriends)
+        p.insert(u"friends"_s, QJsonArray::fromStringList(s.friends));
+    return p;
+}
+} // namespace
+
+void SharesService::addShare(const QString &path, const ShareSettings &settings, QObject *context,
+                             Done done)
+{
+    QJsonObject p = settingsJson(settings);
+    p.insert(u"path"_s, path);
     call(u"shares.add"_s, p, context, std::move(done));
 }
 
@@ -121,14 +132,11 @@ void SharesService::removeShare(qint64 id, QObject *context, Done done)
     call(u"shares.remove"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
 }
 
-void SharesService::updateShare(qint64 id, const QString &name, bool allFriends,
-                                const QStringList &friends, QObject *context, Done done)
+void SharesService::updateShare(qint64 id, const ShareSettings &settings, QObject *context,
+                                Done done)
 {
-    QJsonObject p{{u"id"_s, id}, {u"allFriends"_s, allFriends}};
-    if (!name.trimmed().isEmpty())
-        p.insert(u"name"_s, name.trimmed());
-    if (!allFriends)
-        p.insert(u"friends"_s, QJsonArray::fromStringList(friends));
+    QJsonObject p = settingsJson(settings);
+    p.insert(u"id"_s, id);
     call(u"shares.update"_s, p, context, std::move(done));
 }
 

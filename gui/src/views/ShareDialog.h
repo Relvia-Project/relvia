@@ -8,7 +8,9 @@
 class DaemonClient;
 class FriendsService;
 class SharesService;
+class QCheckBox;
 class QDialogButtonBox;
+class QSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -44,6 +46,8 @@ private:
     QRadioButton *m_all;
     QRadioButton *m_some;
     QListWidget *m_friendList;
+    QCheckBox *m_watch;
+    QSpinBox *m_rescanHours;
     QLabel *m_error;
     QDialogButtonBox *m_buttons;
 };

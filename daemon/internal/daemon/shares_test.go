@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
@@ -73,8 +74,28 @@ func TestSharesEndToEnd(t *testing.T) {
 		return s.Files == 3 && s.Bytes == 9
 	})
 
+	// Watching off: edits wait for a rescan; turning it back on catches up.
+	no, yes, daily := false, true, 24*60
+	up := call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, Watch: &no, RescanMinutes: &daily})
+	if up.WatchEnabled || up.Watch != "off" || up.RescanMinutes != daily || up.DefaultRescanMinutes != 6*60 {
+		t.Fatalf("after turning watching off: %+v", up)
+	}
+	os.WriteFile(filepath.Join(root, "unwatched.txt"), []byte("u"), 0o644)
+	time.Sleep(3500 * time.Millisecond) // longer than the watcher's debounce
+	if s, _ := shareByID(t, c, sh.ID); s.Files != 3 {
+		t.Fatalf("unwatched share picked up an edit: %d files", s.Files)
+	}
+	up = call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, Watch: &yes})
+	if !up.WatchEnabled || up.RescanMinutes != daily {
+		t.Fatalf("after turning watching on: %+v", up)
+	}
+	eventually(t, "catch-up scan after watching is turned on", func() bool {
+		s, _ := shareByID(t, c, sh.ID)
+		return s.Files == 4 && s.Watch == "watching"
+	})
+
 	off := false
-	up := call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, AllFriends: &off})
+	up = call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, AllFriends: &off})
 	if up.AllFriends {
 		t.Fatalf("update %+v", up)
 	}
