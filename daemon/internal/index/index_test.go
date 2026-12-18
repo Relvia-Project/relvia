@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package index
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zeebo/blake3"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+)
+
+func TestHashFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, size := range []int{0, 1, ChunkSize - 1, ChunkSize, ChunkSize + 1, 3*ChunkSize + 17} {
+		data := make([]byte, size)
+		for i := range data {
+			data[i] = byte(i * 7)
+		}
+		p := filepath.Join(dir, "f")
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var want []byte
+		for off := 0; off < size; off += ChunkSize {
+			sum := blake3.Sum256(data[off:min(off+ChunkSize, size)])
+			want = append(want, sum[:]...)
+		}
+		for _, cpu := range []int{1, 4} {
+			var read int64
+			h := newHasher(cpu, newGate(), func(n int64) { read += n })
+			root, chunks, err := h.hashFile(context.Background(), p, int64(size))
+			if err != nil {
+				t.Fatalf("size %d: %v", size, err)
+			}
+			if !bytes.Equal(chunks, want) || read != int64(size) {
+				t.Fatalf("size %d cpu %d: chunk hashes differ (read %d)", size, cpu, read)
+			}
+			if !bytes.Equal(root, RootHash(int64(size), want)) {
+				t.Fatalf("size %d: root differs", size)
+			}
+		}
+		// Size mismatch in either direction is reported as a change.
+		h := newHasher(2, newGate(), nil)
+		if _, _, err := h.hashFile(context.Background(), p, int64(size+1)); err != ErrChanged {
+			t.Fatalf("size %d, claimed +1: %v", size, err)
+		}
+		if size > 0 {
+			if _, _, err := h.hashFile(context.Background(), p, int64(size-1)); err != ErrChanged {
+				t.Fatalf("size %d, claimed -1: %v", size, err)
+			}
+		}
+	}
+}
+
+func TestGate(t *testing.T) {
+	g := newGate()
+	g.setPaused(true)
+	done := make(chan error)
+	go func() { done <- g.wait(context.Background()) }()
+	select {
+	case <-done:
+		t.Fatal("wait returned while paused")
+	case <-time.After(50 * time.Millisecond):
+	}
+	g.setPaused(false)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type env struct {
+	t    *testing.T
+	db   *store.Store
+	ix   *Indexer
+	sh   store.Share
+	revs atomic.Int64
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	root := t.TempDir()
+	sh := store.Share{Path: root, Name: "s", AllFriends: true, CreatedAt: time.Now()}
+	if sh.ID, err = db.AddShare(context.Background(), sh); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	e := &env{t: t, db: db, sh: sh}
+	e.ix = New(ctx, Options{Store: db, NoLowPriority: true, OnPublish: func(r int64) { e.revs.Store(r) }})
+	return e
+}
+
+func (e *env) write(rel string, data string) {
+	e.t.Helper()
+	p := filepath.Join(e.sh.Path, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// scan runs a scan and waits until the indexer is idle again.
+func (e *env) scan(subdir string) {
+	e.t.Helper()
+	e.ix.Scan(e.sh, subdir)
+	deadline := time.Now().Add(10 * time.Second)
+	for e.ix.Status().State != "idle" {
+		if time.Now().After(deadline) {
+			e.t.Fatalf("scan did not finish: %+v", e.ix.Status())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (e *env) files() map[string]store.FileStat {
+	e.t.Helper()
+	m, err := e.db.ShareFileStats(context.Background(), e.sh.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return m
+}
+
+func TestScan(t *testing.T) {
+	e := newEnv(t)
+	e.write("a.txt", "hello")
+	e.write("sub/b.txt", "world")
+	e.write("sub/deep/c.txt", "!")
+	e.write(".hidden", "x")
+	e.write(".git/config", "x")
+	e.write("movie.mkv.part", "x")
+	e.write("Thumbs.db", "x")
+
+	e.scan("")
+	got := e.files()
+	if len(got) != 3 {
+		t.Fatalf("indexed %v", got)
+	}
+	f, err := e.db.File(context.Background(), e.sh.ID, "sub/b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := blake3.Sum256([]byte("world"))
+	if !bytes.Equal(f.RootHash, RootHash(5, sum[:])) {
+		t.Fatal("wrong root hash")
+	}
+	st := e.ix.Status()
+	if st.FilesDone != 3 || st.BytesDone != 11 {
+		t.Fatalf("status after first scan: %+v", st)
+	}
+
+	// Unchanged files aren't rehashed.
+	rev := e.revs.Load()
+	e.scan("")
+	if e.revs.Load() != rev || e.ix.Status().FilesDone != 0 {
+		t.Fatalf("rescan of unchanged tree did work: %+v", e.ix.Status())
+	}
+
+	// Changes, additions and deletions are picked up; a subdir scan only
+	// touches its subtree.
+	e.write("sub/b.txt", "world, changed")
+	e.write("sub/new.txt", "n")
+	os.Remove(filepath.Join(e.sh.Path, "sub", "deep", "c.txt"))
+	os.Remove(filepath.Join(e.sh.Path, "a.txt"))
+	e.scan("sub")
+	got = e.files()
+	if _, ok := got["a.txt"]; !ok {
+		t.Fatal("subdir scan removed a file outside it")
+	}
+	if _, ok := got["sub/deep/c.txt"]; ok {
+		t.Fatal("deleted file still indexed")
+	}
+	if got["sub/b.txt"].Size != 14 || got["sub/new.txt"].Size != 1 {
+		t.Fatalf("changes not indexed: %v", got)
+	}
+	e.scan("")
+	if _, ok := e.files()["a.txt"]; ok {
+		t.Fatal("full scan kept a deleted file")
+	}
+}
+
+func TestMissingRootKeepsIndex(t *testing.T) {
+	e := newEnv(t)
+	e.write("a.txt", "hello")
+	e.scan("")
+	real := e.sh.Path
+	e.sh.Path = filepath.Join(real, "does-not-exist")
+	e.ix.Scan(e.sh, "")
+	time.Sleep(50 * time.Millisecond)
+	e.scan("")
+	if len(e.files()) != 1 {
+		t.Fatal("missing share root wiped the index")
+	}
+	if msg := e.ix.Status().ShareErrors[e.sh.ID]; msg == "" {
+		t.Fatal("missing share root not reported")
+	}
+}
+
+func TestPause(t *testing.T) {
+	e := newEnv(t)
+	e.write("big.bin", string(make([]byte, 3*ChunkSize)))
+	e.ix.Pause()
+	e.ix.Scan(e.sh, "")
+	time.Sleep(100 * time.Millisecond)
+	if st := e.ix.Status(); st.State != "paused" || st.FilesDone != 0 {
+		t.Fatalf("paused indexer made progress: %+v", st)
+	}
+	e.ix.Resume()
+	e.scan("")
+	if len(e.files()) != 1 {
+		t.Fatal("file not indexed after resume")
+	}
+}
