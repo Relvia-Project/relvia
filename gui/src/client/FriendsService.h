@@ -49,6 +49,16 @@ public:
     void setAcceptRequests(bool on, QObject *context, Done done);
     void fetchBlocked(QObject *context, std::function<void(const QList<BlockedPeer> &)> onResult);
 
+    // Backs up the identity key, name, friends and blocked keys: done gets
+    // the backup file's content, encrypted unless passphrase is empty.
+    void exportIdentity(const QString &passphrase, QObject *context,
+                        std::function<void(const QByteArray &data, const RpcError *error)> done);
+    // Reads a backup (dryRun) or imports it, after which the daemon
+    // restarts with that identity.
+    void importIdentity(const QByteArray &data, const QString &passphrase, bool dryRun,
+                        QObject *context,
+                        std::function<void(const IdentityImport *result, const RpcError *error)> done);
+
     // Reloads everything (also done automatically on connect).
     void refresh();
 

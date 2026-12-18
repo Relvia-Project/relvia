@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/SettingsDialog.h"
+
+#include "client/DaemonClient.h"
+#include "client/FriendsService.h"
+#include "views/UiHelpers.h"
+
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QVBoxLayout>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+// Asks whether to protect a backup with a passphrase, and for the
+// passphrase (twice).
+class ExportIdentityDialog : public QDialog
+{
+public:
+    explicit ExportIdentityDialog(QWidget *parent)
+        : QDialog(parent)
+        , m_protect(new QCheckBox(tr("&Protect the backup with a passphrase (recommended)"), this))
+        , m_pass(new QLineEdit(this))
+        , m_again(new QLineEdit(this))
+        , m_problem(new QLabel(this))
+        , m_buttons(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this))
+    {
+        setWindowTitle(tr("Export Identity"));
+        auto *intro = new QLabel(
+            tr("The backup holds your identity key, your name, your friends and the people you "
+               "blocked. Whoever has it can act as you towards your friends, so keep it "
+               "somewhere private."),
+            this);
+        intro->setWordWrap(true);
+        m_protect->setChecked(true);
+        m_pass->setEchoMode(QLineEdit::Password);
+        m_again->setEchoMode(QLineEdit::Password);
+        m_pass->setAccessibleName(tr("Passphrase"));
+        m_again->setAccessibleName(tr("Passphrase again"));
+        Ui::makeSecondary(m_problem);
+        m_buttons->button(QDialogButtonBox::Ok)->setText(tr("&Save Backup…"));
+
+        auto *form = new QFormLayout;
+        auto *passLabel = new QLabel(tr("Pass&phrase:"), this);
+        passLabel->setBuddy(m_pass);
+        auto *againLabel = new QLabel(tr("&Again:"), this);
+        againLabel->setBuddy(m_again);
+        form->addRow(passLabel, m_pass);
+        form->addRow(againLabel, m_again);
+        auto *layout = new QVBoxLayout(this);
+        layout->addWidget(intro);
+        layout->addSpacing(6);
+        layout->addWidget(m_protect);
+        layout->addLayout(form);
+        layout->addWidget(m_problem);
+        layout->addWidget(m_buttons);
+        setMinimumWidth(460);
+
+        connect(m_protect, &QCheckBox::toggled, this, &ExportIdentityDialog::validate);
+        connect(m_pass, &QLineEdit::textChanged, this, &ExportIdentityDialog::validate);
+        connect(m_again, &QLineEdit::textChanged, this, &ExportIdentityDialog::validate);
+        connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        validate();
+    }
+
+    QString passphrase() const { return m_protect->isChecked() ? m_pass->text() : QString(); }
+
+private:
+    void validate()
+    {
+        const bool on = m_protect->isChecked();
+        m_pass->setEnabled(on);
+        m_again->setEnabled(on);
+        QString problem;
+        if (on && m_pass->text().isEmpty())
+            problem = tr("Choose a passphrase you'll remember: it can't be recovered.");
+        else if (on && m_again->text() != m_pass->text())
+            problem = m_again->text().isEmpty() ? tr("Type the passphrase again.")
+                                                : tr("The passphrases don't match.");
+        else if (!on)
+            problem = tr("Without a passphrase, anyone who gets the file can use it.");
+        m_problem->setText(problem);
+        m_buttons->button(QDialogButtonBox::Ok)
+            ->setEnabled(!on || (!m_pass->text().isEmpty() && m_pass->text() == m_again->text()));
+    }
+
+    QCheckBox *m_protect;
+    QLineEdit *m_pass;
+    QLineEdit *m_again;
+    QLabel *m_problem;
+    QDialogButtonBox *m_buttons;
+};
+
+} // namespace
+
+GeneralSettingsPage::GeneralSettingsPage(DaemonClient *client, FriendsService *friends, QWidget *parent)
+    : QWidget(parent)
+    , m_client(client)
+    , m_friends(friends)
+    , m_identity(new QLabel(this))
+    , m_export(new QPushButton(tr("&Export Identity…"), this))
+    , m_import(new QPushButton(tr("&Import Identity…"), this))
+{
+    auto *idBox = new QGroupBox(tr("Identity"), this);
+    m_identity->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *help = new QLabel(
+        tr("Your friends know you by your identity key, not by your computer. Export it to keep "
+           "a backup, or to move Relvia to another computer without asking every friend to add "
+           "you again. The backup includes your friend list."),
+        this);
+    help->setWordWrap(true);
+    Ui::makeSecondary(help);
+    m_export->setToolTip(tr("Save your identity key, name and friends to a file"));
+    m_import->setToolTip(tr("Use the identity from a backup file. The daemon restarts."));
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(m_export);
+    buttons->addWidget(m_import);
+    buttons->addStretch();
+    auto *idLayout = new QVBoxLayout(idBox);
+    idLayout->addWidget(m_identity);
+    idLayout->addWidget(help);
+    idLayout->addLayout(buttons);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(idBox);
+    layout->addStretch();
+
+    connect(m_export, &QPushButton::clicked, this, &GeneralSettingsPage::exportIdentity);
+    connect(m_import, &QPushButton::clicked, this, &GeneralSettingsPage::importIdentity);
+    connect(m_friends, &FriendsService::identityChanged, this, &GeneralSettingsPage::refresh);
+    connect(m_client, &DaemonClient::stateChanged, this, &GeneralSettingsPage::refresh);
+    refresh();
+}
+
+void GeneralSettingsPage::refresh()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    const Identity &id = m_friends->identity();
+    if (connected && id.isValid())
+        m_identity->setText(tr("<b>%1</b> &nbsp; %2").arg(id.name.toHtmlEscaped(), id.fingerprint));
+    else
+        m_identity->setText(tr("Not connected to the daemon."));
+    m_export->setEnabled(connected && id.isValid());
+    m_import->setEnabled(connected);
+}
+
+void GeneralSettingsPage::exportIdentity()
+{
+    ExportIdentityDialog dlg(this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const QString pass = dlg.passphrase();
+    const Identity &id = m_friends->identity();
+    const QString suggested =
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u'/'
+        + tr("Relvia identity %1.relvia-id").arg(Ui::safeFileName(id.name));
+    const QString path = QFileDialog::getSaveFileName(this, tr("Save Identity Backup"), suggested,
+                                                      tr("Relvia identity backups (*.relvia-id)"));
+    if (path.isEmpty())
+        return;
+    m_export->setEnabled(false);
+    m_friends->exportIdentity(pass, this, [this, path](const QByteArray &data, const RpcError *e) {
+        refresh();
+        if (e) {
+            QMessageBox::warning(this, tr("Export Identity"), Ui::sentence(e->message));
+            return;
+        }
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
+            QMessageBox::warning(this, tr("Export Identity"),
+                                 tr("Couldn't save %1: %2").arg(QDir::toNativeSeparators(path), f.errorString()));
+            return;
+        }
+        QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        QMessageBox::information(this, tr("Export Identity"),
+                                 tr("Your identity was saved to %1.").arg(QDir::toNativeSeparators(path)));
+    });
+}
+
+void GeneralSettingsPage::importIdentity()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Import Identity Backup"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+        tr("Relvia identity backups (*.relvia-id);;All files (*)"));
+    if (path.isEmpty())
+        return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("Import Identity"), f.errorString());
+        return;
+    }
+    const QByteArray data = f.read(1 << 20);
+    readBackup(data, QString());
+}
+
+// readBackup asks the daemon what the backup holds (asking for the
+// passphrase as needed), then confirms and imports it.
+void GeneralSettingsPage::readBackup(const QByteArray &data, const QString &passphrase)
+{
+    m_friends->importIdentity(data, passphrase, true, this,
+                              [this, data, passphrase](const IdentityImport *r, const RpcError *e) {
+        if (e || (r && r->needsPassphrase)) {
+            const bool wrong = e && !passphrase.isEmpty();
+            if (e && !wrong) {
+                QMessageBox::warning(this, tr("Import Identity"), Ui::sentence(e->message));
+                return;
+            }
+            bool ok = false;
+            const QString pass = QInputDialog::getText(
+                this, tr("Import Identity"),
+                wrong ? tr("That passphrase is wrong. Try again:")
+                      : tr("This backup is protected by a passphrase:"),
+                QLineEdit::Password, QString(), &ok);
+            if (ok && !pass.isEmpty())
+                readBackup(data, pass);
+            return;
+        }
+        confirmImport(data, passphrase, *r);
+    });
+}
+
+void GeneralSettingsPage::confirmImport(const QByteArray &data, const QString &passphrase,
+                                        const IdentityImport &r)
+{
+    const Identity &cur = m_friends->identity();
+    const QString made = QLocale().toString(r.createdAt.toLocalTime(), QLocale::ShortFormat);
+    QString text = tr("This backup of <b>%1</b> (%2) was made %3. It has %n friend(s).", nullptr, r.friends)
+                       .arg(r.name.toHtmlEscaped(), r.fingerprint, made);
+    if (r.same) {
+        if (r.newFriends == 0) {
+            QMessageBox::information(this, tr("Import Identity"),
+                                     text + u"<p>"_s
+                                         + tr("It's the identity you have now, with no friends you "
+                                              "don't already have. There's nothing to import."));
+            return;
+        }
+        text += u"<p>"_s
+                + tr("It's the identity you have now. Importing adds %n friend(s) missing here.",
+                     nullptr, r.newFriends);
+    } else {
+        text += u"<p>"_s
+                + tr("Importing replaces your identity <b>%1</b> (%2). Friends who know you by it "
+                     "won't reach you any more, unless you import it again later: a copy of its "
+                     "key stays in the daemon's data folder.")
+                      .arg(cur.name.toHtmlEscaped(), cur.fingerprint)
+                + u"<p>"_s
+                + tr("Your shares and downloads stay as they are. The daemon restarts, which takes "
+                     "a moment.");
+    }
+    QMessageBox box(QMessageBox::Question, tr("Import Identity"), text, QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::RichText);
+    QPushButton *yes = box.addButton(tr("&Import"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != yes)
+        return;
+    m_friends->importIdentity(data, passphrase, false, this, [this](const IdentityImport *, const RpcError *e) {
+        if (e)
+            QMessageBox::warning(this, tr("Import Identity"), Ui::sentence(e->message));
+    });
+}

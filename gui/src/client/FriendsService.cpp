@@ -264,6 +264,34 @@ void FriendsService::setAcceptRequests(bool on, QObject *context, Done done)
                std::move(done));
 }
 
+void FriendsService::exportIdentity(const QString &passphrase, QObject *context,
+                                    std::function<void(const QByteArray &, const RpcError *)> done)
+{
+    QJsonObject p;
+    if (!passphrase.isEmpty())
+        p.insert(u"passphrase"_s, passphrase);
+    m_client->rpc()->call(
+        u"identity.export"_s, p, context,
+        [done](const QJsonValue &v) { done(v.toObject().value("data"_L1).toString().toUtf8(), nullptr); },
+        [done](const RpcError &e) { done({}, &e); });
+}
+
+void FriendsService::importIdentity(const QByteArray &data, const QString &passphrase, bool dryRun,
+                                    QObject *context,
+                                    std::function<void(const IdentityImport *, const RpcError *)> done)
+{
+    QJsonObject p{{u"data"_s, QString::fromUtf8(data)}, {u"dryRun"_s, dryRun}};
+    if (!passphrase.isEmpty())
+        p.insert(u"passphrase"_s, passphrase);
+    m_client->rpc()->call(
+        u"identity.import"_s, p, context,
+        [done](const QJsonValue &v) {
+            const IdentityImport r = IdentityImport::fromJson(v.toObject());
+            done(&r, nullptr);
+        },
+        [done](const RpcError &e) { done(nullptr, &e); });
+}
+
 void FriendsService::fetchBlocked(QObject *context,
                                   std::function<void(const QList<BlockedPeer> &)> onResult)
 {

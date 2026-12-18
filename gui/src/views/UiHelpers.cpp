@@ -50,6 +50,21 @@ QString sentence(const QString &message)
     return s;
 }
 
+QString safeFileName(const QString &name)
+{
+    QString s;
+    for (const QChar c : name) {
+        if (c.unicode() < 32 || QStringView(u"<>:\"/\\|?*").contains(c))
+            s += u'_';
+        else
+            s += c;
+    }
+    s = s.trimmed();
+    while (s.endsWith(u'.'))
+        s.chop(1);
+    return s.isEmpty() ? QStringLiteral("Relvia") : s;
+}
+
 QIcon statusDot(const QColor &color, int size)
 {
     return StatusIcon::dot(color, size);

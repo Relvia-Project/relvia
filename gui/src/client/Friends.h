@@ -23,6 +23,23 @@ struct Identity
     static Identity fromJson(const QJsonObject &o);
 };
 
+// identity.import's answer: what a backup holds and what importing it does.
+struct IdentityImport
+{
+    bool needsPassphrase = false; // encrypted, and no passphrase was given
+    QString id;
+    QString fingerprint;
+    QString name;
+    QDateTime createdAt;
+    int friends = 0;    // in the backup
+    int newFriends = 0; // not friends here yet
+    int blocked = 0;
+    bool same = false;       // the daemon has this identity already
+    bool restarting = false; // the daemon restarts to use it
+
+    static IdentityImport fromJson(const QJsonObject &o);
+};
+
 // friends.list entry / friend.status event
 struct Friend
 {

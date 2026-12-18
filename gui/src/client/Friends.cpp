@@ -5,6 +5,22 @@
 
 using namespace Qt::StringLiterals;
 
+IdentityImport IdentityImport::fromJson(const QJsonObject &o)
+{
+    IdentityImport r;
+    r.needsPassphrase = o.value("needsPassphrase"_L1).toBool();
+    r.id = o.value("id"_L1).toString();
+    r.fingerprint = o.value("fingerprint"_L1).toString();
+    r.name = o.value("name"_L1).toString();
+    r.createdAt = QDateTime::fromString(o.value("createdAt"_L1).toString(), Qt::ISODateWithMs);
+    r.friends = o.value("friends"_L1).toInt();
+    r.newFriends = o.value("newFriends"_L1).toInt();
+    r.blocked = o.value("blocked"_L1).toInt();
+    r.same = o.value("same"_L1).toBool();
+    r.restarting = o.value("restarting"_L1).toBool();
+    return r;
+}
+
 namespace {
 
 QDateTime time(const QJsonObject &o, QLatin1StringView key)

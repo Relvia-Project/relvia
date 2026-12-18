@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QWidget>
 
+#include "client/Friends.h"
 #include "client/Transfers.h"
 
 #include <optional>
@@ -123,6 +124,28 @@ private:
 
     LimitSchedule scheduleFromUi() const;
     void applySchedule();
+};
+
+// Settings ▸ General: the identity (export and import).
+class GeneralSettingsPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    GeneralSettingsPage(DaemonClient *client, FriendsService *friends, QWidget *parent = nullptr);
+
+private:
+    void refresh();
+    void exportIdentity();
+    void importIdentity();
+    void readBackup(const QByteArray &data, const QString &passphrase);
+    void confirmImport(const QByteArray &data, const QString &passphrase, const IdentityImport &r);
+
+    DaemonClient *m_client;
+    FriendsService *m_friends;
+    QLabel *m_identity;
+    QPushButton *m_export;
+    QPushButton *m_import;
 };
 
 // Settings ▸ Network: the peer port, port mapping, LAN discovery,

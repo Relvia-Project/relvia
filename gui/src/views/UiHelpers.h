@@ -26,6 +26,8 @@ QFont monospaceFont();
 // Turns a daemon error message ("friend code is damaged") into a sentence
 // for display ("Friend code is damaged.").
 QString sentence(const QString &message);
+// A name made safe to use in a file name on any OS (empty becomes "Relvia").
+QString safeFileName(const QString &name);
 // A small filled circle, used as a status indicator.
 QIcon statusDot(const QColor &color, int size = 10);
 // The platform's icon for a file name's type (the file needn't exist).

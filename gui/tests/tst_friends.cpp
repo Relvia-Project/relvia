@@ -173,6 +173,56 @@ private Q_SLOTS:
         QVERIFY(wait([&](auto done) { a.setAcceptRequests(false, nullptr, done); }));
         QVERIFY(QTest::qWaitFor([&] { return !a.acceptRequests(); }, 5000));
     }
+
+    // Alice's identity moves to Bob's daemon, which restarts with it; the
+    // client reconnects by itself.
+    void identityBackup()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        FriendsService a(alice.local.get()), b(bob.local.get());
+        QVERIFY(QTest::qWaitFor([&] { return a.isLoaded() && b.isLoaded(); }, 10000));
+        QVERIFY(wait([&](auto done) { a.setName(u"Alice"_s, nullptr, done); }));
+
+        QByteArray backup;
+        bool exported = false;
+        a.exportIdentity(u"pw"_s, nullptr, [&](const QByteArray &data, const RpcError *e) {
+            QVERIFY(!e);
+            backup = data;
+            exported = true;
+        });
+        QVERIFY(QTest::qWaitFor([&] { return exported; }, 10000));
+        QVERIFY(backup.contains("BEGIN RELVIA IDENTITY"));
+
+        std::optional<IdentityImport> result;
+        auto import = [&](const QString &pass, bool dryRun) {
+            result.reset();
+            bool done = false;
+            b.importIdentity(backup, pass, dryRun, nullptr, [&](const IdentityImport *r, const RpcError *) {
+                if (r)
+                    result = *r;
+                done = true;
+            });
+            return QTest::qWaitFor([&] { return done; }, 10000);
+        };
+        QVERIFY(import(QString(), true));
+        QVERIFY(result && result->needsPassphrase);
+        QVERIFY(import(u"wrong"_s, true));
+        QVERIFY(!result);
+        QVERIFY(import(u"pw"_s, true));
+        QVERIFY(result && !result->same);
+        QCOMPARE(result->name, u"Alice"_s);
+        QCOMPARE(result->fingerprint, a.identity().fingerprint);
+
+        QVERIFY(import(u"pw"_s, false));
+        QVERIFY(result && result->restarting);
+        QVERIFY(QTest::qWaitFor(
+            [&] { return b.isLoaded() && b.identity().id == a.identity().id; }, 20000));
+        QCOMPARE(b.identity().name, u"Alice"_s);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestFriends)
