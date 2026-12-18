@@ -38,7 +38,7 @@ func cmdPair(g globals, out io.Writer) error {
 	fmt.Fprintf(out, "Valid until:  %s (single use)\n\n", pc.ExpiresAt.Local().Format(time.Kitchen))
 	fmt.Fprintln(out, "In the Relvia GUI, choose File > Connect To > Add Remote Daemon, and enter")
 	fmt.Fprintf(out, "this machine's address, port %s and the code above.\n", portOf(st))
-	fmt.Fprintf(out, "Certificate fingerprint (shown by the GUI after pairing):\n  %s\n", st.Fingerprint)
+	fmt.Fprintf(out, "Certificate fingerprint (the GUI shows it in Settings > Remote Control):\n  %s\n", st.Fingerprint)
 	if !pc.Listening {
 		fmt.Fprintln(out, "\nNote: remote control is currently OFF, so the code can't be used yet.")
 		fmt.Fprintln(out, "Turn it on with: relvia remote enable")
