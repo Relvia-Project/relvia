@@ -16,6 +16,7 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/filelist"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/search"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 )
 
 const (
@@ -27,7 +28,7 @@ const (
 
 // registerFileLists serves browse.list and search.query.
 func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
-	srv.Register("browse.list", func(_ context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	srv.Register("browse.list", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
 		var req api.BrowseParams
 		if err := control.DecodeParams(p, &req); err != nil {
 			return nil, err
@@ -54,14 +55,23 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
 			out.Folders[i] = api.BrowseFolder{ShareID: f.ShareID, Name: f.Name, Files: f.Files, Bytes: f.Bytes,
 				HasFolders: f.HasFolders}
 		}
+		keys := make([]store.ContentKey, len(l.Files))
 		for i, f := range l.Files {
 			out.Files[i] = api.BrowseFile{Name: f.Name, Size: f.Size, ModTime: time.Unix(f.Mtime, 0).UTC(),
 				Hash: hex.EncodeToString(f.Hash[:]), Kind: search.KindOf(f.Name).String()}
+			keys[i] = store.ContentKey{Hash: f.Hash, Size: f.Size}
+		}
+		have, err := fr.db.LocalCopies(ctx, keys)
+		if err != nil {
+			return nil, err
+		}
+		for i, k := range keys {
+			out.Files[i].Have = localCopy(have, k)
 		}
 		return out, nil
 	})
 
-	srv.Register("search.query", func(_ context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	srv.Register("search.query", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
 		var req api.SearchParams
 		if err := control.DecodeParams(p, &req); err != nil {
 			return nil, err
@@ -117,6 +127,25 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
 			}
 			out.Results[i] = sr
 		}
+		keys := make([]store.ContentKey, len(res.Results))
+		for i, r := range res.Results {
+			keys[i] = store.ContentKey{Hash: r.Hash, Size: r.Size}
+		}
+		have, err := fr.db.LocalCopies(ctx, keys)
+		if err != nil {
+			return nil, err
+		}
+		for i, k := range keys {
+			out.Results[i].Have = localCopy(have, k)
+		}
 		return out, nil
 	})
+}
+
+func localCopy(have map[store.ContentKey]store.LocalCopy, k store.ContentKey) *api.LocalCopy {
+	c, ok := have[k]
+	if !ok {
+		return nil
+	}
+	return &api.LocalCopy{ShareID: c.ShareID, ShareName: c.ShareName, Path: c.RelPath}
 }

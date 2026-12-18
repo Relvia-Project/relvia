@@ -354,11 +354,20 @@ type BrowseFolder struct {
 
 // BrowseFile is a file in a listing.
 type BrowseFile struct {
-	Name    string    `json:"name"`
-	Size    int64     `json:"size"`
-	ModTime time.Time `json:"modTime"`
-	Hash    string    `json:"hash"` // root hash, hex
-	Kind    string    `json:"kind"` // video, audio, image, archive, document, other
+	Name    string     `json:"name"`
+	Size    int64      `json:"size"`
+	ModTime time.Time  `json:"modTime"`
+	Hash    string     `json:"hash"` // root hash, hex
+	Kind    string     `json:"kind"` // video, audio, image, archive, document, other
+	Have    *LocalCopy `json:"have,omitempty"`
+}
+
+// LocalCopy is our own copy of a friend's file: same content, found in one
+// of our shares (including ones shared with nobody).
+type LocalCopy struct {
+	ShareID   int64  `json:"shareId"`
+	ShareName string `json:"shareName"`
+	Path      string `json:"path"` // within the share, '/'-separated, with the file name
 }
 
 // BrowseListing is the result of browse.list. Lists are kept locally, so
@@ -408,6 +417,7 @@ type SearchResult struct {
 	Copies  int     `json:"copies"`  // matching copies (Locations may list fewer)
 	// Locations lists the copies, best match first.
 	Locations []SearchLocation `json:"locations"`
+	Have      *LocalCopy       `json:"have,omitempty"` // we already have it
 }
 
 // SearchResults is the result of search.query.

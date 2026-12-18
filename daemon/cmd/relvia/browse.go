@@ -100,6 +100,14 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 	return printListing(out, l)
 }
 
+// haveText notes that we already have a file, and where.
+func haveText(c *api.LocalCopy) string {
+	if c == nil {
+		return ""
+	}
+	return "(you have it: " + c.ShareName + "/" + c.Path + ")"
+}
+
 func printListing(out io.Writer, l api.BrowseListing) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, f := range l.Folders {
@@ -110,7 +118,8 @@ func printListing(out io.Writer, l api.BrowseListing) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", label, formatBytes(f.Bytes), plural(f.Files, "file", "files"))
 	}
 	for _, f := range l.Files {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", f.Name, formatBytes(f.Size), f.ModTime.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", f.Name, formatBytes(f.Size), f.ModTime.Local().Format("2006-01-02 15:04"),
+			haveText(f.Have))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -192,7 +201,7 @@ func cmdSearch(g globals, args []string, out io.Writer) error {
 		if len(r.Locations) > 0 {
 			where = location(names, r.Locations[0])
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Name, formatBytes(r.Size), sources(r), where)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, formatBytes(r.Size), sources(r), where, haveText(r.Have))
 		if *all {
 			for _, l := range r.Locations[1:] {
 				fmt.Fprintf(tw, "  %s\t\t\t%s\n", l.Name, location(names, l))

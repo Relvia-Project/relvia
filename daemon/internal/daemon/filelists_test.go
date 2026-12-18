@@ -156,6 +156,30 @@ func TestFileListsEndToEnd(t *testing.T) {
 		t.Fatalf("bad kind: %v", err)
 	}
 
+	// Files Bob already has (same content, any name, any share of his) are
+	// marked.
+	mine := t.TempDir()
+	writeFiles(t, mine, map[string]string{"old/alien copy.mkv": "alien"})
+	mineShare := call[api.Share](t, bob, "shares.add", api.ShareAddParams{Path: mine, Name: "Mine", AllFriends: &no})
+	eventually(t, "Bob indexed", func() bool {
+		s, _ := shareByID(t, bob, mineShare.ID)
+		return s.Files == 1
+	})
+	want := api.LocalCopy{ShareID: mineShare.ID, ShareName: "Mine", Path: "old/alien copy.mkv"}
+	if got := browse(t, bob, aID.ID, sid, "Sci-Fi").Files[0]; got.Have == nil || *got.Have != want {
+		t.Fatalf("browse have %+v", got.Have)
+	}
+	if got := browse(t, bob, aID.ID, sid, "").Files[0]; got.Have != nil {
+		t.Fatalf("browse not had %+v", got.Have)
+	}
+	res = call[api.SearchResults](t, bob, "search.query", api.SearchParams{Text: "alien"})
+	if len(res.Results) != 1 || res.Results[0].Have == nil || *res.Results[0].Have != want {
+		t.Fatalf("search have %+v", res)
+	}
+	if res = call[api.SearchResults](t, bob, "search.query", api.SearchParams{Text: "avengers"}); len(res.Results) != 1 || res.Results[0].Have != nil {
+		t.Fatalf("search not had %+v", res)
+	}
+
 	// Edits arrive as deltas.
 	writeFiles(t, films, map[string]string{"Sci-Fi/Moon (2009).mkv": "moon"})
 	os.Remove(filepath.Join(films, "Sci-Fi", "Deep", "Blade Runner.mkv"))
