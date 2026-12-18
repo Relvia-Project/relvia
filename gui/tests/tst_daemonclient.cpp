@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "FakeDaemon.h"
+#include "client/DaemonClient.h"
+
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUuid>
+
+class TestDaemonClient : public QObject
+{
+    Q_OBJECT
+
+private:
+    static QJsonObject statusJson()
+    {
+        return {{"version", "9.9.9"}, {"apiVersion", 1},       {"os", "linux"},
+                {"arch", "arm64"},    {"hostname", "nas"},     {"pid", 1234},
+                {"startedAt", "2026-12-17T10:00:00Z"},         {"uptimeSeconds", 5},
+                {"dataDir", "/config"}, {"pathSeparator", "/"}};
+    }
+
+private Q_SLOTS:
+    void connectsAndReadsStatus()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        QVERIFY(d.listen());
+
+        DaemonClient c;
+        c.setEndpoint(d.name());
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QCOMPARE(c.status().version, QStringLiteral("9.9.9"));
+        QCOMPARE(c.status().hostname, QStringLiteral("nas"));
+        QCOMPARE(c.status().startedAt, QDateTime(QDate(2026, 12, 17), QTime(10, 0), QTimeZone::UTC));
+    }
+
+    void reconnectsAfterDrop()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        QVERIFY(d.listen());
+
+        DaemonClient c;
+        c.setEndpoint(d.name());
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+
+        d.dropClients();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
+        QVERIFY(!c.lastError().isEmpty());
+        QVERIFY(!c.status().isValid());
+        // First automatic retry is after ~1 s.
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 5000);
+        QCOMPARE(d.callCount("daemon.status"), 2);
+    }
+
+    void noDaemonNoLaunch()
+    {
+        DaemonClient c;
+        c.setEndpoint(QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128));
+        c.setDaemonExecutable({});
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
+        QVERIFY(c.lastError().contains(QStringLiteral("not running")));
+        QVERIFY(c.secondsUntilRetry() > 0);
+    }
+
+    void invalidStatusIsRejected()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return QJsonObject{{"version", "x"}}; });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setEndpoint(d.name());
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
+        QVERIFY(c.lastError().contains(QStringLiteral("invalid")));
+    }
+
+    // End-to-end with the real daemon: set RELVIA_DAEMON to the relviad
+    // binary (CI does). The GUI launches it, connects and shuts it down.
+    void launchesRealDaemon()
+    {
+        const QString exe = qEnvironmentVariable("RELVIA_DAEMON");
+        if (exe.isEmpty() || !QFileInfo(exe).isExecutable())
+            QSKIP("RELVIA_DAEMON not set; skipping real-daemon test");
+
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        DaemonClient c;
+#ifdef Q_OS_WIN
+        c.setEndpoint(QStringLiteral("relvia-test-") + QUuid::createUuid().toString(QUuid::Id128));
+#else
+        c.setEndpoint(home.filePath(QStringLiteral("d.sock")));
+#endif
+        c.setDaemonExecutable(exe);
+        c.setDaemonArguments({QStringLiteral("--home"), home.path()});
+        c.start();
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
+        QVERIFY(c.status().isValid());
+        QCOMPARE(QFileInfo(c.status().dataDir).canonicalFilePath(), QFileInfo(home.path()).canonicalFilePath());
+
+        bool shutdown = false;
+        c.rpc()->call(QStringLiteral("daemon.shutdown"), {}, nullptr, [&](const QJsonValue &) { shutdown = true; });
+        QTRY_VERIFY(shutdown);
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Disconnected, 5000);
+        // Prevent the client from relaunching the daemon during teardown.
+        c.setDaemonExecutable({});
+    }
+};
+
+QTEST_GUILESS_MAIN(TestDaemonClient)
+#include "tst_daemonclient.moc"

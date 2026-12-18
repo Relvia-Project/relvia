@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -17,6 +18,7 @@ import (
 // the current user and SYSTEM, and denies network logons so the pipe can't
 // be reached over SMB.
 func ListenLocal(endpoint string) (net.Listener, error) {
+	endpoint = pipePath(endpoint)
 	sid, err := currentUserSID()
 	if err != nil {
 		return nil, err
@@ -35,7 +37,16 @@ func ListenLocal(endpoint string) (net.Listener, error) {
 
 // DialLocal connects to the control named pipe.
 func DialLocal(ctx context.Context, endpoint string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, endpoint)
+	return winio.DialPipeContext(ctx, pipePath(endpoint))
+}
+
+// pipePath accepts either a full pipe path (\\.\pipe\name) or a bare name,
+// as Qt's QLocalSocket uses, and returns the full path.
+func pipePath(endpoint string) string {
+	if strings.HasPrefix(endpoint, `\\`) {
+		return endpoint
+	}
+	return `\\.\pipe\` + endpoint
 }
 
 func currentUserSID() (string, error) {

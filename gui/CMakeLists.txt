@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+cmake_minimum_required(VERSION 3.21)
+
+project(Relvia
+    VERSION 0.0.0
+    DESCRIPTION "Relvia desktop GUI"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# 6.8 is the oldest supported Qt (LTS, shipped by Debian 13).
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Network)
+qt_standard_project_setup(REQUIRES 6.8)
+
+if(MSVC)
+    add_compile_options(/W4 /permissive-)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# --- Daemon client library (no widgets; unit-tested) ------------------------
+add_library(relvia_client STATIC
+    src/client/DaemonClient.cpp
+    src/client/DaemonClient.h
+    src/client/DaemonStatus.cpp
+    src/client/DaemonStatus.h
+    src/client/Endpoint.cpp
+    src/client/Endpoint.h
+    src/client/JsonRpcConnection.cpp
+    src/client/JsonRpcConnection.h
+    src/client/RpcError.h
+)
+target_include_directories(relvia_client PUBLIC src)
+target_link_libraries(relvia_client PUBLIC Qt6::Core Qt6::Network)
+target_compile_definitions(relvia_client PUBLIC
+    QT_DISABLE_DEPRECATED_UP_TO=0x060800
+    QT_NO_KEYWORDS)
+
+# --- GUI executable ----------------------------------------------------------
+qt_add_executable(relvia-gui WIN32
+    src/main.cpp
+    src/views/DisconnectedPage.cpp
+    src/views/DisconnectedPage.h
+    src/views/MainWindow.cpp
+    src/views/MainWindow.h
+    src/views/PlaceholderPage.cpp
+    src/views/PlaceholderPage.h
+    src/views/UiHelpers.cpp
+    src/views/UiHelpers.h
+)
+target_link_libraries(relvia-gui PRIVATE relvia_client Qt6::Widgets)
+target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${PROJECT_VERSION}")
+
+# `cmake --build --preset <p> --target run` starts the GUI with the preset's
+# environment (Qt and compiler DLLs on PATH).
+add_custom_target(run
+    COMMAND relvia-gui
+    DEPENDS relvia-gui
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    USES_TERMINAL)
+
+# --- Tests -------------------------------------------------------------------
+option(RELVIA_BUILD_TESTS "Build unit tests" ON)
+if(RELVIA_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_subdirectory(tests)
+endif()

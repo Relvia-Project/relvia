@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QColor>
+#include <QIcon>
+
+class QLabel;
+
+namespace Ui {
+
+// Larger, semi-bold version of the widget's font for page headings.
+void makeHeading(QLabel *label, qreal scale = 1.4);
+// Dimmed text for secondary information.
+void makeSecondary(QLabel *label);
+// Gives a word-wrapping label a fixed width and the matching height. Box
+// layouts don't apply height-for-width to aligned items, so without this
+// centred multi-line labels get clipped to one line. Call again after
+// changing the text.
+void fixWrappedLabelWidth(QLabel *label, int width);
+// A small filled circle, used as a status indicator.
+QIcon statusDot(const QColor &color, int size = 10);
+
+} // namespace Ui

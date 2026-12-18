@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "views/MainWindow.h"
+
+#include "views/DisconnectedPage.h"
+#include "views/PlaceholderPage.h"
+#include "views/UiHelpers.h"
+
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QSettings>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QStatusBar>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+QIcon themeIcon(QIcon::ThemeIcon icon)
+{
+    return QIcon::fromTheme(icon);
+}
+} // namespace
+
+MainWindow::MainWindow(DaemonClient *client, QWidget *parent)
+    : QMainWindow(parent)
+    , m_client(client)
+    , m_root(new QStackedWidget(this))
+    , m_disconnected(new DisconnectedPage(client, this))
+    , m_mainArea(new QSplitter(Qt::Horizontal, this))
+    , m_nav(new QListWidget(this))
+    , m_pages(new QStackedWidget(this))
+    , m_connIcon(new QLabel(this))
+    , m_connText(new QLabel(this))
+{
+    setWindowTitle(u"Relvia"_s);
+    setMinimumSize(720, 480);
+
+    m_nav->setIconSize(QSize(20, 20));
+    m_nav->setUniformItemSizes(true);
+    m_nav->setSpacing(1);
+    m_nav->setMinimumWidth(150);
+    m_nav->setMaximumWidth(260);
+    m_nav->setFrameShape(QFrame::NoFrame);
+    m_nav->setAutoFillBackground(true);
+    m_nav->setBackgroundRole(QPalette::Base);
+    connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
+
+    m_mainArea->addWidget(m_nav);
+    m_mainArea->addWidget(m_pages);
+    m_mainArea->setStretchFactor(1, 1);
+    m_mainArea->setCollapsible(0, false);
+    m_mainArea->setCollapsible(1, false);
+
+    m_root->addWidget(m_disconnected);
+    m_root->addWidget(m_mainArea);
+    setCentralWidget(m_root);
+
+    createPages();
+    createMenus();
+    createStatusBar();
+    restoreSettings();
+
+    connect(m_client, &DaemonClient::stateChanged, this, &MainWindow::onStateChanged);
+    connect(m_client, &DaemonClient::statusChanged, this, &MainWindow::onStateChanged);
+    onStateChanged();
+}
+
+void MainWindow::createPages()
+{
+    addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"),
+            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"),
+                                tr("Search the files your friends share. Results from several "
+                                   "friends with the same file download from all of them at once.")));
+    addPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
+            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
+                                tr("Downloads and uploads will appear here.")));
+    addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"),
+            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"),
+                                tr("Add friends with their friend code, and share yours with them.")));
+    addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
+            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"),
+                                tr("Browse a friend's shared folders.")));
+    addPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"),
+            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"),
+                                tr("Choose the folders you share with your friends.")));
+    m_nav->setCurrentRow(0);
+}
+
+void MainWindow::addPage(const QIcon &icon, const QString &name, QWidget *page)
+{
+    auto *item = new QListWidgetItem(icon, name, m_nav);
+    item->setSizeHint(QSize(0, 34));
+    m_pages->addWidget(page);
+}
+
+void MainWindow::createMenus()
+{
+    QMenu *file = menuBar()->addMenu(tr("&File"));
+    QAction *reconnect = file->addAction(tr("&Reconnect to Daemon"), m_client,
+                                         &DaemonClient::reconnectNow);
+    reconnect->setIcon(themeIcon(QIcon::ThemeIcon::ViewRefresh));
+    file->addSeparator();
+    QAction *quit = file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::quit);
+    quit->setIcon(themeIcon(QIcon::ThemeIcon::ApplicationExit));
+    quit->setMenuRole(QAction::QuitRole);
+
+    QMenu *view = menuBar()->addMenu(tr("&View"));
+    auto *group = new QActionGroup(this);
+    for (int i = 0; i < m_nav->count(); ++i) {
+        QListWidgetItem *item = m_nav->item(i);
+        QAction *a = view->addAction(item->icon(), item->text());
+        a->setCheckable(true);
+        a->setShortcut(QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)));
+        group->addAction(a);
+        connect(a, &QAction::triggered, this, [this, i] { m_nav->setCurrentRow(i); });
+        m_pageActions.append(a);
+    }
+    connect(m_nav, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row >= 0 && row < m_pageActions.size())
+            m_pageActions[row]->setChecked(true);
+    });
+    if (!m_pageActions.isEmpty())
+        m_pageActions.first()->setChecked(true);
+
+    QMenu *help = menuBar()->addMenu(tr("&Help"));
+    QAction *about = help->addAction(tr("&About Relvia"), this, &MainWindow::showAbout);
+    about->setIcon(themeIcon(QIcon::ThemeIcon::HelpAbout));
+    about->setMenuRole(QAction::AboutRole);
+    help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt)->setMenuRole(QAction::AboutQtRole);
+}
+
+void MainWindow::createStatusBar()
+{
+    auto *box = new QWidget(this);
+    auto *layout = new QHBoxLayout(box);
+    layout->setContentsMargins(4, 0, 4, 0);
+    layout->setSpacing(6);
+    layout->addWidget(m_connIcon);
+    layout->addWidget(m_connText);
+    statusBar()->addWidget(box);
+}
+
+void MainWindow::onStateChanged()
+{
+    using State = DaemonClient::State;
+    const State state = m_client->state();
+    const bool connected = state == State::Connected;
+    m_root->setCurrentWidget(connected ? static_cast<QWidget *>(m_mainArea) : m_disconnected);
+
+    QColor dot;
+    QString text;
+    switch (state) {
+    case State::Connected: {
+        const DaemonStatus &s = m_client->status();
+        dot = QColor(0x2e, 0x9d, 0x4e);
+        text = tr("Connected to daemon %1 on %2").arg(s.version, s.hostname);
+        break;
+    }
+    case State::Connecting:
+    case State::StartingDaemon:
+        dot = QColor(0xd3, 0x9b, 0x1f);
+        text = state == State::Connecting ? tr("Connecting…") : tr("Starting daemon…");
+        break;
+    case State::Disconnected:
+        dot = palette().color(QPalette::PlaceholderText);
+        text = tr("Not connected");
+        break;
+    }
+    m_connIcon->setPixmap(Ui::statusDot(dot).pixmap(10, 10));
+    m_connText->setText(text);
+}
+
+void MainWindow::showAbout()
+{
+    QString daemon;
+    if (m_client->state() == DaemonClient::State::Connected)
+        daemon = tr("<p>Connected daemon: %1 (%2/%3)</p>")
+                     .arg(m_client->status().version.toHtmlEscaped(),
+                          m_client->status().os.toHtmlEscaped(),
+                          m_client->status().arch.toHtmlEscaped());
+
+    QMessageBox::about(
+        this, tr("About Relvia"),
+        tr("<h3>Relvia %1</h3>"
+           "<p>Friend-to-friend file sharing for small, trusted groups.</p>"
+           "%2"
+           "<p>Copyright © 2026 DrakiaXYZ</p>"
+           "<p>This program is free software: you can redistribute it and/or modify it under "
+           "the terms of the <a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU General "
+           "Public License</a>, version 3 or later.</p>")
+            .arg(QApplication::applicationVersion(), daemon));
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    saveSettings();
+    event->accept();
+}
+
+void MainWindow::restoreSettings()
+{
+    QSettings s;
+    if (!restoreGeometry(s.value("mainWindow/geometry").toByteArray()))
+        resize(1000, 640);
+    m_mainArea->restoreState(s.value("mainWindow/splitter").toByteArray());
+    const int page = s.value("mainWindow/page", 0).toInt();
+    if (page >= 0 && page < m_nav->count())
+        m_nav->setCurrentRow(page);
+}
+
+void MainWindow::saveSettings() const
+{
+    QSettings s;
+    s.setValue("mainWindow/geometry", saveGeometry());
+    s.setValue("mainWindow/splitter", m_mainArea->saveState());
+    s.setValue("mainWindow/page", m_nav->currentRow());
+}
