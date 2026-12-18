@@ -17,6 +17,7 @@ class FriendsService;
 class TransfersService;
 class QSpinBox;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -158,6 +159,27 @@ private:
     QLabel *m_identity;
     QPushButton *m_export;
     QPushButton *m_import;
+};
+
+// Settings ▸ Advanced: where the daemon keeps its data and logs, the log
+// level and log viewer, and versions for bug reports.
+class AdvancedSettingsPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit AdvancedSettingsPage(DaemonClient *client, QWidget *parent = nullptr);
+
+private:
+    void refresh();
+    void showLevel(const QString &level);
+    void setLevel();
+
+    DaemonClient *m_client;
+    QLineEdit *m_dataDir;
+    QLineEdit *m_logDir;
+    QComboBox *m_level;
+    QLabel *m_versions;
 };
 
 // Settings ▸ Network: the peer port, port mapping, LAN discovery,

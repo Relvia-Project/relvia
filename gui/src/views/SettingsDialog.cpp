@@ -758,6 +758,7 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
     tabs->addTab(new NetworkSettingsPage(client, tabs), tr("Network"));
     tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
     tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));
+    tabs->addTab(new AdvancedSettingsPage(client, tabs), tr("Advanced"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

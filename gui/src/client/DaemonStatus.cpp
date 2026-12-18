@@ -15,6 +15,7 @@ DaemonStatus DaemonStatus::fromJson(const QJsonObject &o)
     s.startedAt = QDateTime::fromString(o.value(u"startedAt"_s).toString(), Qt::ISODate);
     s.uptimeSeconds = o.value(u"uptimeSeconds"_s).toInteger();
     s.dataDir = o.value(u"dataDir"_s).toString();
+    s.logDir = o.value(u"logDir"_s).toString();
     s.pathSeparator = o.value(u"pathSeparator"_s).toString();
     return s;
 }

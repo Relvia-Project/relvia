@@ -17,6 +17,7 @@ struct DaemonStatus
     QDateTime startedAt;
     qint64 uptimeSeconds = 0;
     QString dataDir;
+    QString logDir;
     QString pathSeparator;
 
     bool isValid() const { return apiVersion > 0; }

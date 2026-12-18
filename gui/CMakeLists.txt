@@ -94,6 +94,7 @@ qt_add_executable(relvia-gui WIN32
     src/main.cpp
     src/views/AddFriendDialog.cpp
     src/views/AddFriendDialog.h
+    src/views/AdvancedSettingsPage.cpp
     src/views/AppIcon.cpp
     src/views/AppIcon.h
     src/views/AppSettings.cpp
