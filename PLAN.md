@@ -704,8 +704,12 @@ Each phase ends with something runnable and tested.
   folder on the desktop.
 - **Status: in progress.** Done: daemon side (store schema, `internal/index` scanner, hasher,
   watcher; `shares.*`/`index.*` API; `relvia shares` / `relvia index`), tested on Windows and
-  Linux (`-race`), smoke-tested on 5k files + 1 GiB. To do: GUI (My Shares page, status-bar
-  progress, path mapping editor and engine, remote folder picker), the large-tree exit test.
+  Linux (`-race`), smoke-tested on 5k files + 1 GiB. GUI: `SharesService`, My Shares page
+  (pause/resume, rescan, edit visibility), Share dialog, remote folder picker
+  (`RemoteFolderDialog`, used for remote daemons), status-bar indexing indicator, `tst_shares`
+  end-to-end test. To do next: the path mapping engine (unit-tested) and editor, *Test
+  mapping*, native folder picking via reverse mapping, *Browse locally*; the GUI's Linux CI
+  build (not re-run since these GUI changes); the large-tree exit test (100k files / 500 GB).
   Notes:
   - API is `shares.update` (name, visibility, friends, threads) rather than
     `shares.setPermissions`. Events: `index.progress` (every 500 ms while busy, once when idle)
