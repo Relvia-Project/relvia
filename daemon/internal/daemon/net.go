@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+)
+
+// Settings kept in the database once changed from the GUI or CLI; until
+// then the config file's [peer] section applies.
+const (
+	settingNetListen        = "net.listen"
+	settingNetPortMapping   = "net.portMapping"
+	settingNetLANDiscovery  = "net.lanDiscovery"
+	settingNetIntroductions = "net.introductions"
+	settingNetAddresses     = "net.addresses"
+)
+
+// unreachableAfter is how many failed attempts in a row make an offline
+// friend count as unreachable in net.status.
+const unreachableAfter = 3
+
+type netSettings struct {
+	listen        string
+	managed       bool // set by --peer-listen
+	addresses     []string
+	portMapping   bool
+	lanDiscovery  bool
+	introductions bool
+}
+
+func boolSetting(ctx context.Context, db *store.Store, key string, def *bool) (bool, error) {
+	v, ok, err := db.Setting(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		return v == "true", nil
+	}
+	return def == nil || *def, nil
+}
+
+func loadNetSettings(ctx context.Context, db *store.Store, cfg config.PeerConfig, forced string) (netSettings, error) {
+	var ns netSettings
+	var err error
+	switch v, ok, e := db.Setting(ctx, settingNetListen); {
+	case e != nil:
+		return ns, e
+	case forced != "":
+		ns.listen, ns.managed = forced, true
+	case ok && v != "":
+		ns.listen = v
+	default:
+		ns.listen = cfg.Listen
+	}
+	if ns.listen == "" {
+		ns.listen = peer.DefaultListen
+	}
+	switch v, ok, e := db.Setting(ctx, settingNetAddresses); {
+	case e != nil:
+		return ns, e
+	case ok:
+		if err := json.Unmarshal([]byte(v), &ns.addresses); err != nil {
+			ns.addresses = nil
+		}
+	default:
+		ns.addresses = cfg.Addresses
+	}
+	if ns.portMapping, err = boolSetting(ctx, db, settingNetPortMapping, cfg.PortMapping); err != nil {
+		return ns, err
+	}
+	if ns.lanDiscovery, err = boolSetting(ctx, db, settingNetLANDiscovery, cfg.LANDiscovery); err != nil {
+		return ns, err
+	}
+	if ns.introductions, err = boolSetting(ctx, db, settingNetIntroductions, cfg.Introductions); err != nil {
+		return ns, err
+	}
+	return ns, nil
+}
+
+// netsvc serves net.* and turns reachability changes into events.
+type netsvc struct {
+	db  *store.Store
+	srv *control.Server
+	fr  *friends
+
+	mu       sync.Mutex
+	settings netSettings
+	lastIDs  []string // advertised addresses last announced in identity.changed
+	lastCls  string   // our class when friends were last refreshed
+}
+
+func (n *netsvc) register(srv *control.Server) {
+	srv.Register("net.status", func(context.Context, *control.Session, json.RawMessage) (any, error) {
+		return n.status(), nil
+	})
+	srv.Register("net.getSettings", func(context.Context, *control.Session, json.RawMessage) (any, error) {
+		return n.apiSettings(), nil
+	})
+	srv.Register("net.setSettings", n.setSettings)
+	srv.Register("net.check", func(context.Context, *control.Session, json.RawMessage) (any, error) {
+		n.fr.pm.CheckReachability()
+		return n.status(), nil
+	})
+}
+
+// reachabilityChanged broadcasts net.reachability, and identity.changed
+// when the advertised addresses (and so the friend code) changed.
+func (n *netsvc) reachabilityChanged() {
+	st := n.status()
+	n.srv.Broadcast("net.reachability", st)
+	n.mu.Lock()
+	changed := !slices.Equal(n.lastIDs, st.Addresses)
+	n.lastIDs = slices.Clone(st.Addresses)
+	classChanged := n.lastCls != st.Class+"/"+st.Port
+	n.lastCls = st.Class + "/" + st.Port
+	n.mu.Unlock()
+	if classChanged {
+		// Why friends can't be reached depends on our class too.
+		n.srv.Broadcast("friend.listChanged", struct{}{})
+	}
+	if changed {
+		if id, err := n.fr.identity(); err == nil {
+			n.srv.Broadcast("identity.changed", id)
+		}
+	}
+}
+
+func listenPort(addr string) int {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(p)
+	return n
+}
+
+func (n *netsvc) apiSettings() api.NetSettings {
+	n.mu.Lock()
+	ns := n.settings
+	n.mu.Unlock()
+	port := listenPort(ns.listen)
+	addrs := slices.Clone(ns.addresses)
+	if addrs == nil {
+		addrs = []string{}
+	}
+	return api.NetSettings{
+		ListenPort: &port, ListenAddress: &ns.listen, ListenManaged: ns.managed,
+		PortMapping: &ns.portMapping, LANDiscovery: &ns.lanDiscovery, Introductions: &ns.introductions,
+		Addresses: &addrs,
+	}
+}
+
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}
+
+func (n *netsvc) friendName(id identity.PeerID) string {
+	if st, ok := n.fr.pm.Friend(id); ok {
+		if st.Nickname != "" {
+			return st.Nickname
+		}
+		return st.Name
+	}
+	return id.Fingerprint()
+}
+
+func (n *netsvc) status() api.NetStatus {
+	pm := n.fr.pm
+	r := pm.Reachability()
+	out := api.NetStatus{
+		ListenAddress: pm.ListenAddress(),
+		Addresses:     pm.Addresses(),
+		Class:         string(r.Class),
+		Port:          string(r.Port),
+		Symmetric:     r.Symmetric,
+		CGNAT:         r.CGNAT,
+		DoubleNAT:     r.DoubleNAT,
+		External:      r.External,
+		Observations:  []api.Observation{},
+		Summary:       r.Summary,
+		Explanation:   r.Explanation,
+		Suggestions:   r.Suggestions,
+		Settings:      n.apiSettings(),
+	}
+	if err := pm.ListenError(); err != nil {
+		out.ListenError = err.Error()
+	}
+	out.ListenPort = listenPort(out.ListenAddress)
+	if out.Addresses == nil {
+		out.Addresses = []string{}
+	}
+	if out.External == nil {
+		out.External = []string{}
+	}
+	if out.Suggestions == nil {
+		out.Suggestions = []string{}
+	}
+	for _, o := range r.Observations {
+		out.Observations = append(out.Observations, api.Observation{
+			Friend: o.Friend.String(), Name: n.friendName(o.Friend), Address: o.Addr.String(), Outside: o.Outside,
+		})
+	}
+	mp := r.Mapping
+	out.PortMapping = api.PortMapping{State: string(mp.State), Protocol: string(mp.Protocol),
+		Error: mp.Error, Expires: timeOrNil(mp.Expires)}
+	if mp.State == "" {
+		out.PortMapping.State = string(portmap.StateOff)
+	}
+	if mp.External.IsValid() && mp.External.Addr().IsValid() {
+		out.PortMapping.External = mp.External.String()
+	}
+	if mp.RouterExternalIP.IsValid() {
+		out.PortMapping.RouterExternalIP = mp.RouterExternalIP.String()
+	}
+	if mp.Gateway.IsValid() {
+		out.PortMapping.Gateway = mp.Gateway.String()
+	}
+	db := r.DialBack
+	out.PortTest = api.PortTest{State: string(db.State), Address: db.Address, At: timeOrNil(db.At),
+		Error: db.Error, Running: db.Running}
+	if out.PortTest.State == "" {
+		out.PortTest.State = string(peer.PortUnknown)
+	}
+	if db.Friend != (identity.PeerID{}) {
+		out.PortTest.Friend, out.PortTest.FriendName = db.Friend.String(), n.friendName(db.Friend)
+	}
+	for _, f := range pm.Friends() {
+		if f.State != peer.Online && f.ReachFails >= unreachableAfter {
+			out.UnreachableFriends++
+		}
+	}
+	return out
+}
+
+func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	var req api.NetSettings
+	if err := control.DecodeParams(p, &req); err != nil {
+		return nil, err
+	}
+	pm := n.fr.pm
+	n.mu.Lock()
+	cur := n.settings
+	n.mu.Unlock()
+
+	// Validate everything before changing anything.
+	listen := cur.listen
+	switch {
+	case req.ListenAddress != nil:
+		listen = *req.ListenAddress
+	case req.ListenPort != nil:
+		host, _, err := net.SplitHostPort(cur.listen)
+		if err != nil {
+			host = ""
+		}
+		listen = net.JoinHostPort(host, strconv.Itoa(*req.ListenPort))
+	}
+	if listen != cur.listen {
+		if cur.managed {
+			return nil, control.InvalidParams("the peer address is set on the daemon's command line (--peer-listen)")
+		}
+		if _, err := net.ResolveUDPAddr("udp", listen); err != nil {
+			return nil, control.InvalidParams("invalid listen address %q: %v", listen, err)
+		}
+		if p := listenPort(listen); p < 1 || p > 65535 {
+			return nil, control.InvalidParams("the port must be between 1 and 65535")
+		}
+	}
+	var addrs []string
+	if req.Addresses != nil {
+		for _, a := range *req.Addresses {
+			if _, err := identity.ParseAddress(a); err != nil {
+				return nil, control.InvalidParams("invalid address %q: %v", a, err)
+			}
+			if !slices.Contains(addrs, a) {
+				addrs = append(addrs, a)
+			}
+		}
+		if len(addrs) > identity.MaxAddresses {
+			return nil, control.InvalidParams("at most %d addresses", identity.MaxAddresses)
+		}
+	}
+
+	if listen != cur.listen {
+		if err := pm.Rebind(listen); err != nil {
+			return nil, control.InvalidParams("can't use %s: %v", listen, err)
+		}
+		if err := n.db.SetSetting(ctx, settingNetListen, listen); err != nil {
+			return nil, err
+		}
+		cur.listen = listen
+	}
+	setBool := func(v *bool, key string, dst *bool, apply func(bool)) error {
+		if v == nil {
+			return nil
+		}
+		if err := n.db.SetSetting(ctx, key, strconv.FormatBool(*v)); err != nil {
+			return err
+		}
+		if *dst != *v {
+			*dst = *v
+			apply(*v)
+		}
+		return nil
+	}
+	if err := setBool(req.PortMapping, settingNetPortMapping, &cur.portMapping, pm.SetPortMapping); err != nil {
+		return nil, err
+	}
+	if err := setBool(req.LANDiscovery, settingNetLANDiscovery, &cur.lanDiscovery, pm.SetLANDiscovery); err != nil {
+		return nil, err
+	}
+	if err := setBool(req.Introductions, settingNetIntroductions, &cur.introductions, pm.SetIntroductions); err != nil {
+		return nil, err
+	}
+	if req.Addresses != nil {
+		b, _ := json.Marshal(addrs)
+		if addrs == nil {
+			b = []byte("[]")
+		}
+		if err := n.db.SetSetting(ctx, settingNetAddresses, string(b)); err != nil {
+			return nil, err
+		}
+		cur.addresses = addrs
+		pm.SetAddresses(addrs)
+	}
+	n.mu.Lock()
+	n.settings = cur
+	n.mu.Unlock()
+	out := n.apiSettings()
+	n.srv.Broadcast("net.settingsChanged", out)
+	return out, nil
+}
+
+// String forms for logs.
+func (ns netSettings) String() string {
+	return fmt.Sprintf("listen=%s mapping=%v lan=%v intros=%v addresses=%v",
+		ns.listen, ns.portMapping, ns.lanDiscovery, ns.introductions, ns.addresses)
+}

@@ -196,6 +196,20 @@ type Friend struct {
 	// Speed limits for this friend, bytes per second (0: none).
 	UploadLimit   int64 `json:"uploadLimit"`
 	DownloadLimit int64 `json:"downloadLimit"`
+
+	// Their reachability as they last told us: reach is a class (see
+	// NetStatus.Class), reachPort a port state.
+	Reach     string `json:"reach"`
+	ReachPort string `json:"reachPort"`
+	// Via says how the live connection was made: direct, incoming, lan or
+	// introduced (by introducedBy, a friend's ID).
+	Via          string `json:"via,omitempty"`
+	IntroducedBy string `json:"introducedBy,omitempty"`
+	// Unreachable explains why a direct connection to an offline friend
+	// doesn't work ("" when there's nothing specific to say), and
+	// failedAttempts counts attempts in a row that failed every method.
+	Unreachable    string `json:"unreachable,omitempty"`
+	FailedAttempts int    `json:"failedAttempts"`
 }
 
 // FriendCodeParams is the request of friends.parseCode and friends.add.
@@ -685,4 +699,94 @@ type Upload struct {
 type UploadsEvent struct {
 	Uploads     []Upload `json:"uploads"`
 	BytesPerSec float64  `json:"bytesPerSec"`
+}
+
+// --- Network and reachability ------------------------------------------------
+
+// NetSettings is the result of net.getSettings and the request of
+// net.setSettings (where every field is optional).
+type NetSettings struct {
+	// ListenPort is the UDP port friends connect to; ListenAddress the full
+	// bind address (":47530" for all interfaces).
+	ListenPort    *int    `json:"listenPort,omitempty"`
+	ListenAddress *string `json:"listenAddress,omitempty"`
+	// ListenManaged: the address is set on the daemon's command line
+	// (--peer-listen) and can't be changed here.
+	ListenManaged bool `json:"listenManaged"`
+	// PortMapping asks the router to forward the port (UPnP, PCP, NAT-PMP).
+	PortMapping *bool `json:"portMapping,omitempty"`
+	// LANDiscovery finds friends on the local network.
+	LANDiscovery *bool `json:"lanDiscovery,omitempty"`
+	// Introductions lets friends introduce you to each other and you them.
+	Introductions *bool `json:"introductions,omitempty"`
+	// Addresses are put first in the friend code: a dynamic DNS name or a
+	// forwarded public address, as host:port.
+	Addresses *[]string `json:"addresses,omitempty"`
+}
+
+// PortMapping is the state of automatic port mapping.
+type PortMapping struct {
+	// State: off, probing, mapped, unavailable (no router answered) or
+	// failed (a router answered but refused).
+	State    string `json:"state"`
+	Protocol string `json:"protocol,omitempty"` // upnp, pcp, natpmp
+	External string `json:"external,omitempty"` // the mapped address
+	// RouterExternalIP is what the router says its internet address is.
+	RouterExternalIP string     `json:"routerExternalIp,omitempty"`
+	Gateway          string     `json:"gateway,omitempty"`
+	Error            string     `json:"error,omitempty"`
+	Expires          *time.Time `json:"expires,omitempty"`
+}
+
+// Observation is where a connected friend sees us.
+type Observation struct {
+	Friend  string `json:"friend"` // ID
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	// Outside: the friend reaches us over the internet, not the LAN.
+	Outside bool `json:"outside"`
+}
+
+// PortTest is the latest test of whether a friend's fresh connection
+// reaches us.
+type PortTest struct {
+	// State: open, mapped (through the router's mapping), closed or
+	// unknown (no test, or the friend didn't answer).
+	State      string     `json:"state"`
+	Address    string     `json:"address,omitempty"`
+	Friend     string     `json:"friend,omitempty"`
+	FriendName string     `json:"friendName,omitempty"`
+	At         *time.Time `json:"at,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	Running    bool       `json:"running"`
+}
+
+// NetStatus is the result of net.status and the net.reachability event.
+type NetStatus struct {
+	ListenAddress string `json:"listenAddress"`
+	ListenError   string `json:"listenError,omitempty"`
+	ListenPort    int    `json:"listenPort"`
+	// Addresses are what the friend code advertises.
+	Addresses []string `json:"addresses"`
+	// Class: unknown, public, mapped, nat, symmetric or cgnat. Port: open,
+	// mapped, closed or unknown.
+	Class     string `json:"class"`
+	Port      string `json:"port"`
+	Symmetric bool   `json:"symmetric"`
+	CGNAT     bool   `json:"cgnat"`
+	DoubleNAT bool   `json:"doubleNat"`
+	// External lists the public addresses friends can reach us at.
+	External     []string      `json:"external"`
+	Observations []Observation `json:"observations"`
+	PortMapping  PortMapping   `json:"portMapping"`
+	PortTest     PortTest      `json:"portTest"`
+	// Plain-language diagnosis.
+	Summary     string   `json:"summary"`
+	Explanation string   `json:"explanation"`
+	Suggestions []string `json:"suggestions"`
+	// UnreachableFriends counts offline friends whose recent attempts all
+	// failed every method.
+	UnreachableFriends int `json:"unreachableFriends"`
+
+	Settings NetSettings `json:"settings"`
 }

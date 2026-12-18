@@ -96,11 +96,12 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
-	listen := opts.PeerListen
-	if listen == "" {
-		listen = opts.Config.Peer.Listen
+	ns, err := loadNetSettings(ctx, db, opts.Config.Peer, opts.PeerListen)
+	if err != nil {
+		return err
 	}
 	fr := &friends{id: id, db: db, srv: srv}
+	nsvc := &netsvc{db: db, srv: srv, fr: fr, settings: ns}
 	// fl and dl are set before the peer manager starts, so its callbacks
 	// see them.
 	var fl *filelist.Service
@@ -109,8 +110,11 @@ func Run(ctx context.Context, opts Options) error {
 		Log:            opts.Log.With("component", "peer"),
 		Identity:       id,
 		Store:          db,
-		Listen:         listen,
-		Addresses:      opts.Config.Peer.Addresses,
+		Listen:         ns.listen,
+		Addresses:      ns.addresses,
+		PortMapping:    ns.portMapping,
+		LANDiscovery:   ns.lanDiscovery,
+		Introductions:  ns.introductions,
 		Name:           name,
 		AcceptRequests: acceptRequests,
 		Features:       []string{filelist.Feature, transfer.Feature, transfer.SwarmFeature},
@@ -125,6 +129,8 @@ func Run(ctx context.Context, opts Options) error {
 			case peer.FriendsChanged:
 				fl.FriendsChanged()
 				dl.friendsChanged()
+			case peer.ReachabilityChanged:
+				nsvc.reachabilityChanged()
 			}
 		},
 		OnMessage: func(p identity.PeerID, env *pb.Envelope) {
@@ -140,6 +146,7 @@ func Run(ctx context.Context, opts Options) error {
 		},
 	})
 	fr.register(srv)
+	nsvc.register(srv)
 	rescan, err := time.ParseDuration(opts.Config.Index.RescanInterval)
 	if err != nil {
 		return fmt.Errorf("config: index.rescan_interval: %w", err)

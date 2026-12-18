@@ -145,6 +145,15 @@ func toAPIFriend(st peer.FriendStatus) api.Friend {
 
 		UploadLimit:   st.UploadLimit,
 		DownloadLimit: st.DownloadLimit,
+
+		Reach:          string(st.Reach),
+		ReachPort:      string(st.ReachPort),
+		Via:            st.Via,
+		Unreachable:    st.Unreachable,
+		FailedAttempts: st.ReachFails,
+	}
+	if st.IntroducedBy != (identity.PeerID{}) {
+		out.IntroducedBy = st.IntroducedBy.String()
 	}
 	if out.Addresses == nil {
 		out.Addresses = []string{}

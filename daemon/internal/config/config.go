@@ -74,6 +74,15 @@ type PeerConfig struct {
 	// Addresses are put in the friend code before the detected ones: a
 	// DDNS host name or a forwarded public address, as "host:port".
 	Addresses []string `toml:"addresses"`
+	// PortMapping asks the router to forward the port by UPnP, PCP or
+	// NAT-PMP (default true).
+	PortMapping *bool `toml:"port_mapping"`
+	// LANDiscovery finds friends on the local network by multicast
+	// (default true).
+	LANDiscovery *bool `toml:"lan_discovery"`
+	// Introductions lets mutual friends introduce you to friends you can't
+	// reach directly, and you them (default true).
+	Introductions *bool `toml:"introductions"`
 }
 
 // DefaultPeerListen is the default peer address (UDP, all interfaces).
@@ -100,12 +109,22 @@ level = "info"
 endpoint = ""
 
 [peer]
+# Once changed in the GUI (Settings > Network) or with "relvia net set", the
+# settings below are kept in the daemon's database and this section is
+# ignored for them.
 # UDP address friends connect to. Forward this port on your router if
 # friends outside your network can't reach you.
 listen = ":47530"
 # Extra addresses to put in your friend code, before the detected ones,
 # e.g. a dynamic DNS name or your router's public address:
 # addresses = ["myhost.ddns.net:47530"]
+# Ask the router to forward the port automatically (UPnP, PCP, NAT-PMP).
+# port_mapping = true
+# Find friends on the local network (UDP multicast on port 47532).
+# lan_discovery = true
+# Let friends you both know introduce you when you can't reach each other
+# directly, and introduce your friends to each other.
+# introductions = true
 
 [index]
 # How often shares are fully rescanned in case filesystem events were missed
