@@ -2,6 +2,8 @@
 #include "views/BrowsePage.h"
 
 #include "client/FriendsService.h"
+#include "client/TransfersService.h"
+#include "views/DownloadActions.h"
 #include "models/StatusIcon.h"
 #include "views/UiHelpers.h"
 
@@ -48,6 +50,7 @@ enum ContentRole {
     NameRole,
     HashRole,
     FolderShareRole,
+    FileIndexRole, // index into m_listing.files
 };
 
 enum ContentColumn { NameColumn, SizeColumn, TypeColumn, ModifiedColumn, ContentColumnCount };
@@ -88,10 +91,12 @@ bool isDummy(const QStandardItem *item)
 
 } // namespace
 
-BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, QWidget *parent)
+BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, DownloadActions *downloads,
+                       QWidget *parent)
     : QWidget(parent)
     , m_friends(friends)
     , m_lists(lists)
+    , m_downloads(downloads)
     , m_friendCombo(new QComboBox(this))
     , m_status(new QLabel(this))
     , m_up(new QToolButton(this))
@@ -196,8 +201,16 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, QWidget 
                 if (folder) {
                     QAction *open = menu.addAction(tr("&Open"), this, [this, index] { openIndex(index); });
                     menu.setDefaultAction(open);
-                    menu.addSeparator();
                 }
+                const qsizetype count = m_view->selectionModel()->selectedRows(NameColumn).size();
+                QAction *download = menu.addAction(
+                    QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+                    folder && count == 1 ? tr("&Download Folder") : tr("&Download"), this,
+                    [this] { downloadSelected(false); });
+                if (!folder)
+                    menu.setDefaultAction(download);
+                menu.addAction(tr("Download &To…"), this, [this] { downloadSelected(true); });
+                menu.addSeparator();
                 menu.addAction(copyName);
                 copyHash->setEnabled(std::ranges::any_of(
                     m_view->selectionModel()->selectedRows(NameColumn),
@@ -241,6 +254,9 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, QWidget 
             updateStatus();
     });
     connect(m_lists, &FileListService::listChanged, this, &BrowsePage::onListChanged);
+    TransfersService *transfers = m_downloads->transfers();
+    connect(transfers, &TransfersService::downloadsReset, this, &BrowsePage::updateFileStates);
+    connect(transfers, &TransfersService::downloadChanged, this, &BrowsePage::updateFileStates);
     connect(m_lists, &FileListService::connectedChanged, this, [this](bool connected) {
         if (connected && !m_friendId.isEmpty())
             setFriend(m_friendId); // reload after a reconnect
@@ -455,6 +471,7 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         name->setData(false, IsFolderRole);
         name->setData(f.name, NameRole);
         name->setData(f.hash, HashRole);
+        name->setData(int(&f - l.files.constData()), FileIndexRole);
         auto *size = new QStandardItem(sizeText(f.size));
         size->setData(f.size, ContentSortRole);
         size->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -464,13 +481,9 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         const QDateTime local = f.modTime.toLocalTime();
         auto *modified = new QStandardItem(QLocale().toString(local, QLocale::ShortFormat));
         modified->setData(local, ContentSortRole);
-        if (f.have.isValid()) {
-            for (QStandardItem *item : {name, size, type, modified})
-                item->setForeground(StatusIcon::alreadyHave());
-            name->setToolTip(tr("You already have this file: %1").arg(f.have.displayPath()));
-        }
         m_model->appendRow({name, size, type, modified});
     }
+    updateFileStates();
 
     QItemSelection sel;
     QModelIndex currentIndex;
@@ -575,12 +588,75 @@ void BrowsePage::goUp()
 void BrowsePage::openIndex(const QModelIndex &proxyIndex)
 {
     const QModelIndex name = proxyIndex.siblingAtColumn(NameColumn);
-    if (!name.data(IsFolderRole).toBool())
-        return; // downloads come later
+    if (!name.data(IsFolderRole).toBool()) {
+        const int i = name.data(FileIndexRole).toInt();
+        if (i >= 0 && i < m_listing.files.size()) {
+            const BrowseFile &f = m_listing.files.at(i);
+            m_downloads->activateFile({m_friendId, f.hash, f.size, f.name, f.have}, this);
+        }
+        return;
+    }
     if (m_place.shareId == 0)
         navigate({name.data(FolderShareRole).toLongLong(), {}});
     else
         navigate({m_place.shareId, joinPath(m_place.path, name.data(NameRole).toString())});
+}
+
+void BrowsePage::updateFileStates()
+{
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        QStandardItem *name = m_model->item(row, NameColumn);
+        if (name->data(IsFolderRole).toBool())
+            continue;
+        const int i = name->data(FileIndexRole).toInt();
+        if (i < 0 || i >= m_listing.files.size())
+            continue;
+        const BrowseFile &f = m_listing.files.at(i);
+        const DownloadActions::Status st = m_downloads->status(f.hash, f.size, f.have);
+        QBrush brush; // default: the view's text colour
+        if (st.state == DownloadActions::State::Have)
+            brush = StatusIcon::alreadyHave();
+        else if (st.state == DownloadActions::State::Downloading)
+            brush = StatusIcon::downloading();
+        for (int c = 0; c < ContentColumnCount; ++c) {
+            if (QStandardItem *item = m_model->item(row, c))
+                item->setData(brush.style() == Qt::NoBrush ? QVariant() : QVariant(brush),
+                              Qt::ForegroundRole);
+        }
+        name->setToolTip(st.text);
+    }
+}
+
+void BrowsePage::downloadSelected(bool chooseFolder)
+{
+    if (m_friendId.isEmpty())
+        return;
+    const QModelIndexList rows = m_view->selectionModel()->selectedRows(NameColumn);
+    if (rows.isEmpty())
+        return;
+    QString dir;
+    if (chooseFolder) {
+        dir = m_downloads->chooseFolder(this);
+        if (dir.isEmpty())
+            return;
+    }
+    QList<DownloadActions::File> files;
+    for (const QModelIndex &i : rows) {
+        if (i.data(IsFolderRole).toBool()) {
+            if (m_place.shareId == 0)
+                m_downloads->downloadFolder(m_friendId, i.data(FolderShareRole).toLongLong(), {}, this, dir);
+            else
+                m_downloads->downloadFolder(m_friendId, m_place.shareId,
+                                            joinPath(m_place.path, i.data(NameRole).toString()), this, dir);
+            continue;
+        }
+        const int n = i.data(FileIndexRole).toInt();
+        if (n >= 0 && n < m_listing.files.size()) {
+            const BrowseFile &f = m_listing.files.at(n);
+            files.append({m_friendId, f.hash, f.size, f.name, f.have});
+        }
+    }
+    m_downloads->downloadFiles(files, this, dir);
 }
 
 void BrowsePage::onListChanged(const QString &friendId)

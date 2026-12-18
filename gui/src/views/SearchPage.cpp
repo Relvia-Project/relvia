@@ -2,7 +2,9 @@
 #include "views/SearchPage.h"
 
 #include "client/FriendsService.h"
+#include "client/TransfersService.h"
 #include "models/SearchModel.h"
+#include "views/DownloadActions.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -57,10 +59,12 @@ QString sizeLabel(const SizeRange &r)
 
 } // namespace
 
-SearchPage::SearchPage(FriendsService *friends, FileListService *lists, QWidget *parent)
+SearchPage::SearchPage(FriendsService *friends, FileListService *lists, DownloadActions *downloads,
+                       QWidget *parent)
     : QWidget(parent)
     , m_friends(friends)
     , m_lists(lists)
+    , m_downloads(downloads)
     , m_model(new SearchModel(friends, this))
     , m_proxy(new QSortFilterProxyModel(this))
     , m_query(new QLineEdit(this))
@@ -129,11 +133,20 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, QWidget 
     hdr->resizeSection(SearchModel::TypeColumn, 85);
     hdr->resizeSection(SearchModel::SourcesColumn, 150);
     hdr->resizeSection(SearchModel::FolderColumn, 220);
-    connect(m_view, &QTreeView::doubleClicked, this, [this](const QModelIndex &index) {
-        // Copies open their folder; a result with copies expands instead.
-        if (!index.data(SearchModel::IsResultRole).toBool() || !m_proxy->hasChildren(index.siblingAtColumn(0)))
-            showSelectedInBrowse();
+    // Double-click downloads; the arrow expands a result's copies.
+    m_view->setExpandsOnDoubleClick(false);
+    connect(m_view, &QTreeView::activated, this, &SearchPage::activate);
+    m_model->setMarkProvider([this](const SearchResult &r) {
+        const DownloadActions::Status st = m_downloads->status(r.hash, r.size, r.have);
+        SearchModel::Mark m;
+        m.kind = st.state == DownloadActions::State::Have          ? SearchModel::Mark::Have
+                 : st.state == DownloadActions::State::Downloading ? SearchModel::Mark::Downloading
+                                                                   : SearchModel::Mark::None;
+        m.text = st.text;
+        return m;
     });
+    connect(m_downloads->transfers(), &TransfersService::downloadsReset, m_model, &SearchModel::refreshMarks);
+    connect(m_downloads->transfers(), &TransfersService::downloadChanged, m_model, &SearchModel::refreshMarks);
 
     auto *showAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::FolderOpen), tr("Show in &Browse"), this);
     connect(showAction, &QAction::triggered, this, &SearchPage::showSelectedInBrowse);
@@ -149,6 +162,12 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, QWidget 
                 if (!m_view->indexAt(pos).isValid())
                     return;
                 QMenu menu(this);
+                QAction *download = menu.addAction(QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+                                                   tr("&Download"), this,
+                                                   [this] { downloadSelected(false); });
+                menu.setDefaultAction(download);
+                menu.addAction(tr("Download &To…"), this, [this] { downloadSelected(true); });
+                menu.addSeparator();
                 menu.addAction(showAction);
                 menu.addSeparator();
                 menu.addAction(copyName);
@@ -381,6 +400,57 @@ void SearchPage::showSelectedInBrowse()
     const SearchLocation *l = m_model->locationAt(m_proxy->mapToSource(index));
     if (l)
         Q_EMIT showInBrowse(l->friendId, l->shareId, l->path, l->name);
+}
+
+namespace {
+// The copy to download a result from: the row's own copy, or for a result
+// row the best-matching copy whose friend is online.
+const SearchLocation *sourceFor(const SearchModel *model, const QModelIndex &index)
+{
+    const SearchResult *r = model->resultAt(index);
+    if (!r)
+        return nullptr;
+    if (!index.data(SearchModel::IsResultRole).toBool())
+        return model->locationAt(index);
+    for (const SearchLocation &l : r->locations) {
+        if (l.online)
+            return &l;
+    }
+    return r->locations.isEmpty() ? nullptr : &r->locations.first();
+}
+} // namespace
+
+void SearchPage::activate(const QModelIndex &index)
+{
+    const QModelIndex source = m_proxy->mapToSource(index);
+    const SearchResult *r = m_model->resultAt(source);
+    const SearchLocation *l = sourceFor(m_model, source);
+    if (r && l)
+        m_downloads->activateFile({l->friendId, r->hash, r->size, l->name, r->have}, this);
+}
+
+void SearchPage::downloadSelected(bool chooseFolder)
+{
+    QList<DownloadActions::File> files;
+    QStringList seen;
+    for (const QModelIndex &i : m_view->selectionModel()->selectedRows()) {
+        const QModelIndex source = m_proxy->mapToSource(i);
+        const SearchResult *r = m_model->resultAt(source);
+        const SearchLocation *l = sourceFor(m_model, source);
+        if (!r || !l || seen.contains(r->hash))
+            continue;
+        seen.append(r->hash);
+        files.append({l->friendId, r->hash, r->size, l->name, r->have});
+    }
+    if (files.isEmpty())
+        return;
+    QString dir;
+    if (chooseFolder) {
+        dir = m_downloads->chooseFolder(this);
+        if (dir.isEmpty())
+            return;
+    }
+    m_downloads->downloadFiles(files, this, dir);
 }
 
 void SearchPage::copyNames()

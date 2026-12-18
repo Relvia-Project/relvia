@@ -261,7 +261,7 @@ QString DownloadsModel::statusText(const Download &d)
         return tr("Downloading");
     }
     if (d.status == "waiting"_L1)
-        return tr("Waiting for a friend with the file to come online");
+        return tr("Waiting for a source");
     if (!d.error.isEmpty())
         return tr("Queued (retrying: %1)").arg(d.error);
     return tr("Queued");
@@ -387,6 +387,8 @@ QVariant DownloadsModel::downloadData(const Download &d, int column, int role) c
         case ProgressColumn:
             return tr("%1 of %2 bytes").arg(QLocale().toString(done), QLocale().toString(d.size));
         case StatusColumn:
+            if (!d.isFinished() && d.status == "waiting"_L1)
+                return tr("Waiting for a friend with the file to come online");
             return statusText(d);
         case FromColumn:
             if (!d.current.isEmpty() && d.current != d.friendId)
@@ -519,6 +521,14 @@ QVariant DownloadsModel::headerData(int section, Qt::Orientation orientation, in
         return tr("Saved to");
     }
     return {};
+}
+
+Qt::ItemFlags DownloadsModel::flags(const QModelIndex &index) const
+{
+    Qt::ItemFlags f = QAbstractItemModel::flags(index);
+    if (const Download *d = downloadAt(index); d && d->isCompleted())
+        f |= Qt::ItemIsDragEnabled;
+    return f;
 }
 
 // --- UploadsModel ------------------------------------------------------------

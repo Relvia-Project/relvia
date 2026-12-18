@@ -7,12 +7,17 @@
 
 class BrowsePage;
 class DisconnectedPage;
+class DownloadActions;
+class FileActions;
 class FileListService;
 class FriendsPage;
 class FriendsService;
+class MappingHealth;
 class SearchPage;
 class SharesPage;
 class SharesService;
+class TransfersPage;
+class TransfersService;
 class ProfileStore;
 class QLabel;
 class QListWidget;
@@ -53,6 +58,7 @@ private:
     void showPage(QWidget *page);
     void updateFriendsSummary();
     void updateIndexSummary();
+    void updateTransfersSummary();
     void copyMyCode();
     bool localDaemonAvailable() const;
     void restoreSettings();
@@ -67,7 +73,13 @@ private:
     FileListService *m_lists;
     SearchPage *m_searchPage = nullptr;
     BrowsePage *m_browsePage = nullptr;
+    TransfersService *m_transfers;
+    MappingHealth *m_mappingHealth;
+    FileActions *m_files;
+    DownloadActions *m_downloads;
+    TransfersPage *m_transfersPage = nullptr;
     int m_friendsRow = -1;
+    int m_transfersRow = -1;
     QList<QAction *> m_connectedActions; // enabled only while connected
     QMenu *m_connectMenu = nullptr;
     QAction *m_settingsAction = nullptr;
@@ -81,5 +93,6 @@ private:
     QLabel *m_friendsIcon;
     QLabel *m_friendsText;
     QLabel *m_indexText;
+    QLabel *m_transferText;
     QList<QAction *> m_pageActions;
 };

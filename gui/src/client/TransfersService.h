@@ -40,6 +40,8 @@ public:
     const DownloadGroup *group(qint64 id) const;
     // An unfinished download of this content, if any.
     const Download *unfinished(const QString &hash, qint64 size) const;
+    // A completed download of this content still in the list, if any.
+    const Download *completed(const QString &hash, qint64 size) const;
 
     // dir: daemon-side folder; empty for the download folder.
     void addFile(const QString &friendId, const QString &hash, qint64 size, const QString &name,
@@ -72,6 +74,8 @@ Q_SIGNALS:
     void downloadsReset();
     // One download's state changed (row in downloads()).
     void downloadChanged(int row);
+    // A download finished (sent with downloadChanged).
+    void downloadCompleted(const Download &download);
     // Running downloads' progress (rows in downloads()).
     void progressChanged(const QList<int> &rows);
     void uploadsChanged();
@@ -98,6 +102,7 @@ private:
     QList<DownloadGroup> m_groups;
     QHash<qint64, int> m_rows;
     QHash<QString, qint64> m_unfinished; // "hash:size" -> id
+    QHash<QString, qint64> m_completed;
     QList<Upload> m_uploads;
     DownloadSettings m_settings;
     double m_downloadRate = 0;

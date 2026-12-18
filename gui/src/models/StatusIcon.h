@@ -14,6 +14,8 @@ QColor offline();
 // Text colour for friends' files we already have: the normal text colour
 // tinted green, so it stays readable in light and dark themes.
 QColor alreadyHave();
+// Text colour for friends' files we're downloading: tinted blue.
+QColor downloading();
 
 // A small filled circle.
 QIcon dot(const QColor &color, int size = 10);

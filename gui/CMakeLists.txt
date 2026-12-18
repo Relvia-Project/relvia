@@ -41,6 +41,8 @@ add_library(relvia_client STATIC
     src/client/JsonRpcConnection.h
     src/client/Pairing.cpp
     src/client/Pairing.h
+    src/client/MappingHealth.cpp
+    src/client/MappingHealth.h
     src/client/MappingTester.cpp
     src/client/MappingTester.h
     src/client/PathMapping.cpp
@@ -85,6 +87,10 @@ qt_add_executable(relvia-gui WIN32
     src/views/ConnectionsDialog.h
     src/views/DisconnectedPage.cpp
     src/views/DisconnectedPage.h
+    src/views/DownloadActions.cpp
+    src/views/DownloadActions.h
+    src/views/FileActions.cpp
+    src/views/FileActions.h
     src/views/FriendsPage.cpp
     src/views/FriendsPage.h
     src/views/MainWindow.cpp
@@ -107,12 +113,22 @@ qt_add_executable(relvia-gui WIN32
     src/views/SharesPage.h
     src/views/SettingsDialog.cpp
     src/views/SettingsDialog.h
+    src/views/TransfersPage.cpp
+    src/views/TransfersPage.h
     src/views/UiHelpers.cpp
     src/views/UiHelpers.h
     src/views/WelcomeDialog.cpp
     src/views/WelcomeDialog.h
 )
 target_link_libraries(relvia-gui PRIVATE relvia_client relvia_models Qt6::Widgets)
+# Show in Folder uses the freedesktop FileManager1 D-Bus interface on Linux.
+if(UNIX AND NOT APPLE)
+    find_package(Qt6 COMPONENTS DBus)
+    if(Qt6DBus_FOUND)
+        target_link_libraries(relvia-gui PRIVATE Qt6::DBus)
+        target_compile_definitions(relvia-gui PRIVATE RELVIA_HAVE_DBUS)
+    endif()
+endif()
 target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${PROJECT_VERSION}")
 
 # `cmake --build --preset <p> --target run` starts the GUI with the preset's

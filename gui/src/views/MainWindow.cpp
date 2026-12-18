@@ -3,18 +3,22 @@
 
 #include "client/FileLists.h"
 #include "client/FriendsService.h"
+#include "client/MappingHealth.h"
 #include "client/SharesService.h"
+#include "client/TransfersService.h"
 #include "models/StatusIcon.h"
 #include "views/BrowsePage.h"
 #include "views/ConnectionsDialog.h"
 #include "views/DisconnectedPage.h"
+#include "views/DownloadActions.h"
+#include "views/FileActions.h"
 #include "views/FriendsPage.h"
 #include "views/PairDialog.h"
 #include "views/SettingsDialog.h"
 #include "views/PathMappingsDialog.h"
-#include "views/PlaceholderPage.h"
 #include "views/SearchPage.h"
 #include "views/SharesPage.h"
+#include "views/TransfersPage.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -49,6 +53,10 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_friends(new FriendsService(client, this))
     , m_shares(new SharesService(client, this))
     , m_lists(new FileListService(client, this))
+    , m_transfers(new TransfersService(client, this))
+    , m_mappingHealth(new MappingHealth(client, this))
+    , m_files(new FileActions(client, m_mappingHealth, this))
+    , m_downloads(new DownloadActions(m_transfers, m_shares, m_files, this))
     , m_root(new QStackedWidget(this))
     , m_disconnected(new DisconnectedPage(client, this))
     , m_mainArea(new QSplitter(Qt::Horizontal, this))
@@ -59,6 +67,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_friendsIcon(new QLabel(this))
     , m_friendsText(new QLabel(this))
     , m_indexText(new QLabel(this))
+    , m_transferText(new QLabel(this))
 {
     setMinimumSize(720, 480);
 
@@ -94,6 +103,29 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     connect(m_disconnected, &DisconnectedPage::pairAgainRequested, this, &MainWindow::pairAgain);
     connect(m_shares, &SharesService::indexStatusChanged, this, &MainWindow::updateIndexSummary);
     connect(m_friends, &FriendsService::summaryChanged, this, &MainWindow::updateFriendsSummary);
+    connect(m_transfers, &TransfersService::ratesChanged, this, &MainWindow::updateTransfersSummary);
+    connect(m_transfers, &TransfersService::downloadsReset, this, &MainWindow::updateTransfersSummary);
+    connect(m_transfers, &TransfersService::downloadChanged, this, &MainWindow::updateTransfersSummary);
+    connect(m_transfers, &TransfersService::downloadCompleted, this, [this](const Download &d) {
+        statusBar()->showMessage(tr("Downloaded %1").arg(d.name), 5000);
+    });
+    connect(m_downloads, &DownloadActions::message, this,
+            [this](const QString &text) { statusBar()->showMessage(text, 5000); });
+    connect(m_downloads, &DownloadActions::showDownload, this, [this](qint64 id) {
+        showPage(m_transfersPage);
+        m_transfersPage->showDownload(id);
+    });
+    connect(m_files, &FileActions::message, this,
+            [this](const QString &text) { statusBar()->showMessage(text, 4000); });
+    connect(m_files, &FileActions::pathMappingRequested, this,
+            [this](const QString &path) { editPathMappings({}, path); });
+    connect(m_mappingHealth, &MappingHealth::checked, this,
+            [this](const PathMapping &rule, const MappingHealth::Result &r) {
+                if (r.failed())
+                    statusBar()->showMessage(tr("Path mapping %1 → %2: %3")
+                                                 .arg(rule.daemonPath, rule.localPath, r.detail),
+                                             10000);
+            });
     connect(m_friends, &FriendsService::loadedChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_friends, &FriendsService::requestsChanged, this, &MainWindow::updateFriendsSummary);
     onStateChanged();
@@ -103,15 +135,15 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
 
 void MainWindow::createPages()
 {
-    m_searchPage = new SearchPage(m_friends, m_lists, this);
+    m_searchPage = new SearchPage(m_friends, m_lists, m_downloads, this);
     addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
-    addPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
-            new PlaceholderPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"),
-                                tr("Downloads and uploads will appear here.")));
+    m_transfersPage = new TransfersPage(m_client, m_transfers, m_friends, m_shares, m_files, this);
+    m_transfersRow = m_nav->count();
+    addPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"), m_transfersPage);
     m_friendsPage = new FriendsPage(m_friends, this);
     m_friendsRow = m_nav->count();
     addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
-    m_browsePage = new BrowsePage(m_friends, m_lists, this);
+    m_browsePage = new BrowsePage(m_friends, m_lists, m_downloads, this);
     addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
     connect(m_searchPage, &SearchPage::showInBrowse, this,
             [this](const QString &friendId, qint64 shareId, const QString &path, const QString &name) {
@@ -240,6 +272,9 @@ void MainWindow::createStatusBar()
     m_indexText->setAccessibleName(tr("Indexing progress"));
     m_indexText->hide();
     statusBar()->addPermanentWidget(m_indexText);
+    m_transferText->setAccessibleName(tr("Transfer speeds"));
+    m_transferText->hide();
+    statusBar()->addPermanentWidget(m_transferText);
     statusBar()->addPermanentWidget(friendsBox);
 }
 
@@ -258,6 +293,28 @@ void MainWindow::updateIndexSummary()
     m_indexText->setText(shortText);
     m_indexText->setToolTip(text);
     m_indexText->show();
+}
+
+void MainWindow::updateTransfersSummary()
+{
+    const double down = m_transfers->downloadRate();
+    const double up = m_transfers->uploadRate();
+    QStringList parts;
+    if (down > 0)
+        parts.append(u"↓ "_s + TransferFormat::rate(down));
+    if (up > 0)
+        parts.append(u"↑ "_s + TransferFormat::rate(up));
+    m_transferText->setText(parts.join(u"  "_s));
+    m_transferText->setVisible(!parts.isEmpty());
+
+    // Unfinished downloads on the navigation item.
+    int running = 0;
+    for (const Download &d : m_transfers->downloads()) {
+        if (d.isActive() || d.isQueued())
+            ++running;
+    }
+    if (QListWidgetItem *item = m_nav->item(m_transfersRow))
+        item->setText(running > 0 ? tr("Transfers (%1)").arg(running) : tr("Transfers"));
 }
 
 void MainWindow::updateFriendsSummary()
@@ -443,7 +500,7 @@ void MainWindow::pairAgain()
 
 void MainWindow::showSettings()
 {
-    SettingsDialog dlg(m_client, m_friends, this);
+    SettingsDialog dlg(m_client, m_friends, m_transfers, this);
     dlg.exec();
 }
 

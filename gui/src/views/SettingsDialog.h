@@ -7,8 +7,12 @@
 #include <QJsonObject>
 #include <QWidget>
 
+#include <optional>
+
 class DaemonClient;
 class FriendsService;
+class TransfersService;
+class QSpinBox;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -81,10 +85,34 @@ private:
     QPushButton *m_unblock;
 };
 
+// Settings ▸ Downloads: the download folder, sharing it, downloads at once.
+class DownloadsSettingsPage : public QWidget
+{
+    Q_OBJECT
+
+public:
+    DownloadsSettingsPage(DaemonClient *client, TransfersService *transfers, QWidget *parent = nullptr);
+
+private:
+    void refresh();
+    void chooseFolder();
+    void apply(std::optional<QString> dir, std::optional<bool> share, std::optional<int> maxActive);
+
+    DaemonClient *m_client;
+    TransfersService *m_transfers;
+    QLineEdit *m_dir;
+    QPushButton *m_change;
+    QCheckBox *m_share;
+    QLabel *m_shareNote;
+    QSpinBox *m_maxActive;
+    bool m_updating = false;
+};
+
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    SettingsDialog(DaemonClient *client, FriendsService *friends, QWidget *parent = nullptr);
+    SettingsDialog(DaemonClient *client, FriendsService *friends, TransfersService *transfers,
+                   QWidget *parent = nullptr);
 };

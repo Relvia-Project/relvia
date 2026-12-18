@@ -2,6 +2,7 @@
 #include "DaemonProcess.h"
 #include "FakeDaemon.h"
 #include "client/FileLists.h"
+#include "client/FriendsService.h"
 #include "client/TransfersService.h"
 #include "models/TransfersModel.h"
 
@@ -227,6 +228,7 @@ private Q_SLOTS:
         TransfersService aliceT(alice.local.get());
         FileListService lists(bob.local.get());
         DownloadsModel model(&bobT);
+        FriendsService bobFriends(bob.local.get());
         QVERIFY(wait(bobT, [&] { return bobT.isLoaded() && bobT.hasSettings() && aliceT.isLoaded(); }));
 
         // Downloads go to a temporary folder, not ~/Downloads/Relvia.
@@ -323,6 +325,8 @@ private Q_SLOTS:
         // Pause and cancel: Alice goes offline so the download waits.
         alice.local->setDaemonExecutable({}); // no relaunch
         QVERIFY(alice.call(u"daemon.shutdown"_s));
+        // Shutting down takes a moment, and Alice serves until then.
+        QVERIFY(QTest::qWaitFor([&] { return !bobFriends.findFriend(aliceId)->isOnline(); }, 20000));
         QTemporaryDir other;
         added.reset();
         err = run([&](auto done) {

@@ -23,13 +23,25 @@ QColor offline()
     return QGuiApplication::palette().color(QPalette::PlaceholderText);
 }
 
-QColor alreadyHave()
+namespace {
+// The text colour tinted towards a colour, readable on light and dark themes.
+QColor tinted(const QColor &tint)
 {
     const QColor text = QGuiApplication::palette().color(QPalette::Text);
-    const QColor green = online();
     auto mix = [](int a, int b) { return (a * 2 + b * 3) / 5; };
-    return QColor(mix(text.red(), green.red()), mix(text.green(), green.green()),
-                  mix(text.blue(), green.blue()));
+    return QColor(mix(text.red(), tint.red()), mix(text.green(), tint.green()),
+                  mix(text.blue(), tint.blue()));
+}
+} // namespace
+
+QColor alreadyHave()
+{
+    return tinted(online());
+}
+
+QColor downloading()
+{
+    return tinted(QColor(0x2f, 0x80, 0xed)); // blue
 }
 
 QIcon dot(const QColor &color, int size)

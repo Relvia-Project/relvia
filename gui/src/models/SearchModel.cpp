@@ -30,6 +30,35 @@ void SearchModel::setFileIconProvider(std::function<QIcon(const QString &)> prov
     m_icons = std::move(provider);
 }
 
+void SearchModel::setMarkProvider(std::function<Mark(const SearchResult &)> provider)
+{
+    m_marks = std::move(provider);
+    refreshMarks();
+}
+
+void SearchModel::refreshMarks()
+{
+    if (m_results.results.isEmpty())
+        return;
+    Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1),
+                       {Qt::ForegroundRole, Qt::ToolTipRole});
+    for (int i = 0; i < rowCount(); ++i) {
+        const QModelIndex parent = index(i, 0);
+        if (const int n = rowCount(parent); n > 0)
+            Q_EMIT dataChanged(index(0, 0, parent), index(n - 1, ColumnCount - 1, parent),
+                               {Qt::ForegroundRole, Qt::ToolTipRole});
+    }
+}
+
+SearchModel::Mark SearchModel::markOf(const SearchResult &r) const
+{
+    if (m_marks)
+        return m_marks(r);
+    if (r.have.isValid())
+        return {Mark::Have, tr("You already have this file: %1").arg(r.have.displayPath())};
+    return {};
+}
+
 void SearchModel::setResults(const SearchResults &results)
 {
     beginResetModel();
@@ -133,14 +162,14 @@ QVariant SearchModel::data(const QModelIndex &index, int role) const
         return r->hash;
     if (role == IsResultRole)
         return index.internalId() == 0;
-    if (r->have.isValid()) {
-        // Already ours: a different colour on the result and its copies.
-        if (role == Qt::ForegroundRole)
-            return StatusIcon::alreadyHave();
-        if (role == Qt::ToolTipRole && index.column() == NameColumn) {
-            const QString have = tr("You already have this file: %1").arg(r->have.displayPath());
+    if (role == Qt::ForegroundRole || (role == Qt::ToolTipRole && index.column() == NameColumn)) {
+        // Ours or on its way: a different colour on the result and its copies.
+        const Mark mark = markOf(*r);
+        if (mark.kind != Mark::None) {
+            if (role == Qt::ForegroundRole)
+                return mark.kind == Mark::Have ? StatusIcon::alreadyHave() : StatusIcon::downloading();
             const QVariant more = index.internalId() == 0 ? resultData(*r, NameColumn, role) : QVariant();
-            return more.isValid() ? have + u"\n\n"_s + more.toString() : have;
+            return more.isValid() ? mark.text + u"\n\n"_s + more.toString() : mark.text;
         }
     }
     if (index.internalId() == 0)

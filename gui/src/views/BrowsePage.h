@@ -5,6 +5,7 @@
 
 #include <QWidget>
 
+class DownloadActions;
 class FileListService;
 class FriendsService;
 class QComboBox;
@@ -24,7 +25,8 @@ class BrowsePage : public QWidget
     Q_OBJECT
 
 public:
-    BrowsePage(FriendsService *friends, FileListService *lists, QWidget *parent = nullptr);
+    BrowsePage(FriendsService *friends, FileListService *lists, DownloadActions *downloads,
+               QWidget *parent = nullptr);
 
     // Shows a friend's shares.
     void showFriend(const QString &friendId);
@@ -63,11 +65,17 @@ private:
     void selectInTree(const Place &place);
     static Place placeOf(const QStandardItem *item);
 
+    // Download (or Download To…, dir chosen first) the selected entries.
+    void downloadSelected(bool chooseFolder);
+    // Marks files we have or are downloading.
+    void updateFileStates();
+
     void copyNames();
     void copyHashes();
 
     FriendsService *m_friends;
     FileListService *m_lists;
+    DownloadActions *m_downloads;
 
     QComboBox *m_friendCombo;
     QLabel *m_status;

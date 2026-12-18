@@ -65,6 +65,12 @@ const Download *TransfersService::unfinished(const QString &hash, qint64 size) c
     return it == m_unfinished.cend() ? nullptr : download(*it);
 }
 
+const Download *TransfersService::completed(const QString &hash, qint64 size) const
+{
+    const auto it = m_completed.constFind(contentKey(hash, size));
+    return it == m_completed.cend() ? nullptr : download(*it);
+}
+
 void TransfersService::onClientState()
 {
     const bool connected = m_client->state() == DaemonClient::State::Connected;
@@ -146,11 +152,14 @@ void TransfersService::reindex()
 {
     m_rows.clear();
     m_unfinished.clear();
+    m_completed.clear();
     for (int i = 0; i < m_downloads.size(); ++i) {
         const Download &d = m_downloads.at(i);
         m_rows.insert(d.id, i);
         if (!d.isFinished())
             m_unfinished.insert(contentKey(d.hash, d.size), d.id);
+        else if (d.isCompleted())
+            m_completed.insert(contentKey(d.hash, d.size), d.id);
     }
 }
 
@@ -196,11 +205,14 @@ void TransfersService::onNotification(const QString &method, const QJsonValue &p
             refreshDownloads(); // new to us: listChanged follows anyway
             return;
         }
-        const bool wasFinished = m_downloads.at(row).isFinished();
+        const bool wasCompleted = m_downloads.at(row).isCompleted();
+        const QString oldState = m_downloads.at(row).state;
         m_downloads[row] = d;
-        if (wasFinished != d.isFinished())
+        if (oldState != d.state)
             reindex();
         Q_EMIT downloadChanged(row);
+        if (!wasCompleted && d.isCompleted())
+            Q_EMIT downloadCompleted(d);
     } else if (method == "download.listChanged"_L1) {
         refreshDownloads();
     } else if (method == "download.settingsChanged"_L1) {

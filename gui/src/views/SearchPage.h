@@ -5,6 +5,7 @@
 
 #include <QWidget>
 
+class DownloadActions;
 class FileListService;
 class FriendsService;
 class QCheckBox;
@@ -24,7 +25,8 @@ class SearchPage : public QWidget
     Q_OBJECT
 
 public:
-    SearchPage(FriendsService *friends, FileListService *lists, QWidget *parent = nullptr);
+    SearchPage(FriendsService *friends, FileListService *lists, DownloadActions *downloads,
+               QWidget *parent = nullptr);
 
     // Puts the cursor in the search field.
     void focusSearch();
@@ -43,11 +45,14 @@ private:
     void rebuildFriendFilter();
     void onListChanged();
     void showSelectedInBrowse();
+    void downloadSelected(bool chooseFolder);
+    void activate(const QModelIndex &index);
     void copyNames();
     void copyHashes();
 
     FriendsService *m_friends;
     FileListService *m_lists;
+    DownloadActions *m_downloads;
     SearchModel *m_model;
     QSortFilterProxyModel *m_proxy;
 

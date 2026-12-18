@@ -3,6 +3,8 @@
 
 #include "client/DaemonClient.h"
 #include "client/FriendsService.h"
+#include "client/TransfersService.h"
+#include "views/FileActions.h"
 #include "views/UiHelpers.h"
 
 #include <QApplication>
@@ -20,6 +22,8 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScopedValueRollback>
+#include <QSpinBox>
 #include <QStyle>
 #include <QTabWidget>
 #include <QTimer>
@@ -480,12 +484,115 @@ void PrivacyPage::unblock()
     });
 }
 
-SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends, QWidget *parent)
+DownloadsSettingsPage::DownloadsSettingsPage(DaemonClient *client, TransfersService *transfers,
+                                             QWidget *parent)
+    : QWidget(parent)
+    , m_client(client)
+    , m_transfers(transfers)
+    , m_dir(new QLineEdit(this))
+    , m_change(new QPushButton(tr("C&hange…"), this))
+    , m_share(new QCheckBox(tr("&Let friends see the download folder"), this))
+    , m_shareNote(new QLabel(this))
+    , m_maxActive(new QSpinBox(this))
+{
+    auto *box = new QGroupBox(tr("Downloads"), this);
+    m_dir->setReadOnly(true);
+    m_dir->setToolTip(tr("Where downloads are saved, on the daemon's machine"));
+    auto *dirRow = new QHBoxLayout;
+    dirRow->addWidget(m_dir, 1);
+    dirRow->addWidget(m_change);
+    auto *dirHelp = new QLabel(
+        tr("Relvia always indexes this folder, so it knows which files you already have. Partly "
+           "downloaded files wait in a .relvia-incomplete folder inside it."),
+        this);
+    dirHelp->setWordWrap(true);
+    Ui::makeSecondary(dirHelp);
+    m_shareNote->setWordWrap(true);
+    Ui::makeSecondary(m_shareNote);
+    m_maxActive->setRange(1, 100);
+    m_maxActive->setToolTip(tr("Downloads beyond this wait in the queue"));
+
+    auto *form = new QFormLayout(box);
+    auto *dirLabel = new QLabel(tr("Download &folder:"), this);
+    dirLabel->setBuddy(m_change);
+    form->addRow(dirLabel, dirRow);
+    form->addRow(QString(), dirHelp);
+    form->addRow(QString(), m_share);
+    form->addRow(QString(), m_shareNote);
+    auto *maxLabel = new QLabel(tr("Downloads &at once:"), this);
+    maxLabel->setBuddy(m_maxActive);
+    auto *maxRow = new QHBoxLayout;
+    maxRow->addWidget(m_maxActive);
+    maxRow->addStretch();
+    form->addRow(maxLabel, maxRow);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(box);
+    layout->addStretch();
+
+    connect(m_change, &QPushButton::clicked, this, &DownloadsSettingsPage::chooseFolder);
+    connect(m_share, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_updating)
+            apply(std::nullopt, on, std::nullopt);
+    });
+    connect(m_maxActive, &QSpinBox::editingFinished, this, [this] {
+        if (!m_updating && m_maxActive->value() != m_transfers->settings().maxActive)
+            apply(std::nullopt, std::nullopt, m_maxActive->value());
+    });
+    connect(m_transfers, &TransfersService::settingsChanged, this, &DownloadsSettingsPage::refresh);
+    connect(m_client, &DaemonClient::stateChanged, this, &DownloadsSettingsPage::refresh);
+    refresh();
+}
+
+void DownloadsSettingsPage::refresh()
+{
+    const bool ready = m_client->state() == DaemonClient::State::Connected && m_transfers->hasSettings();
+    setEnabled(ready);
+    const DownloadSettings &s = m_transfers->settings();
+    QScopedValueRollback guard(m_updating, true);
+    m_dir->setText(s.dir);
+    m_share->setChecked(s.shareDownloads);
+    m_maxActive->setValue(s.maxActive);
+    QString note;
+    if (!s.shareError.isEmpty())
+        note = tr("Couldn't index the folder: %1").arg(Ui::sentence(s.shareError));
+    else if (!s.sharePath.isEmpty() && s.sharePath != s.dir)
+        note = tr("The folder is inside your share %1, so that share's visibility applies.")
+                   .arg(s.sharePath);
+    else if (s.shareId == 0)
+        note = tr("It becomes a share when the first download starts.");
+    m_shareNote->setText(note);
+    m_shareNote->setVisible(!note.isEmpty());
+    m_share->setEnabled(s.sharePath.isEmpty() || s.sharePath == s.dir);
+}
+
+void DownloadsSettingsPage::chooseFolder()
+{
+    const QString dir = FileActions::chooseDaemonFolder(m_client, this, m_change,
+                                                        tr("Choose the Download Folder"), m_dir->text());
+    if (!dir.isEmpty() && dir != m_dir->text())
+        apply(dir, std::nullopt, std::nullopt);
+}
+
+void DownloadsSettingsPage::apply(std::optional<QString> dir, std::optional<bool> share,
+                                  std::optional<int> maxActive)
+{
+    m_transfers->setSettings(dir, share, maxActive, this, [this](const RpcError *e) {
+        if (e) {
+            QMessageBox::warning(this, tr("Downloads"), Ui::sentence(e->message));
+            refresh();
+        }
+    });
+}
+
+SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
+                               TransfersService *transfers, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("Settings — %1").arg(client->profile().name));
 
     auto *tabs = new QTabWidget(this);
+    tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Downloads"));
     tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
     tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));
 

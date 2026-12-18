@@ -30,6 +30,18 @@ public:
     // Icons for file names (the model has no access to widgets' styles).
     void setFileIconProvider(std::function<QIcon(const QString &name)> provider);
 
+    // How a result stands for us (have it, downloading it), with a tooltip.
+    // Without a provider, results' `have` is used.
+    struct Mark
+    {
+        enum Kind { None, Have, Downloading } kind = None;
+        QString text;
+    };
+    void setMarkProvider(std::function<Mark(const SearchResult &)> provider);
+    // Marks changed (e.g. a download started): repaint.
+    void refreshMarks();
+    Mark markOf(const SearchResult &r) const;
+
     void setResults(const SearchResults &results);
     void clear();
     const SearchResults &results() const { return m_results; }
@@ -57,5 +69,6 @@ private:
 
     QPointer<FriendsService> m_friends;
     std::function<QIcon(const QString &)> m_icons;
+    std::function<Mark(const SearchResult &)> m_marks;
     SearchResults m_results;
 };
