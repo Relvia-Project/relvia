@@ -40,10 +40,11 @@ func (s *Service) Info(p identity.PeerID) Info {
 
 // Folder is a subfolder (or, at the top, a share) in a listing.
 type Folder struct {
-	ShareID int64
-	Name    string
-	Files   int64 // in it and below
-	Bytes   int64
+	ShareID    int64
+	Name       string
+	Files      int64 // in it and below
+	Bytes      int64
+	HasFolders bool
 }
 
 // File is a file in a listing.
@@ -75,7 +76,8 @@ func (s *Service) Browse(p identity.PeerID, shareID int64, path string) (Listing
 		if l != nil {
 			for _, sh := range l.shares {
 				root := sh.dirs[""]
-				out.Folders = append(out.Folders, Folder{ShareID: sh.id, Name: sh.name, Files: root.nfiles, Bytes: root.nbytes})
+				out.Folders = append(out.Folders, Folder{ShareID: sh.id, Name: sh.name, Files: root.nfiles,
+					Bytes: root.nbytes, HasFolders: len(root.subdirs) > 0})
 			}
 		}
 		sortFolders(out.Folders)
@@ -99,7 +101,8 @@ func (s *Service) Browse(p identity.PeerID, shareID int64, path string) (Listing
 			sub = path + "/" + name
 		}
 		if n := sh.dirs[sub]; n != nil {
-			out.Folders = append(out.Folders, Folder{ShareID: shareID, Name: name, Files: n.nfiles, Bytes: n.nbytes})
+			out.Folders = append(out.Folders, Folder{ShareID: shareID, Name: name, Files: n.nfiles, Bytes: n.nbytes,
+				HasFolders: len(n.subdirs) > 0})
 		}
 	}
 	sortFolders(out.Folders)

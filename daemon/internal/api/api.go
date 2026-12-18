@@ -348,6 +348,8 @@ type BrowseFolder struct {
 	Name    string `json:"name"`
 	Files   int64  `json:"files"` // in it and below
 	Bytes   int64  `json:"bytes"`
+	// HasFolders says whether it has subfolders of its own.
+	HasFolders bool `json:"hasFolders"`
 }
 
 // BrowseFile is a file in a listing.

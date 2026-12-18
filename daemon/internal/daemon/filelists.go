@@ -51,7 +51,8 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service) {
 			Files:   make([]api.BrowseFile, len(l.Files)),
 		}
 		for i, f := range l.Folders {
-			out.Folders[i] = api.BrowseFolder{ShareID: f.ShareID, Name: f.Name, Files: f.Files, Bytes: f.Bytes}
+			out.Folders[i] = api.BrowseFolder{ShareID: f.ShareID, Name: f.Name, Files: f.Files, Bytes: f.Bytes,
+				HasFolders: f.HasFolders}
 		}
 		for i, f := range l.Files {
 			out.Files[i] = api.BrowseFile{Name: f.Name, Size: f.Size, ModTime: time.Unix(f.Mtime, 0).UTC(),

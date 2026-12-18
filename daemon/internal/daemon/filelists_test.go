@@ -124,7 +124,7 @@ func TestFileListsEndToEnd(t *testing.T) {
 	}
 	sci := browse(t, bob, aID.ID, sid, "Sci-Fi")
 	if folders, files := names(sci); !slices.Equal(folders, []string{"Deep"}) || !slices.Equal(files, []string{"Alien (1979).mkv"}) ||
-		sci.Folders[0].Files != 1 {
+		sci.Folders[0].Files != 1 || sci.Folders[0].HasFolders || !root.Folders[0].HasFolders {
 		t.Fatalf("Sci-Fi %+v", sci)
 	}
 	if err := bob.Call(ctxT(t), "browse.list", api.BrowseParams{Friend: aID.ID, ShareID: sid, Path: "nope"}, nil); rpcCode(err) != control.CodeNotFound {
