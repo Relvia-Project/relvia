@@ -90,6 +90,10 @@ func (s *session) elapsed() int64 { return int64(time.Since(s.connectedAt)) }
 // RTT is the latest ping round trip (0 if not measured yet).
 func (s *session) RTT() time.Duration { return time.Duration(s.rtt.Load()) }
 
+// pathRTT is QUIC's smoothed round-trip time, known from the handshake on
+// (RTT waits for the first pong).
+func (s *session) pathRTT() time.Duration { return s.conn.ConnectionStats().SmoothedRTT }
+
 func (s *session) send(env *pb.Envelope) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()

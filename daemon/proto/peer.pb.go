@@ -2041,10 +2041,15 @@ func (x *IntroRequest) GetAddresses() []*Address {
 
 // IntroOffer, from B to C: A (a friend of both) wants to connect.
 type IntroOffer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`        // chosen by B
-	From          []byte                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`           // A's peer ID
-	Addresses     []*Address             `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"` // A's addresses, the one B sees first
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Nonce     uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`        // chosen by B
+	From      []byte                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`           // A's peer ID
+	Addresses []*Address             `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"` // A's addresses, the one B sees first
+	// How long C waits before punching: about when A gets C's answer through
+	// B and starts dialing, so that both sides' first packets cross. A packet
+	// that reaches a NAT before its own side's has left is dropped and, on
+	// Linux NATs, makes the own side's mapping move to another port.
+	StartAfterMs  uint32 `protobuf:"varint,4,opt,name=start_after_ms,json=startAfterMs,proto3" json:"start_after_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2098,6 +2103,13 @@ func (x *IntroOffer) GetAddresses() []*Address {
 		return x.Addresses
 	}
 	return nil
+}
+
+func (x *IntroOffer) GetStartAfterMs() uint32 {
+	if x != nil {
+		return x.StartAfterMs
+	}
+	return 0
 }
 
 // IntroAnswer, from C to B. When ok, C is already dialing A.
@@ -2357,12 +2369,13 @@ const file_peer_proto_rawDesc = "" +
 	"\fIntroRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\fR\x06target\x120\n" +
-	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"h\n" +
+	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"\x8e\x01\n" +
 	"\n" +
 	"IntroOffer\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\fR\x04from\x120\n" +
-	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"e\n" +
+	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\x12$\n" +
+	"\x0estart_after_ms\x18\x04 \x01(\rR\fstartAfterMs\"e\n" +
 	"\vIntroAnswer\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x120\n" +

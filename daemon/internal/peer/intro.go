@@ -192,10 +192,17 @@ func (m *Manager) introRequested(s *session, req *pb.IntroRequest) {
 	// The address A's connection comes from is the one most likely to
 	// work: C's packets to it open the way for A's.
 	addrs := prependAddr(s.remoteAddr, identity.AddressesFromProto(req.Addresses))
+	// A starts dialing when C's answer has gone C -> B -> A: about half of
+	// each round trip.
+	startAfter := min((s.pathRTT()+ts.pathRTT())/2, maxPunchDelay)
 	go ts.send(&pb.Envelope{Msg: &pb.Envelope_IntroOffer{IntroOffer: &pb.IntroOffer{
 		Nonce: bn, From: s.peer[:], Addresses: identity.AddressesToProto(addrs),
+		StartAfterMs: uint32(startAfter.Milliseconds()),
 	}}})
 }
+
+// maxPunchDelay caps how long C waits before punching.
+const maxPunchDelay = 3 * time.Second
 
 func (m *Manager) takeRelay(nonce uint64) *introRelay {
 	m.mu.Lock()
@@ -239,10 +246,25 @@ func (m *Manager) introOffered(s *session, offer *pb.IntroOffer) {
 	addrs := identity.AddressesFromProto(offer.Addresses)
 	m.log.Debug("introduction accepted", "from", from.Fingerprint(), "by", s.peer.Fingerprint(), "addrs", addrs)
 	m.wg.Add(1)
+	delay := min(time.Duration(offer.StartAfterMs)*time.Millisecond, maxPunchDelay)
 	go func() {
 		defer m.wg.Done()
-		// Punch: our packets to A open our NAT for A's, which are on the
-		// way as soon as B passes our answer on.
+		// Punch: our packets to A open our NAT for A's. Start when A does,
+		// so that neither side's first packet reaches the other's NAT before
+		// that side's own packet has left it.
+		if delay > 0 {
+			t := time.NewTimer(delay)
+			select {
+			case <-t.C:
+			case <-m.ctx.Done():
+				t.Stop()
+				return
+			}
+		}
+		if m.session(from) != nil {
+			m.markIntroduced(from, s.peer)
+			return
+		}
 		err := m.dialAddrs(m.ctx, f, addrs, "introduced", "")
 		if err == nil || m.session(from) != nil {
 			m.markIntroduced(from, s.peer)

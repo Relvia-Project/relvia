@@ -291,6 +291,11 @@ message IntroOffer {
   uint64 nonce = 1;               // chosen by B
   bytes from = 2;                 // A's peer ID
   repeated Address addresses = 3; // A's addresses, the one B sees first
+  // How long C waits before punching: about when A gets C's answer through
+  // B and starts dialing, so that both sides' first packets cross. A packet
+  // that reaches a NAT before its own side's has left is dropped and, on
+  // Linux NATs, makes the own side's mapping move to another port.
+  uint32 start_after_ms = 4;
 }
 
 // IntroAnswer, from C to B. When ok, C is already dialing A.
