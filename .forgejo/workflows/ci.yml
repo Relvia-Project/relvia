@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Runs on Forgejo Actions once a runner is registered.
+#   - Linux jobs need a runner with the `docker` label (the default for
+#     forgejo-runner in Docker mode).
+#   - The Windows job needs a host-mode runner labelled `windows` with Go,
+#     CMake, Ninja and the Qt MinGW kit installed. Enable it by setting the
+#     repository variable RELVIA_WINDOWS_RUNNER=true, plus QT_DIR and
+#     MINGW_DIR (see scripts/ci/windows.ps1).
+#
+# The steps live in scripts/ci/ so they can be run locally, e.g.:
+#   docker run --rm -v "$PWD:/src" -w /src golang:1.26-trixie sh scripts/ci/daemon.sh
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  daemon:
+    runs-on: docker
+    container:
+      image: golang:1.26-trixie
+    steps:
+      - name: Install Node.js (for actions/checkout)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs
+      - uses: actions/checkout@v4
+      - name: Check, test and cross-compile
+        run: sh scripts/ci/daemon.sh
+
+  gui-linux:
+    runs-on: docker
+    container:
+      # Debian 13 ships Qt 6.8, the oldest supported version.
+      image: golang:1.26-trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends nodejs cmake ninja-build g++ qt6-base-dev
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: sh scripts/ci/gui-linux.sh
+
+  windows:
+    if: ${{ vars.RELVIA_WINDOWS_RUNNER == 'true' }}
+    runs-on: windows
+    env:
+      QT_DIR: ${{ vars.QT_DIR }}
+      MINGW_DIR: ${{ vars.MINGW_DIR }}
+      NINJA_DIR: ${{ vars.NINJA_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: pwsh -NoProfile -File scripts/ci/windows.ps1
