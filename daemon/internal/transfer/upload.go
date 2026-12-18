@@ -88,9 +88,8 @@ type Uploader struct {
 
 type upload struct {
 	Upload
-	window     int64 // bytes since windowAt
-	windowAt   time.Time
-	lastSample time.Time
+	window   int64 // bytes since windowAt
+	windowAt time.Time
 }
 
 type openFile struct {

@@ -121,10 +121,11 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
             [this](const QString &path) { editPathMappings({}, path); });
     connect(m_mappingHealth, &MappingHealth::checked, this,
             [this](const PathMapping &rule, const MappingHealth::Result &r) {
+                const QString prefix = tr("Path mapping %1 → %2:").arg(rule.daemonPath, rule.localPath);
                 if (r.failed())
-                    statusBar()->showMessage(tr("Path mapping %1 → %2: %3")
-                                                 .arg(rule.daemonPath, rule.localPath, r.detail),
-                                             10000);
+                    statusBar()->showMessage(prefix + u' ' + r.detail, 10000);
+                else if (statusBar()->currentMessage().startsWith(tr("Path mapping ")))
+                    statusBar()->clearMessage(); // an earlier failure, now fixed
             });
     connect(m_friends, &FriendsService::loadedChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_friends, &FriendsService::requestsChanged, this, &MainWindow::updateFriendsSummary);
