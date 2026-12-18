@@ -21,6 +21,7 @@ public:
         StatusColumn,
         SharedColumn,
         LatencyColumn,
+        ReachColumn,
         AddressColumn,
         FingerprintColumn,
         ColumnCount
@@ -46,6 +47,9 @@ public:
     static QString latencyText(const Friend &f);
     // What they share with us, e.g. "1,234 files, 5.6 GiB".
     static QString sharedText(const Friend &f);
+    // Their reachability, e.g. "Behind NAT", and what it means.
+    static QString reachText(const Friend &f);
+    static QString reachToolTip(const Friend &f);
 
 private:
     void sync();

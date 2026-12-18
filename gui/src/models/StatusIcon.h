@@ -19,5 +19,7 @@ QColor downloading();
 
 // A small filled circle.
 QIcon dot(const QColor &color, int size = 10);
+// A small amber warning triangle.
+QIcon warning(int size = 12);
 
 } // namespace StatusIcon

@@ -48,6 +48,18 @@ struct Friend
     // Speed limits for this friend, bytes per second (0: none).
     qint64 uploadLimit = 0;
     qint64 downloadLimit = 0;
+    // Their reachability as they last told us: reach is unknown, public,
+    // mapped, nat, symmetric or cgnat; reachPort unknown, open, mapped or
+    // closed.
+    QString reach;
+    QString reachPort;
+    // How the live connection was made: direct, incoming, lan or
+    // introduced (by the friend introducedBy).
+    QString via;
+    QString introducedBy;
+    // Why a direct connection to them doesn't work ("" if nothing specific).
+    QString unreachable;
+    int failedAttempts = 0;
 
     QString displayName() const { return nickname.isEmpty() ? name : nickname; }
     bool isOnline() const { return state == QLatin1String("online"); }

@@ -105,6 +105,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     hdr->resizeSection(FriendsModel::NameColumn, 170);
     hdr->resizeSection(FriendsModel::SharedColumn, 140);
     hdr->resizeSection(FriendsModel::LatencyColumn, 65);
+    hdr->resizeSection(FriendsModel::ReachColumn, 120);
     hdr->resizeSection(FriendsModel::AddressColumn, 150);
     hdr->resizeSection(FriendsModel::FingerprintColumn, 170);
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this,

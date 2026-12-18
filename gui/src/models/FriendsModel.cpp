@@ -86,6 +86,44 @@ QString FriendsModel::sharedText(const Friend &f)
     return tr("%1 files, %2").arg(QLocale().toString(f.sharedFiles), size);
 }
 
+QString FriendsModel::reachText(const Friend &f)
+{
+    if (f.reach == "public"_L1)
+        return f.reachPort == "closed"_L1 ? tr("Public, firewalled") : tr("Public");
+    if (f.reach == "mapped"_L1)
+        return tr("Port mapped");
+    if (f.reach == "nat"_L1)
+        return f.reachPort == "open"_L1 ? tr("NAT, port open") : tr("Behind NAT");
+    if (f.reach == "symmetric"_L1)
+        return tr("Symmetric NAT");
+    if (f.reach == "cgnat"_L1)
+        return tr("Carrier-grade NAT");
+    return {};
+}
+
+QString FriendsModel::reachToolTip(const Friend &f)
+{
+    if (f.reach == "public"_L1)
+        return f.reachPort == "closed"_L1
+                   ? tr("They have a public address, but a firewall blocks incoming connections.")
+                   : tr("They have a public address: anyone can connect to them.");
+    if (f.reach == "mapped"_L1)
+        return tr("Their router forwards Relvia's port automatically: anyone can connect to them.");
+    if (f.reach == "nat"_L1)
+        return f.reachPort == "open"_L1
+                   ? tr("They're behind a router whose port is open: anyone can connect to them.")
+                   : tr("They're behind a router (NAT) without an open port. Friends with an open "
+                        "port can connect to them, and others can when a friend you both have "
+                        "introduces you.");
+    if (f.reach == "symmetric"_L1)
+        return tr("They're behind a symmetric NAT: only friends with an open port can connect to "
+                  "them, and introductions rarely work.");
+    if (f.reach == "cgnat"_L1)
+        return tr("They're behind carrier-grade NAT (their provider shares one address among many "
+                  "customers): only friends with an open port can connect to them.");
+    return tr("Not known yet. Friends tell each other once they've worked it out.");
+}
+
 QVariant FriendsModel::data(const QModelIndex &index, int role) const
 {
     const Friend *f = friendAt(index.row());
@@ -107,6 +145,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
             return sharedText(*f);
         case LatencyColumn:
             return latencyText(*f);
+        case ReachColumn:
+            return reachText(*f);
         case AddressColumn:
             return f->address;
         case FingerprintColumn:
@@ -128,6 +168,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
             return f->sharedBytes;
         case LatencyColumn:
             return f->latencyMs < 0 ? 1e12 : f->latencyMs;
+        case ReachColumn:
+            return reachText(*f);
         case AddressColumn:
             return f->address;
         case FingerprintColumn:
@@ -141,6 +183,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                                                                      : StatusIcon::offline();
             return StatusIcon::dot(c);
         }
+        if (index.column() == StatusColumn && !f->isOnline() && !f->unreachable.isEmpty())
+            return StatusIcon::warning();
         break;
     case Qt::ToolTipRole:
         switch (index.column()) {
@@ -153,6 +197,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                 return tr("Your friend request reached them. You'll connect once they accept it.");
             if (!f->isOnline()) {
                 QStringList lines;
+                if (!f->unreachable.isEmpty())
+                    lines << f->unreachable << QString();
                 if (f->lastSeenAt.isValid())
                     lines << tr("Last seen %1").arg(QLocale().toString(f->lastSeenAt.toLocalTime(),
                                                                        QLocale::LongFormat));
@@ -161,10 +207,25 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                 if (!lines.isEmpty())
                     return lines.join(u'\n');
             }
-            if (f->isOnline() && f->connectedAt.isValid())
-                return tr("Connected since %1")
-                    .arg(QLocale().toString(f->connectedAt.toLocalTime(), QLocale::ShortFormat));
+            if (f->isOnline()) {
+                QStringList lines;
+                if (f->connectedAt.isValid())
+                    lines << tr("Connected since %1")
+                                 .arg(QLocale().toString(f->connectedAt.toLocalTime(),
+                                                         QLocale::ShortFormat));
+                if (f->via == "lan"_L1) {
+                    lines << tr("Found on your local network.");
+                } else if (f->via == "introduced"_L1) {
+                    const Friend *by = m_service ? m_service->findFriend(f->introducedBy) : nullptr;
+                    lines << (by ? tr("Introduced by %1, a friend you both have.").arg(by->displayName())
+                                 : tr("Introduced by a friend you both have."));
+                }
+                if (!lines.isEmpty())
+                    return lines.join(u'\n');
+            }
             break;
+        case ReachColumn:
+            return reachToolTip(*f);
         case AddressColumn:
             if (!f->addresses.isEmpty())
                 return tr("Known addresses:\n%1").arg(f->addresses.join(u'\n'));
@@ -197,6 +258,8 @@ QVariant FriendsModel::headerData(int section, Qt::Orientation orientation, int 
         return tr("Shared");
     case LatencyColumn:
         return tr("Latency");
+    case ReachColumn:
+        return tr("Reachability");
     case AddressColumn:
         return tr("Address");
     case FingerprintColumn:

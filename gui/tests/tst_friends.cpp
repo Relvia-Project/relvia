@@ -66,6 +66,27 @@ private Q_SLOTS:
         QCOMPARE(FriendsModel::latencyText(g), QString());
         QCOMPARE(FriendsModel::statusText(g), u"Waiting for them to accept"_s);
 
+        // Reachability, and how the connection was made.
+        QCOMPARE(f.reach, u"unknown"_s);
+        QCOMPARE(FriendsModel::reachText(f), QString());
+        const Friend r = Friend::fromJson(QJsonObject{
+            {u"state"_s, u"offline"_s},
+            {u"reach"_s, u"cgnat"_s},
+            {u"reachPort"_s, u"closed"_s},
+            {u"via"_s, u"introduced"_s},
+            {u"introducedBy"_s, u"xyz"_s},
+            {u"unreachable"_s, u"Both of you are behind carrier-grade NAT."_s},
+            {u"failedAttempts"_s, 4},
+        });
+        QCOMPARE(r.reach, u"cgnat"_s);
+        QCOMPARE(r.introducedBy, u"xyz"_s);
+        QCOMPARE(r.failedAttempts, 4);
+        QCOMPARE(FriendsModel::reachText(r), u"Carrier-grade NAT"_s);
+        QVERIFY(FriendsModel::reachToolTip(r).contains(u"carrier-grade"_s));
+        QCOMPARE(FriendsModel::reachText(Friend::fromJson(
+                     QJsonObject{{u"reach"_s, u"nat"_s}, {u"reachPort"_s, u"open"_s}})),
+                 u"NAT, port open"_s);
+
         QVERIFY(FriendCodes::looksLikeCode(u"here: RELVIA1:abc"_s));
         QVERIFY(!FriendCodes::looksLikeCode(u"hello"_s));
     }

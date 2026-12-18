@@ -60,6 +60,12 @@ Friend Friend::fromJson(const QJsonObject &o)
     f.listSyncedAt = time(o, "listSyncedAt"_L1);
     f.uploadLimit = o.value("uploadLimit"_L1).toInteger();
     f.downloadLimit = o.value("downloadLimit"_L1).toInteger();
+    f.reach = o.value("reach"_L1).toString(u"unknown"_s);
+    f.reachPort = o.value("reachPort"_L1).toString(u"unknown"_s);
+    f.via = o.value("via"_L1).toString();
+    f.introducedBy = o.value("introducedBy"_L1).toString();
+    f.unreachable = o.value("unreachable"_L1).toString();
+    f.failedAttempts = o.value("failedAttempts"_L1).toInt();
     return f;
 }
 
