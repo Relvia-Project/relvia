@@ -113,19 +113,25 @@ func Run(ctx context.Context, opts Options) error {
 		Addresses:      opts.Config.Peer.Addresses,
 		Name:           name,
 		AcceptRequests: acceptRequests,
-		Features:       []string{filelist.Feature, transfer.Feature},
+		Features:       []string{filelist.Feature, transfer.Feature, transfer.SwarmFeature},
 		OnEvent: func(ev peer.Event) {
 			fr.onEvent(ev)
 			switch ev.Kind {
 			case peer.SessionStarted:
 				fl.PeerConnected(ev.ID)
 				dl.m.Schedule()
+			case peer.SessionEnded:
+				dl.m.PeerGone(ev.ID)
 			case peer.FriendsChanged:
 				fl.FriendsChanged()
 				dl.friendsChanged()
 			}
 		},
-		OnMessage: func(p identity.PeerID, env *pb.Envelope) { fl.HandleMessage(p, env) },
+		OnMessage: func(p identity.PeerID, env *pb.Envelope) {
+			if !dl.m.HandleMessage(p, env) {
+				fl.HandleMessage(p, env)
+			}
+		},
 		OnStream: func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
 			if !fl.HandleStream(p, first, st) && !dl.up.HandleStream(p, first, st) {
 				st.CancelRead(streamUnknown)
@@ -157,25 +163,35 @@ func Run(ctx context.Context, opts Options) error {
 	fr.fl = fl
 	sh.onListChanged = fl.LocalChanged
 
-	dlDir, shareDownloads, maxActive, err := loadDownloadSettings(ctx, db, opts.Config.Transfers)
+	ts, err := loadDownloadSettings(ctx, db, opts.Config.Transfers)
 	if err != nil {
 		return err
 	}
 	dl.sh, dl.fl = sh, fl
-	dl.dir, dl.share, dl.maxActive = dlDir, shareDownloads, maxActive
+	dl.transferSettings = ts
+	dl.limits = transfer.NewLimits()
+	dl.limits.SetOverall(ts.uploadLimit, ts.downloadLimit)
 	dl.up = transfer.NewUploader(ctx, transfer.UploaderOptions{
 		Log:     opts.Log.With("component", "upload"),
 		Store:   db,
 		Shares:  sh.all,
 		Friends: fr.friendIDs,
 		Stale:   sh.stale,
+		Partial: func(p identity.PeerID, root []byte, size int64) (transfer.PartialFile, bool) {
+			return dl.m.Partial(p, root, size)
+		},
+		Limits: dl.limits,
+		Slots:  ts.uploadSlots,
 	})
 	dl.m = transfer.NewManager(ctx, transfer.ManagerOptions{
-		Log:       opts.Log.With("component", "download"),
-		Store:     db,
-		Peers:     fr.pm,
-		Friends:   fr.friendIDs,
-		MaxActive: maxActive,
+		Log:            opts.Log.With("component", "download"),
+		Store:          db,
+		Peers:          fr.pm,
+		Friends:        fr.friendIDs,
+		MaxActive:      ts.maxActive,
+		Limits:         dl.limits,
+		HasComplete:    dl.up.Has,
+		PartialVisible: dl.partialVisible,
 		Completed: func(path string, _ int64, root, chunks []byte) {
 			sh.addIndexed(context.WithoutCancel(ctx), path, root, chunks)
 		},
@@ -205,6 +221,7 @@ func Run(ctx context.Context, opts Options) error {
 		l.Close()
 		return fmt.Errorf("peer network: %w", err)
 	}
+	dl.applyFriendLimits()
 	if err := sh.start(ctx); err != nil {
 		fr.pm.Stop()
 		rm.Stop()

@@ -192,6 +192,10 @@ type Friend struct {
 	ListState    string     `json:"listState"`
 	ListError    string     `json:"listError,omitempty"`
 	ListSyncedAt *time.Time `json:"listSyncedAt,omitempty"`
+
+	// Speed limits for this friend, bytes per second (0: none).
+	UploadLimit   int64 `json:"uploadLimit"`
+	DownloadLimit int64 `json:"downloadLimit"`
 }
 
 // FriendCodeParams is the request of friends.parseCode and friends.add.
@@ -224,6 +228,14 @@ type FriendIDParams struct {
 type FriendRenameParams struct {
 	ID       string `json:"id"`
 	Nickname string `json:"nickname"` // "" clears it
+}
+
+// FriendLimitsParams is the request of friends.setLimits: speed limits in
+// bytes per second, 0 for none; a limit left out is unchanged.
+type FriendLimitsParams struct {
+	ID            string `json:"id"`
+	UploadLimit   *int64 `json:"uploadLimit,omitempty"`
+	DownloadLimit *int64 `json:"downloadLimit,omitempty"`
 }
 
 // FriendRequest is a pending request (friends.requests).
@@ -466,8 +478,10 @@ type Download struct {
 	Dir    string `json:"dir"`            // daemon-side folder it goes to
 	Path   string `json:"path,omitempty"` // daemon-side file, once completed
 	Friend string `json:"friend"`         // who it was added from
-	// Current is the friend it's coming from right now.
+	// Current is the fastest friend it's coming from right now.
 	Current string `json:"current,omitempty"`
+	// Sources is how many friends it's coming from right now.
+	Sources int `json:"sources"`
 	// State: queued, active, paused, completed or failed.
 	State string `json:"state"`
 	// Status details a queued or active download: waiting (no friend with
@@ -551,6 +565,8 @@ type DownloadProgress struct {
 	ChunksDone  int64   `json:"chunksDone"`
 	BytesPerSec float64 `json:"bytesPerSec"`
 	EtaSeconds  int64   `json:"etaSeconds"`
+	Sources     int     `json:"sources"`
+	Current     string  `json:"current,omitempty"`
 }
 
 // DownloadProgressEvent is the download.progress event, sent about twice a
@@ -575,6 +591,11 @@ type DownloadSettings struct {
 	SharePath string `json:"sharePath,omitempty"`
 	// ShareError says why the folder couldn't be made a share.
 	ShareError string `json:"shareError,omitempty"`
+	// Speed limits for all transfers together, bytes per second (0: none).
+	UploadLimit   int64 `json:"uploadLimit"`
+	DownloadLimit int64 `json:"downloadLimit"`
+	// UploadSlots is how many chunks are sent at once, to all friends.
+	UploadSlots int `json:"uploadSlots"`
 }
 
 // DownloadSettingsParams is the request of downloads.setSettings.
@@ -582,20 +603,79 @@ type DownloadSettingsParams struct {
 	Dir            *string `json:"dir,omitempty"`
 	ShareDownloads *bool   `json:"shareDownloads,omitempty"`
 	MaxActive      *int    `json:"maxActive,omitempty"`
+	UploadLimit    *int64  `json:"uploadLimit,omitempty"`
+	DownloadLimit  *int64  `json:"downloadLimit,omitempty"`
+	UploadSlots    *int    `json:"uploadSlots,omitempty"`
+}
+
+// DownloadDetailParams is the request of downloads.detail.
+type DownloadDetailParams struct {
+	ID int64 `json:"id"`
+	// Cells is the most chunk map cells wanted (default 1024, at most
+	// 4096).
+	Cells int `json:"cells,omitempty"`
+}
+
+// Chunk map cells in DownloadDetail.Map.
+const (
+	CellMissing   = 0
+	CellRequested = 1 // being fetched
+	CellPartly    = 2 // some of the cell's chunks are done
+	CellDone      = 3 // done, source unknown (an earlier run)
+	CellFrom      = 4 // CellFrom+k: done, from Peers[k]
+)
+
+// DownloadDetail is the result of downloads.detail: a download with the
+// friends it's coming from and a chunk map.
+type DownloadDetail struct {
+	Download Download         `json:"download"`
+	Sources  []DownloadSource `json:"sources"`
+	// Map is the chunk map, base64: one byte per cell, each cell one
+	// chunk or an equal run of chunks.
+	Map string `json:"map"`
+	// Cells is the number of cells in Map.
+	Cells int `json:"cells"`
+	// Peers are the friends CellFrom cells refer to.
+	Peers []string `json:"peers"`
+}
+
+// Source states in DownloadSource.
+const (
+	SourceActive  = "active"  // chunks are coming
+	SourceBusy    = "busy"    // it asked us to wait
+	SourceIdle    = "idle"    // has nothing we still need
+	SourceDropped = "dropped" // not used now; Error says why
+)
+
+// DownloadSource is one friend a running download gets chunks from.
+type DownloadSource struct {
+	Friend      string  `json:"friend"`
+	State       string  `json:"state"`
+	Complete    bool    `json:"complete"`  // has the whole file
+	Available   int64   `json:"available"` // chunks it has
+	BytesPerSec float64 `json:"bytesPerSec"`
+	InFlight    int     `json:"inFlight"` // requests outstanding
+	Pipeline    int     `json:"pipeline"` // requests it may have outstanding
+	Chunks      int64   `json:"chunks"`   // received from it in this run
+	Bytes       int64   `json:"bytes"`
+	Strikes     int     `json:"strikes"` // damaged chunks it sent
+	Error       string  `json:"error,omitempty"`
 }
 
 // Upload is a file a friend is downloading from us (or did recently).
 type Upload struct {
-	Friend       string    `json:"friend"`
-	Name         string    `json:"name"`
-	Hash         string    `json:"hash"`
-	Size         int64     `json:"size"`
-	ShareID      int64     `json:"shareId"`
-	ShareName    string    `json:"shareName"`
-	Path         string    `json:"path"` // within the share, '/'-separated
-	Bytes        int64     `json:"bytes"`
-	BytesPerSec  float64   `json:"bytesPerSec"`
-	Active       bool      `json:"active"`
+	Friend      string  `json:"friend"`
+	Name        string  `json:"name"`
+	Hash        string  `json:"hash"`
+	Size        int64   `json:"size"`
+	ShareID     int64   `json:"shareId"`
+	ShareName   string  `json:"shareName"`
+	Path        string  `json:"path"` // within the share, '/'-separated
+	Bytes       int64   `json:"bytes"`
+	BytesPerSec float64 `json:"bytesPerSec"`
+	Active      bool    `json:"active"`
+	// Partial: served from a download of ours still in progress.
+	Partial      bool      `json:"partial,omitempty"`
 	StartedAt    time.Time `json:"startedAt"`
 	LastActiveAt time.Time `json:"lastActiveAt"`
 }

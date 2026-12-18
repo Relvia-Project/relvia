@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,12 @@ const (
 	settingDownloadDir    = "transfers.downloadDir"
 	settingShareDownloads = "transfers.shareDownloads"
 	settingMaxActive      = "transfers.maxActive"
+	settingUploadLimit    = "transfers.uploadLimit"
+	settingDownloadLimit  = "transfers.downloadLimit"
+	settingUploadSlots    = "transfers.uploadSlots"
+
+	// detailCells is the default chunk map size of downloads.detail.
+	detailCells = 1024
 
 	// maxFolderFiles caps one folder download.
 	maxFolderFiles = 100_000
@@ -42,25 +49,67 @@ const (
 // downloads serves downloads.* and uploads.list, and keeps the download
 // folder a share.
 type downloads struct {
-	db  *store.Store
-	srv *control.Server
-	fr  *friends
-	sh  *shares
-	fl  *filelist.Service
-	m   *transfer.Manager
-	up  *transfer.Uploader
-	log *slog.Logger
+	db     *store.Store
+	srv    *control.Server
+	fr     *friends
+	sh     *shares
+	fl     *filelist.Service
+	m      *transfer.Manager
+	up     *transfer.Uploader
+	limits *transfer.Limits
+	log    *slog.Logger
 
-	mu         sync.Mutex
-	dir        string
-	share      bool
-	maxActive  int
+	mu sync.Mutex
+	transferSettings
 	shareError string
 }
 
-// loadDownloadSettings reads the download settings, falling back to the
+// transferSettings are the settings kept in the database.
+type transferSettings struct {
+	dir           string
+	share         bool
+	maxActive     int
+	uploadLimit   int64
+	downloadLimit int64
+	uploadSlots   int
+}
+
+// intSetting reads a stored number, keeping def if it's unset or invalid.
+func intSetting(ctx context.Context, db *store.Store, key string, def int64) (int64, error) {
+	v, ok, err := db.Setting(ctx, key)
+	if err != nil || !ok {
+		return def, err
+	}
+	if n, perr := strconv.ParseInt(v, 10, 64); perr == nil && n >= 0 {
+		return n, nil
+	}
+	return def, nil
+}
+
+// loadDownloadSettings reads the transfer settings, falling back to the
 // config file and then the defaults.
-func loadDownloadSettings(ctx context.Context, db *store.Store, cfg config.TransfersConfig) (dir string, share bool, maxActive int, err error) {
+func loadDownloadSettings(ctx context.Context, db *store.Store, cfg config.TransfersConfig) (transferSettings, error) {
+	var out transferSettings
+	dir, share, maxActive, err := loadDownloadDir(ctx, db, cfg)
+	if err != nil {
+		return out, err
+	}
+	out.dir, out.share, out.maxActive = dir, share, maxActive
+	if out.uploadLimit, err = intSetting(ctx, db, settingUploadLimit, 0); err != nil {
+		return out, err
+	}
+	if out.downloadLimit, err = intSetting(ctx, db, settingDownloadLimit, 0); err != nil {
+		return out, err
+	}
+	slots, err := intSetting(ctx, db, settingUploadSlots, transfer.DefaultUploadSlots)
+	if err != nil {
+		return out, err
+	}
+	out.uploadSlots = int(max(slots, 1))
+	return out, nil
+}
+
+func loadDownloadDir(ctx context.Context, db *store.Store, cfg config.TransfersConfig) (dir string, share bool, maxActive int, err error) {
 	v, ok, err := db.Setting(ctx, settingDownloadDir)
 	if err != nil {
 		return
@@ -108,6 +157,8 @@ func (d *downloads) register(srv *control.Server) {
 	srv.Register("downloads.move", d.move)
 	srv.Register("downloads.getSettings", d.getSettings)
 	srv.Register("downloads.setSettings", d.setSettings)
+	srv.Register("downloads.detail", d.detail)
+	srv.Register("friends.setLimits", d.setFriendLimits)
 	srv.Register("uploads.list", func(context.Context, *control.Session, json.RawMessage) (any, error) {
 		return d.uploads(), nil
 	})
@@ -154,7 +205,8 @@ func (d *downloads) ensureShare(ctx context.Context, applyVisibility bool) {
 
 func (d *downloads) settings() api.DownloadSettings {
 	d.mu.Lock()
-	out := api.DownloadSettings{Dir: d.dir, ShareDownloads: d.share, MaxActive: d.maxActive, ShareError: d.shareError}
+	out := api.DownloadSettings{Dir: d.dir, ShareDownloads: d.share, MaxActive: d.maxActive, ShareError: d.shareError,
+		UploadLimit: d.uploadLimit, DownloadLimit: d.downloadLimit, UploadSlots: d.uploadSlots}
 	d.mu.Unlock()
 	if sh, ok := d.sh.containing(out.Dir); ok {
 		out.ShareID, out.SharePath = sh.ID, sh.Path
@@ -185,6 +237,12 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 	if req.MaxActive != nil && (*req.MaxActive < 1 || *req.MaxActive > 100) {
 		return nil, control.InvalidParams("maxActive must be between 1 and 100")
 	}
+	if req.UploadSlots != nil && (*req.UploadSlots < 1 || *req.UploadSlots > 256) {
+		return nil, control.InvalidParams("uploadSlots must be between 1 and 256")
+	}
+	if (req.UploadLimit != nil && *req.UploadLimit < 0) || (req.DownloadLimit != nil && *req.DownloadLimit < 0) {
+		return nil, control.InvalidParams("speed limits can't be negative")
+	}
 	if req.Dir != nil {
 		if err := d.db.SetSetting(ctx, settingDownloadDir, dir); err != nil {
 			return nil, err
@@ -195,9 +253,18 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 			return nil, err
 		}
 	}
+	nums := map[string]*int64{settingUploadLimit: req.UploadLimit, settingDownloadLimit: req.DownloadLimit}
 	if req.MaxActive != nil {
-		if err := d.db.SetSetting(ctx, settingMaxActive, strconv.Itoa(*req.MaxActive)); err != nil {
-			return nil, err
+		nums[settingMaxActive] = new(int64(*req.MaxActive))
+	}
+	if req.UploadSlots != nil {
+		nums[settingUploadSlots] = new(int64(*req.UploadSlots))
+	}
+	for key, v := range nums {
+		if v != nil {
+			if err := d.db.SetSetting(ctx, key, strconv.FormatInt(*v, 10)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	d.mu.Lock()
@@ -210,9 +277,20 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 	if req.MaxActive != nil {
 		d.maxActive = *req.MaxActive
 	}
-	n := d.maxActive
+	if req.UploadLimit != nil {
+		d.uploadLimit = *req.UploadLimit
+	}
+	if req.DownloadLimit != nil {
+		d.downloadLimit = *req.DownloadLimit
+	}
+	if req.UploadSlots != nil {
+		d.uploadSlots = *req.UploadSlots
+	}
+	cur := d.transferSettings
 	d.mu.Unlock()
-	d.m.SetMaxActive(n)
+	d.m.SetMaxActive(cur.maxActive)
+	d.limits.SetOverall(cur.uploadLimit, cur.downloadLimit)
+	d.up.SetSlots(cur.uploadSlots)
 	if req.Dir != nil || req.ShareDownloads != nil {
 		d.ensureShare(ctx, true)
 	}
@@ -249,7 +327,7 @@ func toAPIDownload(in transfer.Info) api.Download {
 		RelDir: in.RelDir, Dir: in.Dir, Path: in.Path, Friend: in.Source.String(), State: in.State,
 		Status: in.Status, Error: in.Error, DoneBytes: in.DoneBytes, BytesPerSec: in.BytesPerSec,
 		EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec), Chunks: in.Chunks, ChunksDone: in.ChunksDone,
-		Position: in.Position, AddedAt: in.AddedAt.UTC(),
+		Sources: in.Sources, Position: in.Position, AddedAt: in.AddedAt.UTC(),
 	}
 	if !in.CompletedAt.IsZero() {
 		t := in.CompletedAt.UTC()
@@ -480,7 +558,7 @@ func (d *downloads) uploads() api.UploadsEvent {
 		out.Uploads = append(out.Uploads, api.Upload{
 			Friend: u.Peer.String(), Name: u.Name, Hash: hex.EncodeToString(u.RootHash[:]), Size: u.Size,
 			ShareID: u.ShareID, ShareName: shareNames[u.ShareID], Path: u.RelPath, Bytes: u.Bytes,
-			BytesPerSec: u.BytesPerSec, Active: u.Active, StartedAt: u.StartedAt.UTC(),
+			BytesPerSec: u.BytesPerSec, Active: u.Active, Partial: u.Partial, StartedAt: u.StartedAt.UTC(),
 			LastActiveAt: u.LastActive.UTC(),
 		})
 		out.BytesPerSec += u.BytesPerSec
@@ -488,7 +566,8 @@ func (d *downloads) uploads() api.UploadsEvent {
 	return out
 }
 
-// friendsChanged drops removed friends' uploads and re-checks sources.
+// friendsChanged drops removed friends' uploads, subscriptions and
+// limits, and re-checks sources.
 func (d *downloads) friendsChanged() {
 	friends := d.fr.friendIDs()
 	for _, u := range d.up.Uploads() {
@@ -496,7 +575,79 @@ func (d *downloads) friendsChanged() {
 			d.up.Forget(u.Peer)
 		}
 	}
+	d.m.Prune(friends)
 	d.m.Schedule()
+}
+
+// applyFriendLimits sets every friend's speed limits from their records.
+func (d *downloads) applyFriendLimits() {
+	for _, st := range d.fr.pm.Friends() {
+		d.limits.SetFriend(st.ID, st.UploadLimit, st.DownloadLimit)
+	}
+}
+
+func (d *downloads) setFriendLimits(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.FriendLimitsParams](p)
+	if err != nil {
+		return nil, err
+	}
+	id, err := resolve(req.ID, d.fr.friendIDs())
+	if err != nil {
+		return nil, err
+	}
+	st, ok := d.fr.pm.Friend(id)
+	if !ok {
+		return nil, &control.Error{Code: control.CodeNotFound, Message: "no such friend"}
+	}
+	up, down := st.UploadLimit, st.DownloadLimit
+	if req.UploadLimit != nil {
+		up = *req.UploadLimit
+	}
+	if req.DownloadLimit != nil {
+		down = *req.DownloadLimit
+	}
+	if up < 0 || down < 0 {
+		return nil, control.InvalidParams("speed limits can't be negative")
+	}
+	if err := d.fr.pm.SetFriendLimits(ctx, id, up, down); err != nil {
+		return nil, peerError(err)
+	}
+	d.limits.SetFriend(id, up, down)
+	st, _ = d.fr.pm.Friend(id)
+	return d.fr.toAPI(st), nil
+}
+
+// partialVisible: friends may get chunks of a download going into a share
+// they can see (they'll see the finished file there too).
+func (d *downloads) partialVisible(p identity.PeerID, dir string) bool {
+	sh, ok := d.sh.containing(dir)
+	return ok && (sh.AllFriends || slices.Contains(sh.Friends, p))
+}
+
+func (d *downloads) detail(_ context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	req, err := decode[api.DownloadDetailParams](p)
+	if err != nil {
+		return nil, err
+	}
+	cells := req.Cells
+	if cells <= 0 {
+		cells = detailCells
+	}
+	det, ok := d.m.Detail(req.ID, min(cells, transfer.MaxCells))
+	if !ok {
+		return nil, &control.Error{Code: control.CodeNotFound, Message: transfer.ErrUnknown.Error()}
+	}
+	out := api.DownloadDetail{Download: toAPIDownload(det.Info), Sources: []api.DownloadSource{},
+		Map: base64.StdEncoding.EncodeToString(det.Map), Cells: len(det.Map), Peers: []string{}}
+	for _, s := range det.Sources {
+		out.Sources = append(out.Sources, api.DownloadSource{Friend: s.Peer.String(), State: s.State,
+			Complete: s.Complete, Available: s.Available, BytesPerSec: s.BytesPerSec, InFlight: s.InFlight,
+			Pipeline: s.Pipeline, Chunks: s.Chunks, Bytes: s.Bytes, Strikes: s.Strikes, Error: s.Error})
+	}
+	for _, p := range det.Peers {
+		out.Peers = append(out.Peers, p.String())
+	}
+	return out, nil
 }
 
 // progressLoop sends download.progress and upload.progress while transfers
@@ -517,9 +668,13 @@ func (d *downloads) progressLoop(ctx context.Context) {
 				if in.State != transfer.StateActive {
 					continue
 				}
-				ev.Downloads = append(ev.Downloads, api.DownloadProgress{ID: in.ID, Status: in.Status,
-					DoneBytes: in.DoneBytes, ChunksDone: in.ChunksDone, BytesPerSec: in.BytesPerSec,
-					EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec)})
+				pr := api.DownloadProgress{ID: in.ID, Status: in.Status, DoneBytes: in.DoneBytes,
+					ChunksDone: in.ChunksDone, BytesPerSec: in.BytesPerSec,
+					EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec), Sources: in.Sources}
+				if in.Current != (identity.PeerID{}) {
+					pr.Current = in.Current.String()
+				}
+				ev.Downloads = append(ev.Downloads, pr)
 				ev.BytesPerSec += in.BytesPerSec
 			}
 			if len(ev.Downloads) > 0 || downloading {

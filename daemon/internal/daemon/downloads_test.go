@@ -210,3 +210,66 @@ func TestDownloadsEndToEnd(t *testing.T) {
 		t.Fatalf("missing folder: %v", err)
 	}
 }
+
+// TestSwarmEndToEnd: Bob downloads a file both Alice and Carol have, from
+// both at once (their uploads capped so it takes a moment), and the detail
+// shows both sources and a chunk map. Speed limit settings round-trip.
+func TestSwarmEndToEnd(t *testing.T) {
+	alice, bob, carol := startDaemon(t, ""), startDaemon(t, ""), startDaemon(t, "")
+	data := randomBytes(12*1024*1024, 3)
+	for _, c := range []*control.Client{alice, carol} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{"big.bin": string(data)})
+		sh := call[api.Share](t, c, "shares.add", api.ShareAddParams{Path: dir, Name: "Films"})
+		eventually(t, "indexed", func() bool { s, _ := shareByID(t, c, sh.ID); return s.Files == 1 })
+		limit, slots := int64(3<<20), 4
+		st := call[api.DownloadSettings](t, c, "downloads.setSettings",
+			api.DownloadSettingsParams{UploadLimit: &limit, UploadSlots: &slots})
+		if st.UploadLimit != limit || st.UploadSlots != slots || st.DownloadLimit != 0 {
+			t.Fatalf("settings %+v", st)
+		}
+	}
+	aID, _ := befriend(t, alice, bob)
+	cID, _ := befriend(t, carol, bob)
+	for _, id := range []string{aID.ID, cID.ID} {
+		eventually(t, "Bob has the list", func() bool {
+			f, _ := friendState(t, bob, id)
+			return f.ListState == "synced" && f.SharedFiles == 1
+		})
+	}
+
+	// Per-friend limits are kept with the friend.
+	down := int64(64 << 20)
+	f := call[api.Friend](t, bob, "friends.setLimits", api.FriendLimitsParams{ID: aID.ID, DownloadLimit: &down})
+	if f.DownloadLimit != down || f.UploadLimit != 0 {
+		t.Fatalf("limits %+v", f)
+	}
+	if f, _ := friendState(t, bob, aID.ID); f.DownloadLimit != down {
+		t.Fatalf("friends.list: %+v", f)
+	}
+
+	sid := browse(t, bob, aID.ID, 0, "").Folders[0].ShareID
+	bf := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin")
+	d := call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.ID, Hash: bf.Hash,
+		Size: bf.Size, Name: bf.Name})
+	var det api.DownloadDetail
+	eventually(t, "two sources", func() bool {
+		det = call[api.DownloadDetail](t, bob, "downloads.detail", api.DownloadDetailParams{ID: d.ID, Cells: 6})
+		return det.Download.Sources == 2 || det.Download.State == api.DownloadCompleted
+	})
+	if det.Download.State != api.DownloadCompleted {
+		if len(det.Sources) != 2 || det.Cells != 6 || len(det.Map) != 8 { // 6 bytes of base64
+			t.Fatalf("detail %+v", det)
+		}
+	}
+	d = waitDownload(t, bob, d.ID, api.DownloadCompleted)
+	sameContent(t, d.Path, data)
+	for _, c := range []*control.Client{alice, carol} {
+		if ups := call[api.UploadsEvent](t, c, "uploads.list", nil); len(ups.Uploads) != 1 || ups.Uploads[0].Bytes == 0 {
+			t.Fatalf("uploads %+v", ups)
+		}
+	}
+	if err := bob.Call(ctxT(t), "downloads.detail", api.DownloadDetailParams{ID: 999}, nil); err == nil {
+		t.Fatal("detail of an unknown download")
+	}
+}

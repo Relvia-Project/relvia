@@ -149,8 +149,8 @@ func (m *Manager) unsubscribeLocked(p identity.PeerID, k ContentKey) {
 	}
 }
 
-// PeerGone forgets a friend that disconnected or was removed: their
-// subscriptions and what they said they have.
+// PeerGone forgets a friend that disconnected: their subscriptions and
+// what they said they have.
 func (m *Manager) PeerGone(p identity.PeerID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -161,7 +161,31 @@ func (m *Manager) PeerGone(p identity.PeerID) {
 	for _, j := range m.jobs {
 		delete(j.avail, p)
 	}
-	m.opts.Limits.Forget(p)
+}
+
+// Prune forgets friends that were removed.
+func (m *Manager) Prune(friends []identity.PeerID) {
+	m.mu.Lock()
+	var gone []identity.PeerID
+	for p := range m.subCount {
+		if !slices.Contains(friends, p) {
+			gone = append(gone, p)
+		}
+	}
+	for _, j := range m.jobs {
+		for p := range j.avail {
+			if !slices.Contains(friends, p) && !slices.Contains(gone, p) {
+				gone = append(gone, p)
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range gone {
+		m.PeerGone(p)
+		if m.opts.Limits != nil {
+			m.opts.Limits.Forget(p)
+		}
+	}
 }
 
 // partialJob finds an unfinished download of some content with chunks the

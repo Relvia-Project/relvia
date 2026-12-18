@@ -25,6 +25,9 @@ type Friend struct {
 	AddedAt    time.Time
 	LastSeenAt time.Time // zero if never connected
 	LastAddr   string    // address of the last connection
+	// Speed limits for this friend, bytes per second (0: none).
+	UploadLimit   int64
+	DownloadLimit int64
 }
 
 // FriendRequest is an unknown peer that connected and asked to be added.
@@ -94,14 +97,16 @@ func (s *Store) AddFriend(ctx context.Context, f Friend) error {
 	})
 }
 
-const friendCols = `peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr`
+const friendCols = `peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr,
+	upload_limit, download_limit`
 
 func scanFriend(sc interface{ Scan(...any) error }) (Friend, error) {
 	var f Friend
 	var id []byte
 	var addrs string
 	var added, seen int64
-	if err := sc.Scan(&id, &f.PublicKey, &f.Name, &f.Nickname, &addrs, &added, &seen, &f.LastAddr); err != nil {
+	if err := sc.Scan(&id, &f.PublicKey, &f.Name, &f.Nickname, &addrs, &added, &seen, &f.LastAddr,
+		&f.UploadLimit, &f.DownloadLimit); err != nil {
 		return f, err
 	}
 	f.ID = peerID(id)
@@ -145,6 +150,12 @@ func (s *Store) DeleteFriend(ctx context.Context, id identity.PeerID) error {
 // SetFriendNickname sets our local name for a friend ("" clears it).
 func (s *Store) SetFriendNickname(ctx context.Context, id identity.PeerID, nickname string) error {
 	return s.expectOne(s.db.ExecContext(ctx, `UPDATE friends SET nickname = ? WHERE peer_id = ?`, nickname, id[:]))
+}
+
+// SetFriendLimits sets a friend's speed limits (0: none).
+func (s *Store) SetFriendLimits(ctx context.Context, id identity.PeerID, upload, download int64) error {
+	return s.expectOne(s.db.ExecContext(ctx,
+		`UPDATE friends SET upload_limit = ?, download_limit = ? WHERE peer_id = ?`, upload, download, id[:]))
 }
 
 // UpdateFriendProfile records what a friend told us about themselves.

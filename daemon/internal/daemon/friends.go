@@ -142,6 +142,9 @@ func toAPIFriend(st peer.FriendStatus) api.Friend {
 		AddedAt:     st.AddedAt,
 		RequestSent: st.RequestSent,
 		LastError:   st.LastError,
+
+		UploadLimit:   st.UploadLimit,
+		DownloadLimit: st.DownloadLimit,
 	}
 	if out.Addresses == nil {
 		out.Addresses = []string{}

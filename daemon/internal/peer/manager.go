@@ -606,6 +606,25 @@ func (m *Manager) RenameFriend(ctx context.Context, id identity.PeerID, nickname
 	return nil
 }
 
+// SetFriendLimits sets a friend's speed limits, bytes per second (0:
+// none). Applying them is up to the caller.
+func (m *Manager) SetFriendLimits(ctx context.Context, id identity.PeerID, upload, download int64) error {
+	m.mu.Lock()
+	f, ok := m.friends[id]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	if err := m.opts.Store.SetFriendLimits(ctx, id, upload, download); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	f.rec.UploadLimit, f.rec.DownloadLimit = upload, download
+	m.mu.Unlock()
+	m.emit(Event{Kind: FriendChanged, ID: id})
+	return nil
+}
+
 // Block puts a friend or requester on the deny list: they are removed and
 // their future requests are silently dropped.
 func (m *Manager) Block(ctx context.Context, id identity.PeerID) error {

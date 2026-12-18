@@ -82,6 +82,9 @@ func (l *Limits) SetFriend(p identity.PeerID, up, down Limit) {
 
 // Forget drops a removed friend's limits.
 func (l *Limits) Forget(p identity.PeerID) {
+	if l == nil {
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.friends, p)

@@ -167,6 +167,10 @@ var migrations = []string{
 	);
 	CREATE INDEX downloads_content ON downloads (root_hash, size);
 	CREATE INDEX remote_files_content ON remote_files (root_hash, size);`,
+
+	// 8: per-friend speed limits (bytes per second, 0 for none).
+	`ALTER TABLE friends ADD COLUMN upload_limit INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE friends ADD COLUMN download_limit INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
