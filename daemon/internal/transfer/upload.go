@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package transfer
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/quic-go/quic-go"
+	"github.com/zeebo/blake3"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/slop/daemon/proto"
+)
+
+const (
+	// uploadSlots bounds chunk requests served at once (all friends).
+	uploadSlots = 32
+	// openFiles is how many files are kept open between requests, for at
+	// most openIdle without a request.
+	openFiles = 16
+	openIdle  = 30 * time.Second
+	// uploadIdle is how long after its last request an upload counts as
+	// finished; finished uploads are listed for uploadKeep.
+	uploadIdle = 15 * time.Second
+	uploadKeep = 10 * time.Minute
+)
+
+// UploaderOptions configure an Uploader.
+type UploaderOptions struct {
+	Log   *slog.Logger
+	Store *store.Store
+	// Shares returns our shares with their visibility.
+	Shares func() []store.Share
+	// Friends returns the current friends.
+	Friends func() []identity.PeerID
+	// Stale is called for an indexed file that changed on disk, so it gets
+	// indexed again.
+	Stale func(shareID int64, relPath string)
+}
+
+// Upload is one file a friend is downloading (or recently downloaded) from
+// us.
+type Upload struct {
+	Peer        identity.PeerID
+	RootHash    [32]byte
+	Size        int64
+	Name        string
+	ShareID     int64
+	RelPath     string
+	Bytes       int64 // sent in this upload
+	Chunks      int64
+	StartedAt   time.Time
+	LastActive  time.Time
+	BytesPerSec float64
+	Active      bool
+}
+
+type uploadKey struct {
+	peer identity.PeerID
+	hash [32]byte
+	size int64
+}
+
+// Uploader serves hash-list and chunk requests from our own index.
+type Uploader struct {
+	opts  UploaderOptions
+	log   *slog.Logger
+	ctx   context.Context
+	slots chan struct{}
+	bufs  sync.Pool
+
+	mu      sync.Mutex
+	files   []*openFile // most recently used last
+	uploads map[uploadKey]*upload
+}
+
+type upload struct {
+	Upload
+	window     int64 // bytes since windowAt
+	windowAt   time.Time
+	lastSample time.Time
+}
+
+type openFile struct {
+	path string
+	stat store.FileStat
+	f    *os.File
+	refs int
+	used time.Time
+}
+
+// NewUploader creates an uploader; requests are refused once ctx ends.
+func NewUploader(ctx context.Context, opts UploaderOptions) *Uploader {
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
+	u := &Uploader{opts: opts, log: opts.Log, ctx: ctx, slots: make(chan struct{}, uploadSlots),
+		uploads: map[uploadKey]*upload{}}
+	u.bufs.New = func() any { b := make([]byte, index.ChunkSize); return &b }
+	return u
+}
+
+// HandleStream serves a stream a friend opened if it's a transfer request,
+// and reports whether it was.
+func (u *Uploader) HandleStream(p identity.PeerID, first *pb.Envelope, st *quic.Stream) bool {
+	switch m := first.Msg.(type) {
+	case *pb.Envelope_HashListRequest:
+		u.serveHashList(p, m.HashListRequest, st)
+	case *pb.Envelope_ChunkRequest:
+		u.serveChunk(p, m.ChunkRequest, st)
+	default:
+		return false
+	}
+	return true
+}
+
+func reply(st *quic.Stream, env *pb.Envelope) error {
+	st.SetWriteDeadline(time.Now().Add(ioTimeout))
+	return peer.WriteFrame(st, env)
+}
+
+func refuseHashes(st *quic.Stream, status pb.TransferStatus) {
+	reply(st, &pb.Envelope{Msg: &pb.Envelope_HashListReply{HashListReply: &pb.HashListReply{Status: status}}})
+	st.Close()
+	st.CancelRead(streamDone)
+}
+
+func refuseChunk(st *quic.Stream, status pb.TransferStatus) {
+	reply(st, &pb.Envelope{Msg: &pb.Envelope_ChunkReply{ChunkReply: &pb.ChunkReply{Status: status}}})
+	st.Close()
+	st.CancelRead(streamDone)
+}
+
+// found is a file of ours that a friend may download.
+type found struct {
+	share store.Share
+	file  store.IndexedFile
+	path  string
+}
+
+// lookup finds a current copy of some content that the friend can see.
+// status is NOT_FOUND if they can see none, UNAVAILABLE if every copy they
+// can see changed on disk (those are queued for indexing again).
+func (u *Uploader) lookup(p identity.PeerID, root []byte, size int64) (found, pb.TransferStatus) {
+	if len(root) != index.HashSize || size < 0 || !slices.Contains(u.opts.Friends(), p) {
+		return found{}, pb.TransferStatus_TRANSFER_NOT_FOUND
+	}
+	files, err := u.opts.Store.ContentFiles(u.ctx, root, size)
+	if err != nil || len(files) == 0 {
+		return found{}, pb.TransferStatus_TRANSFER_NOT_FOUND
+	}
+	shares := map[int64]store.Share{}
+	for _, sh := range u.opts.Shares() {
+		if sh.AllFriends || slices.Contains(sh.Friends, p) {
+			shares[sh.ID] = sh
+		}
+	}
+	status := pb.TransferStatus_TRANSFER_NOT_FOUND
+	for _, f := range files {
+		sh, ok := shares[f.ShareID]
+		if !ok {
+			continue
+		}
+		status = pb.TransferStatus_TRANSFER_UNAVAILABLE
+		abs := filepath.Join(sh.Path, filepath.FromSlash(f.RelPath))
+		info, err := os.Stat(abs)
+		if err != nil || !info.Mode().IsRegular() ||
+			index.StatOf(info) != (store.FileStat{Size: f.Size, MtimeNs: f.MtimeNs, FileID: f.FileID}) {
+			u.stale(sh.ID, f.RelPath)
+			continue
+		}
+		return found{share: sh, file: f, path: abs}, pb.TransferStatus_TRANSFER_OK
+	}
+	return found{}, status
+}
+
+func (u *Uploader) stale(shareID int64, relPath string) {
+	if u.opts.Stale != nil {
+		u.opts.Stale(shareID, relPath)
+	}
+}
+
+func (u *Uploader) serveHashList(p identity.PeerID, req *pb.HashListRequest, st *quic.Stream) {
+	f, status := u.lookup(p, req.RootHash, int64(req.Size))
+	if status != pb.TransferStatus_TRANSFER_OK {
+		refuseHashes(st, status)
+		return
+	}
+	if err := reply(st, &pb.Envelope{Msg: &pb.Envelope_HashListReply{HashListReply: &pb.HashListReply{
+		Status: pb.TransferStatus_TRANSFER_OK, ChunkSize: index.ChunkSize}}}); err != nil {
+		st.CancelWrite(streamFailed)
+		return
+	}
+	if _, err := (deadlineWriter{st}).Write(f.file.ChunkHashes); err != nil {
+		st.CancelWrite(streamFailed)
+		return
+	}
+	st.Close()
+	st.CancelRead(streamDone)
+}
+
+func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.Stream) {
+	size := int64(req.Size)
+	i := int64(req.Index)
+	if i >= index.ChunkCount(size) {
+		refuseChunk(st, pb.TransferStatus_TRANSFER_NOT_FOUND)
+		return
+	}
+	select {
+	case u.slots <- struct{}{}:
+		defer func() { <-u.slots }()
+	default:
+		refuseChunk(st, pb.TransferStatus_TRANSFER_BUSY)
+		return
+	}
+	f, status := u.lookup(p, req.RootHash, size)
+	if status != pb.TransferStatus_TRANSFER_OK {
+		refuseChunk(st, status)
+		return
+	}
+	bp := u.bufs.Get().(*[]byte)
+	defer u.bufs.Put(bp)
+	buf := (*bp)[:chunkLen(size, i)]
+	if err := u.readChunk(f, i, buf); err != nil {
+		// Changed under us (or unreadable): don't serve stale data.
+		u.log.Debug("chunk read failed", "path", f.path, "chunk", i, "err", err)
+		u.stale(f.share.ID, f.file.RelPath)
+		refuseChunk(st, pb.TransferStatus_TRANSFER_UNAVAILABLE)
+		return
+	}
+	if err := reply(st, &pb.Envelope{Msg: &pb.Envelope_ChunkReply{ChunkReply: &pb.ChunkReply{}}}); err != nil {
+		st.CancelWrite(streamFailed)
+		return
+	}
+	if _, err := (deadlineWriter{st}).Write(buf); err != nil {
+		st.CancelWrite(streamFailed)
+		return
+	}
+	st.Close()
+	st.CancelRead(streamDone)
+	u.record(p, f, int64(len(buf)))
+}
+
+// readChunk reads chunk i and checks it against the indexed hash, so a file
+// edited in place without its size or time changing isn't served.
+func (u *Uploader) readChunk(f found, i int64, buf []byte) error {
+	of, err := u.open(f)
+	if err != nil {
+		return err
+	}
+	defer u.release(of)
+	if _, err := of.f.ReadAt(buf, i*index.ChunkSize); err != nil && err != io.EOF {
+		return err
+	}
+	sum := blake3.Sum256(buf)
+	if string(sum[:]) != string(f.file.ChunkHashes[i*index.HashSize:(i+1)*index.HashSize]) {
+		return ErrBadData
+	}
+	return nil
+}
+
+// open returns a cached handle for the file, opening it if needed.
+func (u *Uploader) open(f found) (*openFile, error) {
+	stat := store.FileStat{Size: f.file.Size, MtimeNs: f.file.MtimeNs, FileID: f.file.FileID}
+	u.mu.Lock()
+	for i, of := range u.files {
+		if of.path == f.path && of.stat == stat {
+			of.refs++
+			of.used = time.Now()
+			u.files = append(append(u.files[:i:i], u.files[i+1:]...), of)
+			u.mu.Unlock()
+			return of, nil
+		}
+	}
+	u.mu.Unlock()
+	h, err := openShared(f.path)
+	if err != nil {
+		return nil, err
+	}
+	of := &openFile{path: f.path, stat: stat, f: h, refs: 1, used: time.Now()}
+	u.mu.Lock()
+	u.files = append(u.files, of)
+	u.closeIdleLocked(time.Now())
+	u.mu.Unlock()
+	return of, nil
+}
+
+// closeIdleLocked closes unused handles beyond the limit (least recently
+// used first) and those unused for a while.
+func (u *Uploader) closeIdleLocked(now time.Time) {
+	for i := 0; i < len(u.files); {
+		old := u.files[i]
+		if old.refs == 0 && (len(u.files) > openFiles || now.Sub(old.used) > openIdle) {
+			old.f.Close()
+			u.files = append(u.files[:i], u.files[i+1:]...)
+			continue
+		}
+		i++
+	}
+}
+
+func (u *Uploader) release(of *openFile) {
+	u.mu.Lock()
+	of.refs--
+	u.mu.Unlock()
+}
+
+// Close closes the cached file handles.
+func (u *Uploader) Close() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, of := range u.files {
+		of.f.Close()
+	}
+	u.files = nil
+}
+
+// record counts bytes sent for the uploads list.
+func (u *Uploader) record(p identity.PeerID, f found, n int64) {
+	var k uploadKey
+	k.peer, k.size = p, f.file.Size
+	copy(k.hash[:], f.file.RootHash)
+	now := time.Now()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	up := u.uploads[k]
+	if up == nil || now.Sub(up.LastActive) > uploadIdle {
+		up = &upload{Upload: Upload{Peer: p, RootHash: k.hash, Size: k.size, StartedAt: now}, windowAt: now}
+		u.uploads[k] = up
+	}
+	up.Name = path.Base(f.file.RelPath)
+	up.ShareID, up.RelPath = f.share.ID, f.file.RelPath
+	up.Bytes += n
+	up.Chunks++
+	up.LastActive = now
+	up.window += n
+	if d := now.Sub(up.windowAt); d >= time.Second {
+		rate := float64(up.window) / d.Seconds()
+		if up.BytesPerSec == 0 {
+			up.BytesPerSec = rate
+		} else {
+			up.BytesPerSec = 0.5*up.BytesPerSec + 0.5*rate
+		}
+		up.window, up.windowAt = 0, now
+	}
+}
+
+// Uploads lists current uploads and those that finished recently, newest
+// first.
+func (u *Uploader) Uploads() []Upload {
+	now := time.Now()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.closeIdleLocked(now)
+	out := make([]Upload, 0, len(u.uploads))
+	for k, up := range u.uploads {
+		idle := now.Sub(up.LastActive)
+		if idle > uploadKeep {
+			delete(u.uploads, k)
+			continue
+		}
+		v := up.Upload
+		v.Active = idle <= uploadIdle
+		if !v.Active {
+			v.BytesPerSec = 0
+		} else if d := now.Sub(up.windowAt); d > 3*time.Second {
+			// Nothing for a while: the rate decays towards what's arriving.
+			v.BytesPerSec = float64(up.window) / d.Seconds()
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
+	return out
+}
+
+// Forget drops a removed friend's uploads from the list.
+func (u *Uploader) Forget(p identity.PeerID) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for k := range u.uploads {
+		if k.peer == p {
+			delete(u.uploads, k)
+		}
+	}
+}
+
+// deadlineWriter gives each write ioTimeout.
+type deadlineWriter struct{ st *quic.Stream }
+
+func (w deadlineWriter) Write(b []byte) (int, error) {
+	w.st.SetWriteDeadline(time.Now().Add(ioTimeout))
+	return w.st.Write(b)
+}

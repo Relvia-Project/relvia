@@ -1,0 +1,1234 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package transfer
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/zeebo/blake3"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+)
+
+const (
+	// DefaultMaxActive is how many downloads run at once unless set.
+	DefaultMaxActive = 3
+	// pipeline is how many chunk requests one download keeps in flight.
+	pipeline = 8
+	// saveEvery is how often a running download's progress is saved.
+	saveEvery = 5 * time.Second
+	// scheduleEvery re-checks queued downloads for sources even without an
+	// event.
+	scheduleEvery = 10 * time.Second
+	// holdersTTL is how long the friends holding a file are cached.
+	holdersTTL = time.Minute
+	// maxStrikes bad chunks from one friend stop using them for a file.
+	maxStrikes = 3
+	// diskMargin is left free on the download volume.
+	diskMargin = 64 << 20
+	retryMin   = 2 * time.Second
+	retryMax   = time.Minute
+	// IncompleteDir holds part files, inside the download folder (or the
+	// chosen folder of a download elsewhere). Dot folders aren't indexed.
+	IncompleteDir = ".relvia-incomplete"
+)
+
+// States reported for downloads; store states plus "active".
+const (
+	StateQueued    = store.DownloadQueued
+	StateActive    = "active"
+	StatePaused    = store.DownloadPaused
+	StateCompleted = store.DownloadCompleted
+	StateFailed    = store.DownloadFailed
+)
+
+// Detail of a queued or active download.
+const (
+	StatusWaiting     = "waiting"     // queued, no friend with the file is online
+	StatusConnecting  = "connecting"  // fetching the chunk list
+	StatusChecking    = "checking"    // verifying an existing part file
+	StatusDownloading = "downloading" // receiving chunks
+	StatusFinishing   = "finishing"   // moving the file into place
+)
+
+// ManagerOptions configure a Manager.
+type ManagerOptions struct {
+	Log   *slog.Logger
+	Store *store.Store
+	Peers Peers
+	// Friends returns the current friends.
+	Friends func() []identity.PeerID
+	// MaxActive is how many downloads run at once (default 3).
+	MaxActive int
+	// Completed is called once a file is in place (to add it to our index
+	// without reading it again).
+	Completed func(path string, size int64, root, chunks []byte)
+	// Changed is called when downloads changed state (ids), or when the
+	// list itself changed: added, removed or reordered (list).
+	Changed func(ids []int64, list bool)
+}
+
+// Request is a file to download.
+type Request struct {
+	RootHash []byte
+	Size     int64
+	Name     string // as the friend names it
+	RelDir   string // within a folder download
+	Dir      string // absolute folder to put it in
+	PartDir  string // absolute folder to assemble it in
+	Source   identity.PeerID
+}
+
+// Info is a download as the API shows it.
+type Info struct {
+	store.Download
+	Status      string          // detail of queued and active downloads
+	Current     identity.PeerID // the friend it's coming from now (zero if none)
+	BytesPerSec float64
+	Chunks      int64
+	ChunksDone  int64
+}
+
+// Manager queues and runs downloads.
+type Manager struct {
+	opts   ManagerOptions
+	log    *slog.Logger
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	wake   chan struct{}
+	bufs   sync.Pool
+	moveMu sync.Mutex // picking final names
+
+	mu        sync.Mutex
+	jobs      map[int64]*job
+	order     []int64 // queue order
+	groups    map[int64]store.DownloadGroup
+	maxActive int
+}
+
+type job struct {
+	rec     store.Download
+	have    bitfield // nil until known
+	hashes  []byte   // loaded when running
+	status  string
+	current identity.PeerID
+	rate    float64
+	sampled int64 // DoneBytes at the last rate sample
+
+	cancel   context.CancelFunc // set while running
+	done     chan struct{}
+	stopped  bool // a pause, cancel or shutdown ended the run
+	removing bool // being cancelled: never start again
+
+	avoid     map[identity.PeerID]time.Time // friends not to use until
+	strikes   map[identity.PeerID]int
+	notBefore time.Time
+	backoff   time.Duration
+	holders   []identity.PeerID
+	holdersAt time.Time
+}
+
+func (j *job) running() bool { return j.cancel != nil }
+
+// NewManager creates a manager; call Start to load saved downloads.
+func NewManager(ctx context.Context, opts ManagerOptions) *Manager {
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
+	if opts.MaxActive <= 0 {
+		opts.MaxActive = DefaultMaxActive
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	m := &Manager{opts: opts, log: opts.Log, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1),
+		jobs: map[int64]*job{}, groups: map[int64]store.DownloadGroup{}, maxActive: opts.MaxActive}
+	m.bufs.New = func() any { b := make([]byte, index.ChunkSize); return &b }
+	return m
+}
+
+// Start loads saved downloads and starts the queue.
+func (m *Manager) Start() error {
+	dls, err := m.opts.Store.Downloads(m.ctx)
+	if err != nil {
+		return err
+	}
+	groups, err := m.opts.Store.DownloadGroups(m.ctx)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	for _, d := range dls {
+		j := &job{rec: d, avoid: map[identity.PeerID]time.Time{}, strikes: map[identity.PeerID]int{}}
+		if d.Have != nil {
+			j.have = bitfield(d.Have)
+		}
+		j.rec.Have = nil
+		j.sampled = d.DoneBytes
+		m.jobs[d.ID] = j
+		m.order = append(m.order, d.ID)
+	}
+	for _, g := range groups {
+		m.groups[g.ID] = g
+	}
+	m.mu.Unlock()
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.loop()
+	}()
+	m.Schedule()
+	return nil
+}
+
+// Stop ends running downloads, saving their progress.
+func (m *Manager) Stop() {
+	m.mu.Lock()
+	for _, j := range m.jobs {
+		if j.running() {
+			j.stopped = true
+		}
+	}
+	m.mu.Unlock()
+	m.cancel()
+	m.wg.Wait()
+}
+
+// Schedule re-checks the queue soon: call it when friends connect or their
+// lists change.
+func (m *Manager) Schedule() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+// ListsChanged forgets cached sources, since friends' lists changed.
+func (m *Manager) ListsChanged() {
+	m.mu.Lock()
+	for _, j := range m.jobs {
+		j.holdersAt = time.Time{}
+	}
+	m.mu.Unlock()
+	m.Schedule()
+}
+
+// SetMaxActive changes how many downloads run at once.
+func (m *Manager) SetMaxActive(n int) {
+	m.mu.Lock()
+	m.maxActive = max(n, 1)
+	m.mu.Unlock()
+	m.Schedule()
+}
+
+func (m *Manager) changed(ids []int64, list bool) {
+	if m.opts.Changed != nil && (len(ids) > 0 || list) {
+		m.opts.Changed(ids, list)
+	}
+}
+
+func (m *Manager) loop() {
+	t := time.NewTicker(scheduleEvery)
+	defer t.Stop()
+	rate := time.NewTicker(time.Second)
+	defer rate.Stop()
+	last := time.Now()
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-m.wake:
+			m.schedule()
+		case <-t.C:
+			m.schedule()
+		case now := <-rate.C:
+			m.sampleRates(now.Sub(last))
+			last = now
+		}
+	}
+}
+
+// sampleRates updates the download speeds.
+func (m *Manager) sampleRates(dt time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, j := range m.jobs {
+		if !j.running() {
+			j.rate, j.sampled = 0, j.rec.DoneBytes
+			continue
+		}
+		r := float64(j.rec.DoneBytes-j.sampled) / dt.Seconds()
+		j.sampled = j.rec.DoneBytes
+		if j.rate == 0 {
+			j.rate = r
+		} else {
+			j.rate = 0.6*j.rate + 0.4*r
+		}
+	}
+}
+
+// --- Adding and listing ----------------------------------------------------
+
+// Add queues downloads, as a folder download if group is non-nil. It
+// returns the new downloads.
+func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Request) ([]store.Download, error) {
+	if len(reqs) == 0 {
+		return nil, nil
+	}
+	now := time.Now()
+	dls := make([]store.Download, len(reqs))
+	m.mu.Lock()
+	taken := map[string]bool{}
+	for _, j := range m.jobs {
+		if j.rec.State != StateCompleted {
+			taken[j.rec.PartPath] = true
+		}
+	}
+	m.mu.Unlock()
+	for i, r := range reqs {
+		if len(r.RootHash) != index.HashSize || r.Size < 0 {
+			return nil, errors.New("invalid file hash or size")
+		}
+		// Part files are named by content, so a download cancelled with
+		// its part file kept picks up where it left off when added again.
+		base := hex.EncodeToString(r.RootHash)
+		part := filepath.Join(r.PartDir, base+".part")
+		for n := 2; taken[part]; n++ {
+			part = filepath.Join(r.PartDir, base+"-"+strconv.Itoa(n)+".part")
+		}
+		taken[part] = true
+		dls[i] = store.Download{RootHash: r.RootHash, Size: r.Size, Name: r.Name, RelDir: r.RelDir, Dir: r.Dir,
+			PartPath: part, Source: r.Source, State: StateQueued, AddedAt: now}
+	}
+	if err := m.opts.Store.AddDownloads(ctx, group, dls); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if group != nil {
+		m.groups[group.ID] = *group
+	}
+	for _, d := range dls {
+		m.jobs[d.ID] = &job{rec: d, avoid: map[identity.PeerID]time.Time{}, strikes: map[identity.PeerID]int{}}
+		m.order = append(m.order, d.ID)
+	}
+	m.mu.Unlock()
+	m.changed(nil, true)
+	m.Schedule()
+	return dls, nil
+}
+
+func (m *Manager) infoLocked(j *job) Info {
+	in := Info{Download: j.rec, Status: j.status, Current: j.current, BytesPerSec: j.rate,
+		Chunks: index.ChunkCount(j.rec.Size)}
+	in.Have = nil
+	switch {
+	case j.rec.State == StateCompleted:
+		in.ChunksDone = in.Chunks
+	case j.have != nil:
+		in.ChunksDone = int64(j.have.count())
+	}
+	if j.running() && j.rec.State == StateQueued {
+		in.State = StateActive
+	}
+	if !j.running() {
+		in.Current = identity.PeerID{}
+		in.BytesPerSec = 0
+	}
+	return in
+}
+
+// List returns every download in queue order.
+func (m *Manager) List() []Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Info, 0, len(m.order))
+	for _, id := range m.order {
+		out = append(out, m.infoLocked(m.jobs[id]))
+	}
+	return out
+}
+
+// Get returns one download.
+func (m *Manager) Get(id int64) (Info, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.jobs[id]
+	if !ok {
+		return Info{}, false
+	}
+	return m.infoLocked(j), true
+}
+
+// Groups returns the folder downloads.
+func (m *Manager) Groups() map[int64]store.DownloadGroup {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[int64]store.DownloadGroup, len(m.groups))
+	for k, v := range m.groups {
+		out[k] = v
+	}
+	return out
+}
+
+// GroupMembers returns the downloads of folder downloads.
+func (m *Manager) GroupMembers(groups []int64) []int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []int64
+	for _, id := range m.order {
+		if slices.Contains(groups, m.jobs[id].rec.GroupID) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ContentKey identifies content.
+type ContentKey = store.ContentKey
+
+// Unfinished finds downloads not completed yet for some contents: so
+// files being downloaded can be marked in listings.
+func (m *Manager) Unfinished(keys []ContentKey) map[ContentKey]Info {
+	want := make(map[ContentKey]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[ContentKey]Info{}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range m.order {
+		j := m.jobs[id]
+		if j.rec.State == StateCompleted {
+			continue
+		}
+		var k ContentKey
+		copy(k.Hash[:], j.rec.RootHash)
+		k.Size = j.rec.Size
+		if _, seen := out[k]; want[k] && !seen {
+			out[k] = m.infoLocked(j)
+		}
+	}
+	return out
+}
+
+// --- Control ---------------------------------------------------------------
+
+// ErrUnknown is returned for an ID that isn't a download.
+var ErrUnknown = errors.New("no such download")
+
+// stopLocked ends a running download and returns a channel closed once it
+// has stopped (nil if it wasn't running).
+func (m *Manager) stopLocked(j *job) chan struct{} {
+	if !j.running() {
+		return nil
+	}
+	j.stopped = true
+	j.cancel()
+	return j.done
+}
+
+func wait(chans []chan struct{}) {
+	for _, c := range chans {
+		if c != nil {
+			<-c
+		}
+	}
+}
+
+func (m *Manager) setStateLocked(j *job, state, msg string) {
+	j.rec.State, j.rec.Error = state, msg
+	if err := m.opts.Store.SetDownloadState(context.WithoutCancel(m.ctx), j.rec.ID, state, msg); err != nil {
+		m.log.Warn("save download state", "id", j.rec.ID, "err", err)
+	}
+}
+
+// Pause stops downloads (queued or running) until resumed.
+func (m *Manager) Pause(ids []int64) error {
+	var waits []chan struct{}
+	var changed []int64
+	m.mu.Lock()
+	for _, id := range ids {
+		j, ok := m.jobs[id]
+		if !ok {
+			m.mu.Unlock()
+			return ErrUnknown
+		}
+		if j.rec.State != StateQueued {
+			continue
+		}
+		m.setStateLocked(j, StatePaused, "")
+		j.status = ""
+		waits = append(waits, m.stopLocked(j))
+		changed = append(changed, id)
+	}
+	m.mu.Unlock()
+	wait(waits)
+	m.changed(changed, false)
+	m.Schedule()
+	return nil
+}
+
+// Resume queues paused (or failed) downloads again.
+func (m *Manager) Resume(ids []int64) error {
+	var changed []int64
+	m.mu.Lock()
+	for _, id := range ids {
+		j, ok := m.jobs[id]
+		if !ok {
+			m.mu.Unlock()
+			return ErrUnknown
+		}
+		if j.rec.State != StatePaused && j.rec.State != StateFailed {
+			continue
+		}
+		m.setStateLocked(j, StateQueued, "")
+		j.notBefore, j.backoff = time.Time{}, 0
+		clear(j.avoid)
+		clear(j.strikes)
+		changed = append(changed, id)
+	}
+	m.mu.Unlock()
+	m.changed(changed, false)
+	m.Schedule()
+	return nil
+}
+
+// Cancel removes downloads from the list. Unfinished ones are stopped and
+// their part files deleted, unless keepPartial; completed files are never
+// touched.
+func (m *Manager) Cancel(ids []int64, keepPartial bool) error {
+	var waits []chan struct{}
+	var gone []*job
+	m.mu.Lock()
+	for _, id := range ids {
+		j, ok := m.jobs[id]
+		if !ok {
+			m.mu.Unlock()
+			return ErrUnknown
+		}
+		j.removing = true
+		waits = append(waits, m.stopLocked(j))
+		gone = append(gone, j)
+	}
+	m.mu.Unlock()
+	wait(waits)
+	if err := m.remove(gone, keepPartial); err != nil {
+		return err
+	}
+	m.Schedule()
+	return nil
+}
+
+// Clear removes completed (and failed) downloads from the list.
+func (m *Manager) Clear() error {
+	var gone []*job
+	m.mu.Lock()
+	for _, id := range m.order {
+		if j := m.jobs[id]; j.rec.State == StateCompleted || j.rec.State == StateFailed {
+			gone = append(gone, j)
+		}
+	}
+	m.mu.Unlock()
+	return m.remove(gone, false)
+}
+
+func (m *Manager) remove(gone []*job, keepPartial bool) error {
+	if len(gone) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(gone))
+	for i, j := range gone {
+		ids[i] = j.rec.ID
+	}
+	if err := m.opts.Store.DeleteDownloads(context.WithoutCancel(m.ctx), ids); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	for _, j := range gone {
+		delete(m.jobs, j.rec.ID)
+	}
+	m.order = slices.DeleteFunc(m.order, func(id int64) bool { return m.jobs[id] == nil })
+	used := map[int64]bool{}
+	for _, j := range m.jobs {
+		used[j.rec.GroupID] = true
+	}
+	for g := range m.groups {
+		if !used[g] {
+			delete(m.groups, g)
+		}
+	}
+	m.mu.Unlock()
+	for _, j := range gone {
+		if j.rec.State == StateCompleted || keepPartial {
+			continue
+		}
+		if err := os.Remove(j.rec.PartPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			m.log.Warn("delete part file", "path", j.rec.PartPath, "err", err)
+		}
+		os.Remove(filepath.Dir(j.rec.PartPath)) // only if empty
+	}
+	m.changed(nil, true)
+	return nil
+}
+
+// Move positions in the queue.
+const (
+	MoveTop    = "top"
+	MoveUp     = "up"
+	MoveDown   = "down"
+	MoveBottom = "bottom"
+)
+
+// Move changes the queue position of downloads, keeping their order.
+func (m *Manager) Move(ids []int64, where string) error {
+	m.mu.Lock()
+	sel := map[int64]bool{}
+	for _, id := range ids {
+		if _, ok := m.jobs[id]; !ok {
+			m.mu.Unlock()
+			return ErrUnknown
+		}
+		sel[id] = true
+	}
+	order := slices.Clone(m.order)
+	switch where {
+	case MoveTop, MoveBottom:
+		var picked, rest []int64
+		for _, id := range order {
+			if sel[id] {
+				picked = append(picked, id)
+			} else {
+				rest = append(rest, id)
+			}
+		}
+		if where == MoveTop {
+			order = append(picked, rest...)
+		} else {
+			order = append(rest, picked...)
+		}
+	case MoveUp:
+		for i := 1; i < len(order); i++ {
+			if sel[order[i]] && !sel[order[i-1]] {
+				order[i], order[i-1] = order[i-1], order[i]
+			}
+		}
+	case MoveDown:
+		for i := len(order) - 2; i >= 0; i-- {
+			if sel[order[i]] && !sel[order[i+1]] {
+				order[i], order[i+1] = order[i+1], order[i]
+			}
+		}
+	default:
+		m.mu.Unlock()
+		return fmt.Errorf("unknown position %q", where)
+	}
+	m.order = order
+	for i, id := range order {
+		m.jobs[id].rec.Position = int64(i + 1)
+	}
+	m.mu.Unlock()
+	if err := m.opts.Store.SetDownloadPositions(context.WithoutCancel(m.ctx), order); err != nil {
+		return err
+	}
+	m.changed(nil, true)
+	m.Schedule()
+	return nil
+}
+
+// --- Scheduling ------------------------------------------------------------
+
+type candidate struct {
+	j       *job
+	holders []identity.PeerID
+	fresh   bool
+}
+
+// schedule starts queued downloads, in order, while there are free slots
+// and a friend with the file is online.
+func (m *Manager) schedule() {
+	if m.ctx.Err() != nil {
+		return
+	}
+	online := map[identity.PeerID]bool{}
+	for _, p := range m.opts.Peers.Online() {
+		if m.opts.Peers.HasFeature(p, Feature) {
+			online[p] = true
+		}
+	}
+	friends := m.opts.Friends()
+	now := time.Now()
+
+	m.mu.Lock()
+	running := 0
+	var queued []candidate
+	for _, id := range m.order {
+		j := m.jobs[id]
+		if j.running() {
+			running++
+		} else if j.rec.State == StateQueued {
+			queued = append(queued, candidate{j: j, holders: j.holders, fresh: now.Sub(j.holdersAt) < holdersTTL})
+		}
+	}
+	slots := m.maxActive - running
+	m.mu.Unlock()
+
+	var changed []int64
+	var nextWake time.Duration
+	for _, c := range queued {
+		status := StatusWaiting
+		if slots <= 0 {
+			status = ""
+		} else if wait := c.j.notBefore.Sub(now); wait > 0 {
+			// Retrying after a failure: keep its place but don't block
+			// the downloads behind it.
+			if nextWake == 0 || wait < nextWake {
+				nextWake = wait
+			}
+		} else {
+			if !c.fresh {
+				h, err := m.opts.Store.RemoteHolders(m.ctx, c.j.rec.RootHash, c.j.rec.Size)
+				if err != nil {
+					return
+				}
+				c.holders = h
+				m.mu.Lock()
+				c.j.holders, c.j.holdersAt = h, now
+				m.mu.Unlock()
+			}
+			if src, ok := m.pickSource(c.j, c.holders, online, friends, now); ok && m.start(c.j, src) {
+				slots--
+				changed = append(changed, c.j.rec.ID)
+				continue
+			}
+		}
+		m.mu.Lock()
+		if !c.j.running() && c.j.status != status && c.j.rec.State == StateQueued {
+			c.j.status = status
+			changed = append(changed, c.j.rec.ID)
+		}
+		m.mu.Unlock()
+	}
+	if nextWake > 0 {
+		time.AfterFunc(nextWake, m.Schedule)
+	}
+	m.changed(changed, false)
+}
+
+// pickSource chooses the friend to download from: the one it was added
+// from if possible, else another online friend with the file.
+func (m *Manager) pickSource(j *job, holders []identity.PeerID, online map[identity.PeerID]bool,
+	friends []identity.PeerID, now time.Time) (identity.PeerID, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	usable := func(p identity.PeerID) bool {
+		return online[p] && slices.Contains(friends, p) && !now.Before(j.avoid[p])
+	}
+	if usable(j.rec.Source) {
+		return j.rec.Source, true
+	}
+	var ok []identity.PeerID
+	for _, p := range holders {
+		if usable(p) {
+			ok = append(ok, p)
+		}
+	}
+	if len(ok) == 0 {
+		return identity.PeerID{}, false
+	}
+	return ok[rand.IntN(len(ok))], true
+}
+
+// start runs a queued download from a source; false if it's no longer
+// queued.
+func (m *Manager) start(j *job, src identity.PeerID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if j.running() || j.removing || j.rec.State != StateQueued || m.jobs[j.rec.ID] != j || m.ctx.Err() != nil {
+		return false
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	j.cancel, j.done, j.stopped = cancel, make(chan struct{}), false
+	j.current, j.status = src, StatusConnecting
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		err := m.run(ctx, j, src)
+		cancel()
+		m.ended(j, src, err)
+	}()
+	return true
+}
+
+// localError is a problem on our side (disk full, no permission): the
+// download is paused with the message rather than retried.
+type localError struct{ err error }
+
+func (e localError) Error() string { return e.err.Error() }
+func (e localError) Unwrap() error { return e.err }
+
+func localf(format string, a ...any) error { return localError{fmt.Errorf(format, a...)} }
+
+// errBadSource means a friend sent too many bad chunks.
+var errBadSource = errors.New("the friend sent damaged data repeatedly")
+
+// ended handles the end of a run.
+func (m *Manager) ended(j *job, src identity.PeerID, err error) {
+	m.mu.Lock()
+	j.cancel = nil
+	close(j.done)
+	j.current = identity.PeerID{}
+	stopped := j.stopped
+	if !stopped && err != nil && j.rec.State == StateQueued {
+		now := time.Now()
+		var local localError
+		name := src.Fingerprint()
+		switch {
+		case errors.As(err, &local):
+			m.log.Warn("download paused", "id", j.rec.ID, "name", j.rec.Name, "err", err)
+			m.setStateLocked(j, StatePaused, err.Error())
+			j.status = ""
+		case errors.Is(err, errBadSource), errors.Is(err, ErrBadData):
+			m.log.Warn("not using a source that sent damaged data", "id", j.rec.ID, "peer", name)
+			j.avoid[src] = now.Add(100 * 365 * 24 * time.Hour)
+			j.rec.Error = err.Error()
+			j.status = ""
+		case errors.Is(err, ErrNotFound):
+			j.avoid[src] = now.Add(5 * time.Minute)
+			j.rec.Error = err.Error()
+			j.status = ""
+		case errors.Is(err, ErrUnavailable):
+			j.avoid[src] = now.Add(time.Minute)
+			j.rec.Error = err.Error()
+			j.status = ""
+		default:
+			// Connection trouble: try again after a growing delay.
+			j.backoff = min(max(2*j.backoff, retryMin), retryMax)
+			j.notBefore = now.Add(j.backoff)
+			if !errors.Is(err, peer.ErrOffline) {
+				m.log.Info("download interrupted", "id", j.rec.ID, "peer", name, "err", err)
+				j.rec.Error = err.Error()
+			}
+			j.status = ""
+		}
+	}
+	id := j.rec.ID
+	m.mu.Unlock()
+	m.changed([]int64{id}, false)
+	m.Schedule()
+}
+
+// --- Running a download ----------------------------------------------------
+
+func (m *Manager) setStatus(j *job, status string) {
+	m.mu.Lock()
+	changed := j.status != status
+	j.status = status
+	id := j.rec.ID
+	m.mu.Unlock()
+	if changed {
+		m.changed([]int64{id}, false)
+	}
+}
+
+// retryBusy calls fn until it returns something other than ErrBusy.
+func retryBusy(ctx context.Context, fn func() error) error {
+	for {
+		err := fn()
+		if !errors.Is(err, ErrBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(500+rand.IntN(1000)) * time.Millisecond):
+		}
+	}
+}
+
+// run downloads a file from src until it's complete, fails or is stopped.
+func (m *Manager) run(ctx context.Context, j *job, src identity.PeerID) error {
+	m.mu.Lock()
+	rec := j.rec
+	m.mu.Unlock()
+	if rec.Size == 0 {
+		if string(index.RootHash(0, nil)) != string(rec.RootHash) {
+			return m.fail(j, "this empty file's hash is wrong")
+		}
+		return m.complete(j, nil)
+	}
+
+	hashes := j.hashes
+	if hashes == nil && rec.HasHashes {
+		h, err := m.opts.Store.DownloadHashes(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		hashes = h
+	}
+	if hashes == nil {
+		err := retryBusy(ctx, func() error {
+			var err error
+			hashes, err = fetchHashes(ctx, m.opts.Peers, src, rec.RootHash, rec.Size)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if err := m.opts.Store.SetDownloadHashes(ctx, rec.ID, hashes); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		j.rec.HasHashes = true
+		m.mu.Unlock()
+	}
+	j.hashes = hashes
+	n := index.ChunkCount(rec.Size)
+
+	if err := os.MkdirAll(filepath.Dir(rec.PartPath), 0o755); err != nil {
+		return localf("can't create the folder for incomplete downloads: %w", err)
+	}
+	f, err := os.OpenFile(rec.PartPath, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return localf("can't create the part file: %w", err)
+	}
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return localf("part file: %w", err)
+	}
+	m.mu.Lock()
+	have := j.have
+	m.mu.Unlock()
+	switch {
+	case have == nil && info.Size() > 0:
+		// A part file left by an earlier download of the same file: keep
+		// the chunks that check out.
+		m.setStatus(j, StatusChecking)
+		if have, err = m.adopt(ctx, f, rec.Size, hashes); err != nil {
+			return err
+		}
+	case have == nil || info.Size() == 0:
+		have = newBitfield(n) // no part file (any more): start over
+	}
+	done := int64(0)
+	for i := range n {
+		if have.has(i) {
+			done += int64(chunkLen(rec.Size, i))
+		}
+	}
+	m.mu.Lock()
+	j.have, j.rec.DoneBytes, j.sampled = have, done, done
+	m.mu.Unlock()
+
+	if need := rec.Size - done; need > 0 {
+		if free, err := freeSpace(filepath.Dir(rec.PartPath)); err == nil && free < need+diskMargin {
+			return localf("not enough disk space: %s needed, %s free", formatBytes(need), formatBytes(free))
+		}
+	}
+	if info.Size() != rec.Size {
+		makeSparse(f)
+		if err := f.Truncate(rec.Size); err != nil {
+			return localf("can't extend the part file: %w", err)
+		}
+	}
+
+	err = m.fetchAll(ctx, j, f, src, hashes)
+	if serr := m.save(j, f); serr != nil && err == nil {
+		err = serr
+	}
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		f = nil
+		return localf("closing the part file: %w", err)
+	}
+	f = nil
+	return m.complete(j, hashes)
+}
+
+// fail marks a download failed for good; it returns nil, so the run's end
+// changes nothing else.
+func (m *Manager) fail(j *job, msg string) error {
+	m.mu.Lock()
+	m.setStateLocked(j, StateFailed, msg)
+	j.status = ""
+	m.mu.Unlock()
+	return nil
+}
+
+// adopt checks an existing part file's chunks against the hashes.
+func (m *Manager) adopt(ctx context.Context, f *os.File, size int64, hashes []byte) (bitfield, error) {
+	n := index.ChunkCount(size)
+	have := newBitfield(n)
+	bp := m.bufs.Get().(*[]byte)
+	defer m.bufs.Put(bp)
+	for i := range n {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		buf := (*bp)[:chunkLen(size, i)]
+		k, err := f.ReadAt(buf, i*index.ChunkSize)
+		if k < len(buf) {
+			if err == nil || errors.Is(err, io.EOF) {
+				break // the file ends here
+			}
+			return nil, localf("reading the part file: %w", err)
+		}
+		if sum := blake3.Sum256(buf); string(sum[:]) == string(hashes[i*index.HashSize:(i+1)*index.HashSize]) {
+			have.set(i)
+		}
+	}
+	return have, nil
+}
+
+// save syncs the part file and stores the bitfield, so only chunks that are
+// on disk count after a crash.
+func (m *Manager) save(j *job, f *os.File) error {
+	if err := f.Sync(); err != nil {
+		return localf("writing the part file: %w", err)
+	}
+	m.mu.Lock()
+	have := slices.Clone(j.have)
+	done := j.rec.DoneBytes
+	id := j.rec.ID
+	m.mu.Unlock()
+	return m.opts.Store.SaveDownloadProgress(context.WithoutCancel(m.ctx), id, have, done)
+}
+
+// fetchAll requests the missing chunks from src, pipeline at a time.
+func (m *Manager) fetchAll(ctx context.Context, j *job, f *os.File, src identity.PeerID, hashes []byte) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	m.mu.Lock()
+	size := j.rec.Size
+	root := j.rec.RootHash
+	var missing []int64
+	for i := range index.ChunkCount(size) {
+		if !j.have.has(i) {
+			missing = append(missing, i)
+		}
+	}
+	m.mu.Unlock()
+	if len(missing) == 0 {
+		return nil
+	}
+
+	next := make(chan int64)
+	go func() {
+		defer close(next)
+		for _, i := range missing {
+			select {
+			case next <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for range min(pipeline, len(missing)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bp := m.bufs.Get().(*[]byte)
+			defer m.bufs.Put(bp)
+			for i := range next {
+				buf := (*bp)[:chunkLen(size, i)]
+				want := hashes[i*index.HashSize : (i+1)*index.HashSize]
+				err := retryBusy(ctx, func() error {
+					for {
+						err := fetchChunk(ctx, m.opts.Peers, src, root, size, i, buf, want)
+						if !errors.Is(err, ErrBadData) {
+							return err
+						}
+						m.mu.Lock()
+						j.strikes[src]++
+						bad := j.strikes[src] >= maxStrikes
+						m.mu.Unlock()
+						m.log.Info("damaged chunk", "id", j.rec.ID, "chunk", i, "peer", src.Fingerprint())
+						if bad {
+							return errBadSource
+						}
+					}
+				})
+				if err != nil {
+					cancel(err)
+					return
+				}
+				if _, err := f.WriteAt(buf, i*index.ChunkSize); err != nil {
+					cancel(localf("writing the part file: %w", err))
+					return
+				}
+				m.mu.Lock()
+				j.have.set(i)
+				j.rec.DoneBytes += int64(len(buf))
+				first := j.status != StatusDownloading
+				j.status = StatusDownloading
+				if first {
+					j.rec.Error, j.backoff = "", 0
+				}
+				id := j.rec.ID
+				m.mu.Unlock()
+				if first {
+					m.changed([]int64{id}, false)
+				}
+			}
+		}()
+	}
+	// Save progress now and then while the workers run.
+	finished := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(finished)
+	}()
+	t := time.NewTicker(saveEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-finished:
+			if err := context.Cause(ctx); err != nil {
+				return err
+			}
+			return nil
+		case <-t.C:
+			if err := m.save(j, f); err != nil {
+				cancel(err)
+			}
+		}
+	}
+}
+
+// complete moves a finished file into place (or creates it, when empty).
+func (m *Manager) complete(j *job, hashes []byte) error {
+	m.setStatus(j, StatusFinishing)
+	m.mu.Lock()
+	rec := j.rec
+	m.mu.Unlock()
+
+	m.moveMu.Lock()
+	dest, err := m.place(rec)
+	m.moveMu.Unlock()
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if err := m.opts.Store.CompleteDownload(context.WithoutCancel(m.ctx), rec.ID, dest, now); err != nil {
+		m.log.Warn("save completed download", "id", rec.ID, "err", err)
+	}
+	m.mu.Lock()
+	j.rec.State, j.rec.Path, j.rec.CompletedAt, j.rec.Error = StateCompleted, dest, now, ""
+	j.rec.DoneBytes, j.rec.HasHashes = rec.Size, false
+	j.have, j.hashes, j.status = nil, nil, ""
+	m.mu.Unlock()
+	m.log.Info("download complete", "id", rec.ID, "path", dest, "size", rec.Size)
+	if rec.Size > 0 {
+		os.Remove(filepath.Dir(rec.PartPath)) // only if empty
+	}
+	if m.opts.Completed != nil {
+		m.opts.Completed(dest, rec.Size, rec.RootHash, hashes)
+	}
+	return nil
+}
+
+// place moves the part file (or a new empty file) to a free name in the
+// target folder.
+func (m *Manager) place(rec store.Download) (string, error) {
+	if err := os.MkdirAll(rec.Dir, 0o755); err != nil {
+		return "", localf("can't create %s: %w", rec.Dir, err)
+	}
+	windows := runtime.GOOS == "windows"
+	dest, err := freePath(rec.Dir, SafeName(rec.Name, runtime.GOOS), windows)
+	if err != nil {
+		return "", localf("can't name the file in %s: %w", rec.Dir, err)
+	}
+	if rec.Size == 0 {
+		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return "", localf("can't create %s: %w", dest, err)
+		}
+		return dest, f.Close()
+	}
+	if err := os.Rename(rec.PartPath, dest); err != nil {
+		// Probably another volume: copy, then delete the part file.
+		if cerr := copyFile(rec.PartPath, dest); cerr != nil {
+			os.Remove(dest)
+			return "", localf("can't move the file to %s: %w", dest, cerr)
+		}
+		os.Remove(rec.PartPath)
+	}
+	return dest, nil
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func formatBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return strconv.FormatInt(n, 10) + " B"
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// --- Bitfield --------------------------------------------------------------
+
+// bitfield marks verified chunks, chunk i at bit i%8 of byte i/8.
+type bitfield []byte
+
+func newBitfield(n int64) bitfield { return make(bitfield, (n+7)/8) }
+
+func (b bitfield) has(i int64) bool { return int(i/8) < len(b) && b[i/8]&(1<<(i%8)) != 0 }
+func (b bitfield) set(i int64)      { b[i/8] |= 1 << (i % 8) }
+
+func (b bitfield) count() int {
+	n := 0
+	for _, x := range b {
+		for ; x != 0; x &= x - 1 {
+			n++
+		}
+	}
+	return n
+}

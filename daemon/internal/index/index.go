@@ -249,6 +249,10 @@ func (ix *Indexer) ignored(name string) bool {
 	return false
 }
 
+// StatOf is what the index records about a file to notice changes: size,
+// modification time and (on Unix) device and inode.
+func StatOf(info fs.FileInfo) store.FileStat { return statOf(info) }
+
 func statOf(info fs.FileInfo) store.FileStat {
 	return store.FileStat{Size: info.Size(), MtimeNs: info.ModTime().UnixNano(), FileID: fileID(info)}
 }
@@ -641,4 +645,32 @@ func (ix *Indexer) hashOne(ctx context.Context, h *hasher, sem chan struct{}, sh
 	}
 	ix.opts.Log.Debug("file keeps changing, skipped for now", "path", w.abs)
 	return store.IndexedFile{}, false
+}
+
+// AddFile records a file whose hashes we already know (a finished
+// download) without reading it. It does nothing, and returns false, if a
+// scan wouldn't index the file: an ignored or hidden name, or a folder on
+// the way that's ignored, hidden or a symlink.
+func (ix *Indexer) AddFile(ctx context.Context, sh store.Share, relPath string, root, chunks []byte) (bool, error) {
+	if ix.ignored(path.Base(relPath)) || !ix.indexable(sh.Path, store.ParentDir(relPath)) {
+		return false, nil
+	}
+	info, err := os.Lstat(filepath.Join(sh.Path, filepath.FromSlash(relPath)))
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || systemHidden(info) {
+		return false, nil
+	}
+	if chunks == nil {
+		chunks = []byte{} // an empty file
+	}
+	st := statOf(info)
+	rev, err := ix.opts.Store.PutFiles(ctx, []store.IndexedFile{{ShareID: sh.ID, RelPath: relPath, Size: st.Size,
+		MtimeNs: st.MtimeNs, FileID: st.FileID, RootHash: root, ChunkHashes: chunks}})
+	if err != nil {
+		return false, err
+	}
+	ix.publish(rev)
+	return true, nil
 }
