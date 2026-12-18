@@ -2,7 +2,7 @@
 
 // Package store is the daemon's SQLite database: settings changed at
 // runtime, paired controllers, friends, the file index, friends' file lists
-// and (in later phases) transfer state.
+// and downloads.
 package store
 
 import (
@@ -134,6 +134,39 @@ var migrations = []string{
 		root_hash BLOB NOT NULL,
 		PRIMARY KEY (peer_id, share_id, dir, name)
 	) WITHOUT ROWID;`,
+	// 7: downloads. A folder download is a group of downloads. dir is the
+	// absolute folder a file goes to, part_path where it is assembled;
+	// chunk_hashes is NULL until fetched and verified, have is the bitfield
+	// of verified chunks. remote_files gets a content index so sources can
+	// be found by hash.
+	`CREATE TABLE download_groups (
+		id       INTEGER PRIMARY KEY,
+		name     TEXT NOT NULL,
+		dir      TEXT NOT NULL,
+		added_at INTEGER NOT NULL
+	);
+	CREATE TABLE downloads (
+		id           INTEGER PRIMARY KEY,
+		group_id     INTEGER NOT NULL DEFAULT 0,
+		root_hash    BLOB NOT NULL,
+		size         INTEGER NOT NULL,
+		name         TEXT NOT NULL,
+		rel_dir      TEXT NOT NULL DEFAULT '',
+		dir          TEXT NOT NULL,
+		part_path    TEXT NOT NULL,
+		source       BLOB NOT NULL,
+		state        TEXT NOT NULL,
+		position     INTEGER NOT NULL,
+		chunk_hashes BLOB,
+		have         BLOB,
+		done_bytes   INTEGER NOT NULL DEFAULT 0,
+		path         TEXT NOT NULL DEFAULT '',
+		error        TEXT NOT NULL DEFAULT '',
+		added_at     INTEGER NOT NULL,
+		completed_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX downloads_content ON downloads (root_hash, size);
+	CREATE INDEX remote_files_content ON remote_files (root_hash, size);`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
