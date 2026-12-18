@@ -75,6 +75,7 @@ void ProfileStore::load()
         p.certPin = QByteArray::fromHex(s.value(u"certPin"_s).toByteArray());
         p.controllerId = s.value(u"controllerId"_s).toString();
         p.token = s.value(u"token"_s).toString();
+        p.mappings = pathMappingsFromJson(s.value(u"pathMappings"_s).toString());
         if (p.isValid())
             m_profiles.append(p);
     }
@@ -105,6 +106,7 @@ void ProfileStore::save()
             s.setValue(u"certPin"_s, p.certPin.toHex());
             s.setValue(u"controllerId"_s, p.controllerId);
             s.setValue(u"token"_s, p.token);
+            s.setValue(u"pathMappings"_s, pathMappingsToJson(p.mappings));
         }
     }
     s.endArray();

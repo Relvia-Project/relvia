@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "client/PathMapping.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QString>
@@ -27,6 +29,8 @@ struct ConnectionProfile
     QByteArray certPin; // SHA-256 of the daemon's certificate
     QString controllerId;
     QString token;
+    // Remote: where the daemon's folders are mounted here (§9a).
+    QList<PathMapping> mappings;
 
     bool isLocal() const { return kind == Kind::Local; }
     bool isValid() const;

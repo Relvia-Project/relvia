@@ -3,6 +3,8 @@
 
 #include <QDialog>
 
+#include <functional>
+
 class ProfileStore;
 class QPushButton;
 class QTreeWidget;
@@ -19,6 +21,8 @@ public:
 
     // The profile the user chose to connect to (empty if none).
     QString connectToId() const { return m_connectTo; }
+    // Enables the Path Mappings… button; called with the selected profile.
+    void setEditMappings(std::function<void(const QString &id)> fn);
 
 Q_SIGNALS:
     void profilesChanged();
@@ -37,6 +41,7 @@ private:
     QString m_currentId;
     bool m_localAvailable;
     QString m_connectTo;
+    std::function<void(const QString &)> m_editMappings;
 
     QTreeWidget *m_list;
     QPushButton *m_connect;
@@ -44,4 +49,5 @@ private:
     QPushButton *m_addLocal;
     QPushButton *m_rename;
     QPushButton *m_remove;
+    QPushButton *m_mappings;
 };

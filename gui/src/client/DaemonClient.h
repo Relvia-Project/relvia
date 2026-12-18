@@ -40,6 +40,12 @@ public:
     // Switches to another daemon (disconnects from the current one). Call
     // start() or reconnectNow() afterwards.
     void setProfile(const ConnectionProfile &profile);
+    // Updates the current profile's path mappings without reconnecting.
+    void setPathMappings(const QList<PathMapping> &mappings);
+    // Translates paths for this daemon: identity for the local profile,
+    // else the profile's mappings (case rules from the daemon's OS).
+    PathMapper pathMapper() const;
+    bool daemonIsWindows() const;
 
     // Local daemon binary to launch when nothing is listening on a local
     // profile. Empty means never launch one.
@@ -70,6 +76,7 @@ public:
 Q_SIGNALS:
     void stateChanged(DaemonClient::State state);
     void statusChanged();
+    void pathMappingsChanged();
 
 private:
     void attemptConnect();

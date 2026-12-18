@@ -39,6 +39,8 @@ add_library(relvia_client STATIC
     src/client/JsonRpcConnection.h
     src/client/Pairing.cpp
     src/client/Pairing.h
+    src/client/MappingTester.cpp
+    src/client/MappingTester.h
     src/client/PathMapping.cpp
     src/client/PathMapping.h
     src/client/RpcError.h
@@ -79,6 +81,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/MyCodeDialog.h
     src/views/PairDialog.cpp
     src/views/PairDialog.h
+    src/views/PathMappingsDialog.cpp
+    src/views/PathMappingsDialog.h
     src/views/PlaceholderPage.cpp
     src/views/PlaceholderPage.h
     src/views/RemoteFolderDialog.cpp

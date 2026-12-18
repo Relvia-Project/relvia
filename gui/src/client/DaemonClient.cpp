@@ -49,6 +49,26 @@ void DaemonClient::setProfile(const ConnectionProfile &profile)
     m_lastError.clear();
 }
 
+void DaemonClient::setPathMappings(const QList<PathMapping> &mappings)
+{
+    m_profile.mappings = mappings;
+    Q_EMIT pathMappingsChanged();
+}
+
+bool DaemonClient::daemonIsWindows() const
+{
+    if (!m_status.os.isEmpty())
+        return m_status.os == QLatin1String("windows");
+    return m_status.pathSeparator == QLatin1String("\\");
+}
+
+PathMapper DaemonClient::pathMapper() const
+{
+    if (m_profile.isLocal())
+        return PathMapper::identity();
+    return PathMapper(m_profile.mappings, daemonIsWindows());
+}
+
 void DaemonClient::start()
 {
     attemptConnect();

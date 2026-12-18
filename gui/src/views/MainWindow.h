@@ -40,6 +40,10 @@ private:
     void updateTitle();
     void addRemoteDaemon();
     void manageConnections();
+    // Opens the path mapping editor for a profile (default: the current
+    // one), optionally adding a rule suggested for daemonPath.
+    void editPathMappings(const QString &profileId = {}, const QString &suggestFor = {},
+                          QWidget *parent = nullptr);
     void pairAgain();
     void showSettings();
     void showFriendsPage();

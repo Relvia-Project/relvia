@@ -9,6 +9,7 @@
 #include "views/FriendsPage.h"
 #include "views/PairDialog.h"
 #include "views/SettingsDialog.h"
+#include "views/PathMappingsDialog.h"
 #include "views/PlaceholderPage.h"
 #include "views/SharesPage.h"
 #include "views/UiHelpers.h"
@@ -133,6 +134,10 @@ void MainWindow::createMenus()
     QAction *reconnect = file->addAction(tr("&Reconnect to Daemon"), m_client,
                                          &DaemonClient::reconnectNow);
     reconnect->setIcon(themeIcon(QIcon::ThemeIcon::ViewRefresh));
+    QAction *mappings = file->addAction(tr("Path &Mappings…"), this, [this] { editPathMappings(); });
+    mappings->setToolTip(tr("Where this daemon's folders are mounted on this computer"));
+    connect(file, &QMenu::aboutToShow, this,
+            [this, mappings] { mappings->setEnabled(!m_client->profile().isLocal()); });
     file->addSeparator();
     m_settingsAction = file->addAction(tr("&Settings…"), QKeySequence::Preferences, this,
                                        &MainWindow::showSettings);
@@ -368,8 +373,29 @@ void MainWindow::manageConnections()
 {
     ConnectionsDialog dlg(m_profiles, m_client->profile().id, localDaemonAvailable(), this);
     connect(&dlg, &ConnectionsDialog::profilesChanged, this, &MainWindow::updateTitle);
+    dlg.setEditMappings([this, &dlg](const QString &id) { editPathMappings(id, {}, &dlg); });
     if (dlg.exec() == QDialog::Accepted && !dlg.connectToId().isEmpty())
         connectToProfile(dlg.connectToId());
+}
+
+void MainWindow::editPathMappings(const QString &profileId, const QString &suggestFor,
+                                  QWidget *parent)
+{
+    const QString id = profileId.isEmpty() ? m_client->profile().id : profileId;
+    const ConnectionProfile *stored = m_profiles->find(id);
+    if (!stored || stored->isLocal())
+        return;
+    ConnectionProfile p = *stored;
+    PathMappingsDialog dlg(m_client, p, parent ? parent : this);
+    if (!suggestFor.isEmpty())
+        dlg.addSuggested(suggestFor);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    p.mappings = dlg.mappings();
+    m_profiles->upsert(p);
+    m_profiles->save();
+    if (m_client->profile().id == id)
+        m_client->setPathMappings(p.mappings);
 }
 
 void MainWindow::pairAgain()

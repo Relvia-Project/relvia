@@ -25,6 +25,7 @@ ConnectionsDialog::ConnectionsDialog(ProfileStore *store, const QString &current
     , m_addLocal(new QPushButton(tr("Add &This Computer"), this))
     , m_rename(new QPushButton(tr("Re&name…"), this))
     , m_remove(new QPushButton(tr("Re&move"), this))
+    , m_mappings(new QPushButton(tr("Path &Mappings…"), this))
 {
     setWindowTitle(tr("Manage Connections"));
 
@@ -51,6 +52,13 @@ ConnectionsDialog::ConnectionsDialog(ProfileStore *store, const QString &current
     side->addSpacing(12);
     side->addWidget(m_rename);
     side->addWidget(m_remove);
+    side->addWidget(m_mappings);
+    m_mappings->hide();
+    m_mappings->setToolTip(tr("Where this daemon's folders are mounted on this computer"));
+    connect(m_mappings, &QPushButton::clicked, this, [this] {
+        if (m_editMappings && !selectedId().isEmpty())
+            m_editMappings(selectedId());
+    });
     side->addStretch();
 
     auto *body = new QHBoxLayout;
@@ -111,6 +119,14 @@ void ConnectionsDialog::updateButtons()
                              ? tr("Connect to another daemon before removing this one.")
                              : QString());
     m_addLocal->setVisible(m_localAvailable && !m_store->hasLocal());
+    const ConnectionProfile *p = id.isEmpty() ? nullptr : m_store->find(id);
+    m_mappings->setEnabled(p && !p->isLocal());
+}
+
+void ConnectionsDialog::setEditMappings(std::function<void(const QString &)> fn)
+{
+    m_editMappings = std::move(fn);
+    m_mappings->setVisible(bool(m_editMappings));
 }
 
 void ConnectionsDialog::addRemote()
