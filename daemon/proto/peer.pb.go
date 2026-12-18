@@ -23,6 +23,127 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type ReachClass int32
+
+const (
+	ReachClass_REACH_UNKNOWN ReachClass = 0
+	// Not behind NAT: friends see our own address.
+	ReachClass_REACH_PUBLIC ReachClass = 1
+	// Behind NAT, with the port opened on the router by UPnP, NAT-PMP or PCP.
+	ReachClass_REACH_MAPPED ReachClass = 2
+	// Behind a NAT that keeps one external port per socket: a mutual friend
+	// can introduce us and both sides punch through.
+	ReachClass_REACH_NAT ReachClass = 3
+	// Behind a NAT that picks a new external port per destination; hole
+	// punching rarely works.
+	ReachClass_REACH_SYMMETRIC ReachClass = 4
+	// Behind carrier-grade (or double) NAT: the router's own external address
+	// isn't public, so neither port mapping nor forwarding helps.
+	ReachClass_REACH_CGNAT ReachClass = 5
+)
+
+// Enum value maps for ReachClass.
+var (
+	ReachClass_name = map[int32]string{
+		0: "REACH_UNKNOWN",
+		1: "REACH_PUBLIC",
+		2: "REACH_MAPPED",
+		3: "REACH_NAT",
+		4: "REACH_SYMMETRIC",
+		5: "REACH_CGNAT",
+	}
+	ReachClass_value = map[string]int32{
+		"REACH_UNKNOWN":   0,
+		"REACH_PUBLIC":    1,
+		"REACH_MAPPED":    2,
+		"REACH_NAT":       3,
+		"REACH_SYMMETRIC": 4,
+		"REACH_CGNAT":     5,
+	}
+)
+
+func (x ReachClass) Enum() *ReachClass {
+	p := new(ReachClass)
+	*p = x
+	return p
+}
+
+func (x ReachClass) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReachClass) Descriptor() protoreflect.EnumDescriptor {
+	return file_peer_proto_enumTypes[0].Descriptor()
+}
+
+func (ReachClass) Type() protoreflect.EnumType {
+	return &file_peer_proto_enumTypes[0]
+}
+
+func (x ReachClass) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReachClass.Descriptor instead.
+func (ReachClass) EnumDescriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{0}
+}
+
+type PortStatus int32
+
+const (
+	PortStatus_PORT_UNKNOWN PortStatus = 0
+	// A friend reached us on a fresh connection, without a mapping.
+	PortStatus_PORT_OPEN PortStatus = 1
+	// Opened on the router by UPnP, NAT-PMP or PCP.
+	PortStatus_PORT_MAPPED PortStatus = 2
+	// Friends' fresh connections don't get through.
+	PortStatus_PORT_CLOSED PortStatus = 3
+)
+
+// Enum value maps for PortStatus.
+var (
+	PortStatus_name = map[int32]string{
+		0: "PORT_UNKNOWN",
+		1: "PORT_OPEN",
+		2: "PORT_MAPPED",
+		3: "PORT_CLOSED",
+	}
+	PortStatus_value = map[string]int32{
+		"PORT_UNKNOWN": 0,
+		"PORT_OPEN":    1,
+		"PORT_MAPPED":  2,
+		"PORT_CLOSED":  3,
+	}
+)
+
+func (x PortStatus) Enum() *PortStatus {
+	p := new(PortStatus)
+	*p = x
+	return p
+}
+
+func (x PortStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_peer_proto_enumTypes[1].Descriptor()
+}
+
+func (PortStatus) Type() protoreflect.EnumType {
+	return &file_peer_proto_enumTypes[1]
+}
+
+func (x PortStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortStatus.Descriptor instead.
+func (PortStatus) EnumDescriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{1}
+}
+
 type TransferStatus int32
 
 const (
@@ -66,11 +187,11 @@ func (x TransferStatus) String() string {
 }
 
 func (TransferStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_peer_proto_enumTypes[0].Descriptor()
+	return file_peer_proto_enumTypes[2].Descriptor()
 }
 
 func (TransferStatus) Type() protoreflect.EnumType {
-	return &file_peer_proto_enumTypes[0]
+	return &file_peer_proto_enumTypes[2]
 }
 
 func (x TransferStatus) Number() protoreflect.EnumNumber {
@@ -79,7 +200,7 @@ func (x TransferStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TransferStatus.Descriptor instead.
 func (TransferStatus) EnumDescriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{0}
+	return file_peer_proto_rawDescGZIP(), []int{2}
 }
 
 // Envelope frames every message on a peer connection's control stream.
@@ -101,6 +222,14 @@ type Envelope struct {
 	//	*Envelope_HaveMap
 	//	*Envelope_HaveUpdate
 	//	*Envelope_HaveCancel
+	//	*Envelope_Reachability
+	//	*Envelope_DialBackRequest
+	//	*Envelope_DialBackResult
+	//	*Envelope_DialBackProbe
+	//	*Envelope_IntroRequest
+	//	*Envelope_IntroOffer
+	//	*Envelope_IntroAnswer
+	//	*Envelope_IntroReply
 	//	*Envelope_HashListRequest
 	//	*Envelope_HashListReply
 	//	*Envelope_ChunkRequest
@@ -264,6 +393,78 @@ func (x *Envelope) GetHaveCancel() *HaveCancel {
 	return nil
 }
 
+func (x *Envelope) GetReachability() *Reachability {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_Reachability); ok {
+			return x.Reachability
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDialBackRequest() *DialBackRequest {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_DialBackRequest); ok {
+			return x.DialBackRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDialBackResult() *DialBackResult {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_DialBackResult); ok {
+			return x.DialBackResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDialBackProbe() *DialBackProbe {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_DialBackProbe); ok {
+			return x.DialBackProbe
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetIntroRequest() *IntroRequest {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_IntroRequest); ok {
+			return x.IntroRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetIntroOffer() *IntroOffer {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_IntroOffer); ok {
+			return x.IntroOffer
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetIntroAnswer() *IntroAnswer {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_IntroAnswer); ok {
+			return x.IntroAnswer
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetIntroReply() *IntroReply {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_IntroReply); ok {
+			return x.IntroReply
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetHashListRequest() *HashListRequest {
 	if x != nil {
 		if x, ok := x.Msg.(*Envelope_HashListRequest); ok {
@@ -358,6 +559,39 @@ type Envelope_HaveCancel struct {
 	HaveCancel *HaveCancel `protobuf:"bytes,35,opt,name=have_cancel,json=haveCancel,proto3,oneof"`
 }
 
+type Envelope_Reachability struct {
+	// 48-63: reachability and introductions.
+	Reachability *Reachability `protobuf:"bytes,48,opt,name=reachability,proto3,oneof"`
+}
+
+type Envelope_DialBackRequest struct {
+	DialBackRequest *DialBackRequest `protobuf:"bytes,49,opt,name=dial_back_request,json=dialBackRequest,proto3,oneof"`
+}
+
+type Envelope_DialBackResult struct {
+	DialBackResult *DialBackResult `protobuf:"bytes,50,opt,name=dial_back_result,json=dialBackResult,proto3,oneof"`
+}
+
+type Envelope_DialBackProbe struct {
+	DialBackProbe *DialBackProbe `protobuf:"bytes,51,opt,name=dial_back_probe,json=dialBackProbe,proto3,oneof"`
+}
+
+type Envelope_IntroRequest struct {
+	IntroRequest *IntroRequest `protobuf:"bytes,52,opt,name=intro_request,json=introRequest,proto3,oneof"`
+}
+
+type Envelope_IntroOffer struct {
+	IntroOffer *IntroOffer `protobuf:"bytes,53,opt,name=intro_offer,json=introOffer,proto3,oneof"`
+}
+
+type Envelope_IntroAnswer struct {
+	IntroAnswer *IntroAnswer `protobuf:"bytes,54,opt,name=intro_answer,json=introAnswer,proto3,oneof"`
+}
+
+type Envelope_IntroReply struct {
+	IntroReply *IntroReply `protobuf:"bytes,55,opt,name=intro_reply,json=introReply,proto3,oneof"`
+}
+
 type Envelope_HashListRequest struct {
 	// 64-79: transfers.
 	HashListRequest *HashListRequest `protobuf:"bytes,64,opt,name=hash_list_request,json=hashListRequest,proto3,oneof"`
@@ -400,6 +634,22 @@ func (*Envelope_HaveMap) isEnvelope_Msg() {}
 func (*Envelope_HaveUpdate) isEnvelope_Msg() {}
 
 func (*Envelope_HaveCancel) isEnvelope_Msg() {}
+
+func (*Envelope_Reachability) isEnvelope_Msg() {}
+
+func (*Envelope_DialBackRequest) isEnvelope_Msg() {}
+
+func (*Envelope_DialBackResult) isEnvelope_Msg() {}
+
+func (*Envelope_DialBackProbe) isEnvelope_Msg() {}
+
+func (*Envelope_IntroRequest) isEnvelope_Msg() {}
+
+func (*Envelope_IntroOffer) isEnvelope_Msg() {}
+
+func (*Envelope_IntroAnswer) isEnvelope_Msg() {}
+
+func (*Envelope_IntroReply) isEnvelope_Msg() {}
 
 func (*Envelope_HashListRequest) isEnvelope_Msg() {}
 
@@ -1504,12 +1754,489 @@ func (x *HaveCancel) GetSize() uint64 {
 	return 0
 }
 
+// Reachability tells friends how reachable the sender is. It's sent after
+// Hello and again whenever it changes.
+type Reachability struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Class         ReachClass             `protobuf:"varint,1,opt,name=class,proto3,enum=relvia.v1.ReachClass" json:"class,omitempty"`
+	Port          PortStatus             `protobuf:"varint,2,opt,name=port,proto3,enum=relvia.v1.PortStatus" json:"port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Reachability) Reset() {
+	*x = Reachability{}
+	mi := &file_peer_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Reachability) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Reachability) ProtoMessage() {}
+
+func (x *Reachability) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Reachability.ProtoReflect.Descriptor instead.
+func (*Reachability) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *Reachability) GetClass() ReachClass {
+	if x != nil {
+		return x.Class
+	}
+	return ReachClass_REACH_UNKNOWN
+}
+
+func (x *Reachability) GetPort() PortStatus {
+	if x != nil {
+		return x.Port
+	}
+	return PortStatus_PORT_UNKNOWN
+}
+
+// DialBackRequest asks a friend to connect to us from a new socket (a new
+// source port), so the attempt doesn't ride on the NAT state our existing
+// connection created. The friend dials each address with our key pinned,
+// opens a stream, sends a DialBackProbe and reports with DialBackResult.
+type DialBackRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Addresses     []*Address             `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"` // at most 4; must be the requester's own
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DialBackRequest) Reset() {
+	*x = DialBackRequest{}
+	mi := &file_peer_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DialBackRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DialBackRequest) ProtoMessage() {}
+
+func (x *DialBackRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DialBackRequest.ProtoReflect.Descriptor instead.
+func (*DialBackRequest) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *DialBackRequest) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *DialBackRequest) GetAddresses() []*Address {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+type DialBackResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Address       *Address               `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	Error         string                 `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DialBackResult) Reset() {
+	*x = DialBackResult{}
+	mi := &file_peer_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DialBackResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DialBackResult) ProtoMessage() {}
+
+func (x *DialBackResult) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DialBackResult.ProtoReflect.Descriptor instead.
+func (*DialBackResult) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *DialBackResult) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *DialBackResult) GetAddress() *Address {
+	if x != nil {
+		return x.Address
+	}
+	return nil
+}
+
+func (x *DialBackResult) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *DialBackResult) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// DialBackProbe is the first frame on a dial-back connection, in place of
+// Hello. The receiver notes the nonce and closes the connection.
+type DialBackProbe struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DialBackProbe) Reset() {
+	*x = DialBackProbe{}
+	mi := &file_peer_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DialBackProbe) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DialBackProbe) ProtoMessage() {}
+
+func (x *DialBackProbe) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DialBackProbe.ProtoReflect.Descriptor instead.
+func (*DialBackProbe) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *DialBackProbe) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+// IntroRequest, from A to B: please introduce me to target.
+type IntroRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Target        []byte                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`       // C's peer ID
+	Addresses     []*Address             `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"` // A's addresses
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IntroRequest) Reset() {
+	*x = IntroRequest{}
+	mi := &file_peer_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IntroRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IntroRequest) ProtoMessage() {}
+
+func (x *IntroRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IntroRequest.ProtoReflect.Descriptor instead.
+func (*IntroRequest) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *IntroRequest) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *IntroRequest) GetTarget() []byte {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *IntroRequest) GetAddresses() []*Address {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+// IntroOffer, from B to C: A (a friend of both) wants to connect.
+type IntroOffer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`        // chosen by B
+	From          []byte                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`           // A's peer ID
+	Addresses     []*Address             `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"` // A's addresses, the one B sees first
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IntroOffer) Reset() {
+	*x = IntroOffer{}
+	mi := &file_peer_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IntroOffer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IntroOffer) ProtoMessage() {}
+
+func (x *IntroOffer) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IntroOffer.ProtoReflect.Descriptor instead.
+func (*IntroOffer) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *IntroOffer) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *IntroOffer) GetFrom() []byte {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *IntroOffer) GetAddresses() []*Address {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+// IntroAnswer, from C to B. When ok, C is already dialing A.
+type IntroAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	Addresses     []*Address             `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"` // C's addresses
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IntroAnswer) Reset() {
+	*x = IntroAnswer{}
+	mi := &file_peer_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IntroAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IntroAnswer) ProtoMessage() {}
+
+func (x *IntroAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IntroAnswer.ProtoReflect.Descriptor instead.
+func (*IntroAnswer) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *IntroAnswer) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *IntroAnswer) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *IntroAnswer) GetAddresses() []*Address {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+// IntroReply, from B to A. When ok, A dials target at the addresses (the
+// one B sees first).
+type IntroReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Target        []byte                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	Addresses     []*Address             `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IntroReply) Reset() {
+	*x = IntroReply{}
+	mi := &file_peer_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IntroReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IntroReply) ProtoMessage() {}
+
+func (x *IntroReply) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IntroReply.ProtoReflect.Descriptor instead.
+func (*IntroReply) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *IntroReply) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *IntroReply) GetTarget() []byte {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *IntroReply) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *IntroReply) GetAddresses() []*Address {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
 var File_peer_proto protoreflect.FileDescriptor
 
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\x90\b\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\x9b\f\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
@@ -1526,13 +2253,23 @@ const file_peer_proto_rawDesc = "" +
 	"\vhave_update\x18\" \x01(\v2\x15.relvia.v1.HaveUpdateH\x00R\n" +
 	"haveUpdate\x128\n" +
 	"\vhave_cancel\x18# \x01(\v2\x15.relvia.v1.HaveCancelH\x00R\n" +
-	"haveCancel\x12H\n" +
+	"haveCancel\x12=\n" +
+	"\freachability\x180 \x01(\v2\x17.relvia.v1.ReachabilityH\x00R\freachability\x12H\n" +
+	"\x11dial_back_request\x181 \x01(\v2\x1a.relvia.v1.DialBackRequestH\x00R\x0fdialBackRequest\x12E\n" +
+	"\x10dial_back_result\x182 \x01(\v2\x19.relvia.v1.DialBackResultH\x00R\x0edialBackResult\x12B\n" +
+	"\x0fdial_back_probe\x183 \x01(\v2\x18.relvia.v1.DialBackProbeH\x00R\rdialBackProbe\x12>\n" +
+	"\rintro_request\x184 \x01(\v2\x17.relvia.v1.IntroRequestH\x00R\fintroRequest\x128\n" +
+	"\vintro_offer\x185 \x01(\v2\x15.relvia.v1.IntroOfferH\x00R\n" +
+	"introOffer\x12;\n" +
+	"\fintro_answer\x186 \x01(\v2\x16.relvia.v1.IntroAnswerH\x00R\vintroAnswer\x128\n" +
+	"\vintro_reply\x187 \x01(\v2\x15.relvia.v1.IntroReplyH\x00R\n" +
+	"introReply\x12H\n" +
 	"\x11hash_list_request\x18@ \x01(\v2\x1a.relvia.v1.HashListRequestH\x00R\x0fhashListRequest\x12B\n" +
 	"\x0fhash_list_reply\x18A \x01(\v2\x18.relvia.v1.HashListReplyH\x00R\rhashListReply\x12>\n" +
 	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
 	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
 	"chunkReplyB\x05\n" +
-	"\x03msgJ\x04\b\x15\x10 J\x04\b$\x10@\"\xe2\x01\n" +
+	"\x03msgJ\x04\b\x15\x10 J\x04\b$\x100J\x04\b8\x10@\"\xe2\x01\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
@@ -1603,7 +2340,53 @@ const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"HaveCancel\x12\x1b\n" +
 	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x04R\x04size*\x82\x01\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\"f\n" +
+	"\fReachability\x12+\n" +
+	"\x05class\x18\x01 \x01(\x0e2\x15.relvia.v1.ReachClassR\x05class\x12)\n" +
+	"\x04port\x18\x02 \x01(\x0e2\x15.relvia.v1.PortStatusR\x04port\"Y\n" +
+	"\x0fDialBackRequest\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x120\n" +
+	"\taddresses\x18\x02 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"z\n" +
+	"\x0eDialBackResult\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12,\n" +
+	"\aaddress\x18\x02 \x01(\v2\x12.relvia.v1.AddressR\aaddress\x12\x0e\n" +
+	"\x02ok\x18\x03 \x01(\bR\x02ok\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"%\n" +
+	"\rDialBackProbe\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\"n\n" +
+	"\fIntroRequest\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\fR\x06target\x120\n" +
+	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"h\n" +
+	"\n" +
+	"IntroOffer\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\fR\x04from\x120\n" +
+	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"e\n" +
+	"\vIntroAnswer\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x0e\n" +
+	"\x02ok\x18\x02 \x01(\bR\x02ok\x120\n" +
+	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"|\n" +
+	"\n" +
+	"IntroReply\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\fR\x06target\x12\x0e\n" +
+	"\x02ok\x18\x03 \x01(\bR\x02ok\x120\n" +
+	"\taddresses\x18\x04 \x03(\v2\x12.relvia.v1.AddressR\taddresses*x\n" +
+	"\n" +
+	"ReachClass\x12\x11\n" +
+	"\rREACH_UNKNOWN\x10\x00\x12\x10\n" +
+	"\fREACH_PUBLIC\x10\x01\x12\x10\n" +
+	"\fREACH_MAPPED\x10\x02\x12\r\n" +
+	"\tREACH_NAT\x10\x03\x12\x13\n" +
+	"\x0fREACH_SYMMETRIC\x10\x04\x12\x0f\n" +
+	"\vREACH_CGNAT\x10\x05*O\n" +
+	"\n" +
+	"PortStatus\x12\x10\n" +
+	"\fPORT_UNKNOWN\x10\x00\x12\r\n" +
+	"\tPORT_OPEN\x10\x01\x12\x0f\n" +
+	"\vPORT_MAPPED\x10\x02\x12\x0f\n" +
+	"\vPORT_CLOSED\x10\x03*\x82\x01\n" +
 	"\x0eTransferStatus\x12\x0f\n" +
 	"\vTRANSFER_OK\x10\x00\x12\x16\n" +
 	"\x12TRANSFER_NOT_FOUND\x10\x01\x12\x11\n" +
@@ -1623,62 +2406,88 @@ func file_peer_proto_rawDescGZIP() []byte {
 	return file_peer_proto_rawDescData
 }
 
-var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_peer_proto_goTypes = []any{
-	(TransferStatus)(0),     // 0: relvia.v1.TransferStatus
-	(*Envelope)(nil),        // 1: relvia.v1.Envelope
-	(*Hello)(nil),           // 2: relvia.v1.Hello
-	(*Ping)(nil),            // 3: relvia.v1.Ping
-	(*Pong)(nil),            // 4: relvia.v1.Pong
-	(*ProfileUpdate)(nil),   // 5: relvia.v1.ProfileUpdate
-	(*FileListUpdate)(nil),  // 6: relvia.v1.FileListUpdate
-	(*FileListRequest)(nil), // 7: relvia.v1.FileListRequest
-	(*FileListHeader)(nil),  // 8: relvia.v1.FileListHeader
-	(*SharedFolder)(nil),    // 9: relvia.v1.SharedFolder
-	(*FileListDir)(nil),     // 10: relvia.v1.FileListDir
-	(*FileEntry)(nil),       // 11: relvia.v1.FileEntry
-	(*FileListEnd)(nil),     // 12: relvia.v1.FileListEnd
-	(*HashListRequest)(nil), // 13: relvia.v1.HashListRequest
-	(*HashListReply)(nil),   // 14: relvia.v1.HashListReply
-	(*ChunkRequest)(nil),    // 15: relvia.v1.ChunkRequest
-	(*ChunkReply)(nil),      // 16: relvia.v1.ChunkReply
-	(*HaveQuery)(nil),       // 17: relvia.v1.HaveQuery
-	(*HaveMap)(nil),         // 18: relvia.v1.HaveMap
-	(*HaveUpdate)(nil),      // 19: relvia.v1.HaveUpdate
-	(*HaveCancel)(nil),      // 20: relvia.v1.HaveCancel
-	(*Address)(nil),         // 21: relvia.v1.Address
+	(ReachClass)(0),         // 0: relvia.v1.ReachClass
+	(PortStatus)(0),         // 1: relvia.v1.PortStatus
+	(TransferStatus)(0),     // 2: relvia.v1.TransferStatus
+	(*Envelope)(nil),        // 3: relvia.v1.Envelope
+	(*Hello)(nil),           // 4: relvia.v1.Hello
+	(*Ping)(nil),            // 5: relvia.v1.Ping
+	(*Pong)(nil),            // 6: relvia.v1.Pong
+	(*ProfileUpdate)(nil),   // 7: relvia.v1.ProfileUpdate
+	(*FileListUpdate)(nil),  // 8: relvia.v1.FileListUpdate
+	(*FileListRequest)(nil), // 9: relvia.v1.FileListRequest
+	(*FileListHeader)(nil),  // 10: relvia.v1.FileListHeader
+	(*SharedFolder)(nil),    // 11: relvia.v1.SharedFolder
+	(*FileListDir)(nil),     // 12: relvia.v1.FileListDir
+	(*FileEntry)(nil),       // 13: relvia.v1.FileEntry
+	(*FileListEnd)(nil),     // 14: relvia.v1.FileListEnd
+	(*HashListRequest)(nil), // 15: relvia.v1.HashListRequest
+	(*HashListReply)(nil),   // 16: relvia.v1.HashListReply
+	(*ChunkRequest)(nil),    // 17: relvia.v1.ChunkRequest
+	(*ChunkReply)(nil),      // 18: relvia.v1.ChunkReply
+	(*HaveQuery)(nil),       // 19: relvia.v1.HaveQuery
+	(*HaveMap)(nil),         // 20: relvia.v1.HaveMap
+	(*HaveUpdate)(nil),      // 21: relvia.v1.HaveUpdate
+	(*HaveCancel)(nil),      // 22: relvia.v1.HaveCancel
+	(*Reachability)(nil),    // 23: relvia.v1.Reachability
+	(*DialBackRequest)(nil), // 24: relvia.v1.DialBackRequest
+	(*DialBackResult)(nil),  // 25: relvia.v1.DialBackResult
+	(*DialBackProbe)(nil),   // 26: relvia.v1.DialBackProbe
+	(*IntroRequest)(nil),    // 27: relvia.v1.IntroRequest
+	(*IntroOffer)(nil),      // 28: relvia.v1.IntroOffer
+	(*IntroAnswer)(nil),     // 29: relvia.v1.IntroAnswer
+	(*IntroReply)(nil),      // 30: relvia.v1.IntroReply
+	(*Address)(nil),         // 31: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
-	2,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
-	3,  // 1: relvia.v1.Envelope.ping:type_name -> relvia.v1.Ping
-	4,  // 2: relvia.v1.Envelope.pong:type_name -> relvia.v1.Pong
-	5,  // 3: relvia.v1.Envelope.profile_update:type_name -> relvia.v1.ProfileUpdate
-	6,  // 4: relvia.v1.Envelope.file_list_update:type_name -> relvia.v1.FileListUpdate
-	7,  // 5: relvia.v1.Envelope.file_list_request:type_name -> relvia.v1.FileListRequest
-	8,  // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
-	10, // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
-	12, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
-	17, // 9: relvia.v1.Envelope.have_query:type_name -> relvia.v1.HaveQuery
-	18, // 10: relvia.v1.Envelope.have_map:type_name -> relvia.v1.HaveMap
-	19, // 11: relvia.v1.Envelope.have_update:type_name -> relvia.v1.HaveUpdate
-	20, // 12: relvia.v1.Envelope.have_cancel:type_name -> relvia.v1.HaveCancel
-	13, // 13: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
-	14, // 14: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
-	15, // 15: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
-	16, // 16: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
-	21, // 17: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	21, // 18: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	21, // 19: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	9,  // 20: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
-	11, // 21: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
-	0,  // 22: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
-	0,  // 23: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	4,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
+	5,  // 1: relvia.v1.Envelope.ping:type_name -> relvia.v1.Ping
+	6,  // 2: relvia.v1.Envelope.pong:type_name -> relvia.v1.Pong
+	7,  // 3: relvia.v1.Envelope.profile_update:type_name -> relvia.v1.ProfileUpdate
+	8,  // 4: relvia.v1.Envelope.file_list_update:type_name -> relvia.v1.FileListUpdate
+	9,  // 5: relvia.v1.Envelope.file_list_request:type_name -> relvia.v1.FileListRequest
+	10, // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
+	12, // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
+	14, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
+	19, // 9: relvia.v1.Envelope.have_query:type_name -> relvia.v1.HaveQuery
+	20, // 10: relvia.v1.Envelope.have_map:type_name -> relvia.v1.HaveMap
+	21, // 11: relvia.v1.Envelope.have_update:type_name -> relvia.v1.HaveUpdate
+	22, // 12: relvia.v1.Envelope.have_cancel:type_name -> relvia.v1.HaveCancel
+	23, // 13: relvia.v1.Envelope.reachability:type_name -> relvia.v1.Reachability
+	24, // 14: relvia.v1.Envelope.dial_back_request:type_name -> relvia.v1.DialBackRequest
+	25, // 15: relvia.v1.Envelope.dial_back_result:type_name -> relvia.v1.DialBackResult
+	26, // 16: relvia.v1.Envelope.dial_back_probe:type_name -> relvia.v1.DialBackProbe
+	27, // 17: relvia.v1.Envelope.intro_request:type_name -> relvia.v1.IntroRequest
+	28, // 18: relvia.v1.Envelope.intro_offer:type_name -> relvia.v1.IntroOffer
+	29, // 19: relvia.v1.Envelope.intro_answer:type_name -> relvia.v1.IntroAnswer
+	30, // 20: relvia.v1.Envelope.intro_reply:type_name -> relvia.v1.IntroReply
+	15, // 21: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
+	16, // 22: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
+	17, // 23: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
+	18, // 24: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
+	31, // 25: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	31, // 26: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	31, // 27: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	11, // 28: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	13, // 29: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	2,  // 30: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
+	2,  // 31: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
+	0,  // 32: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
+	1,  // 33: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
+	31, // 34: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
+	31, // 35: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
+	31, // 36: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
+	31, // 37: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
+	31, // 38: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
+	31, // 39: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
+	40, // [40:40] is the sub-list for method output_type
+	40, // [40:40] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -1701,6 +2510,14 @@ func file_peer_proto_init() {
 		(*Envelope_HaveMap)(nil),
 		(*Envelope_HaveUpdate)(nil),
 		(*Envelope_HaveCancel)(nil),
+		(*Envelope_Reachability)(nil),
+		(*Envelope_DialBackRequest)(nil),
+		(*Envelope_DialBackResult)(nil),
+		(*Envelope_DialBackProbe)(nil),
+		(*Envelope_IntroRequest)(nil),
+		(*Envelope_IntroOffer)(nil),
+		(*Envelope_IntroAnswer)(nil),
+		(*Envelope_IntroReply)(nil),
 		(*Envelope_HashListRequest)(nil),
 		(*Envelope_HashListReply)(nil),
 		(*Envelope_ChunkRequest)(nil),
@@ -1711,8 +2528,8 @@ func file_peer_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   20,
+			NumEnums:      3,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

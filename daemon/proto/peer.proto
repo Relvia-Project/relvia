@@ -30,6 +30,16 @@ message Envelope {
     HaveUpdate have_update = 34;
     HaveCancel have_cancel = 35;
 
+    // 48-63: reachability and introductions.
+    Reachability reachability = 48;
+    DialBackRequest dial_back_request = 49;
+    DialBackResult dial_back_result = 50;
+    DialBackProbe dial_back_probe = 51;
+    IntroRequest intro_request = 52;
+    IntroOffer intro_offer = 53;
+    IntroAnswer intro_answer = 54;
+    IntroReply intro_reply = 55;
+
     // 64-79: transfers.
     HashListRequest hash_list_request = 64;
     HashListReply hash_list_reply = 65;
@@ -37,8 +47,8 @@ message Envelope {
     ChunkReply chunk_reply = 67;
   }
   // 21-31: more file-list messages. 36-47: more availability messages.
-  // 48-63: reachability, introductions and relay (Phase 6).
-  reserved 21 to 31, 36 to 63;
+  // 56-63: more reachability messages and relaying through a friend.
+  reserved 21 to 31, 36 to 47, 56 to 63;
 }
 
 // Hello is the first message each side sends on the control stream.
@@ -194,6 +204,109 @@ message HaveUpdate {
 message HaveCancel {
   bytes root_hash = 1;
   uint64 size = 2;
+}
+
+// --- Reachability ------------------------------------------------------------
+//
+// Friends help each other find out how reachable they are: each Hello says
+// where the sender sees the receiver's connection coming from, a friend
+// can be asked to dial back from a fresh socket to test whether unsolicited
+// connections get through, and each side tells its friends the result.
+// These messages travel on the control stream (DialBackProbe excepted).
+
+// Reachability tells friends how reachable the sender is. It's sent after
+// Hello and again whenever it changes.
+message Reachability {
+  ReachClass class = 1;
+  PortStatus port = 2;
+}
+
+enum ReachClass {
+  REACH_UNKNOWN = 0;
+  // Not behind NAT: friends see our own address.
+  REACH_PUBLIC = 1;
+  // Behind NAT, with the port opened on the router by UPnP, NAT-PMP or PCP.
+  REACH_MAPPED = 2;
+  // Behind a NAT that keeps one external port per socket: a mutual friend
+  // can introduce us and both sides punch through.
+  REACH_NAT = 3;
+  // Behind a NAT that picks a new external port per destination; hole
+  // punching rarely works.
+  REACH_SYMMETRIC = 4;
+  // Behind carrier-grade (or double) NAT: the router's own external address
+  // isn't public, so neither port mapping nor forwarding helps.
+  REACH_CGNAT = 5;
+}
+
+enum PortStatus {
+  PORT_UNKNOWN = 0;
+  // A friend reached us on a fresh connection, without a mapping.
+  PORT_OPEN = 1;
+  // Opened on the router by UPnP, NAT-PMP or PCP.
+  PORT_MAPPED = 2;
+  // Friends' fresh connections don't get through.
+  PORT_CLOSED = 3;
+}
+
+// DialBackRequest asks a friend to connect to us from a new socket (a new
+// source port), so the attempt doesn't ride on the NAT state our existing
+// connection created. The friend dials each address with our key pinned,
+// opens a stream, sends a DialBackProbe and reports with DialBackResult.
+message DialBackRequest {
+  uint64 nonce = 1;
+  repeated Address addresses = 2; // at most 4; must be the requester's own
+}
+
+message DialBackResult {
+  uint64 nonce = 1;
+  Address address = 2;
+  bool ok = 3;
+  string error = 4;
+}
+
+// DialBackProbe is the first frame on a dial-back connection, in place of
+// Hello. The receiver notes the nonce and closes the connection.
+message DialBackProbe {
+  uint64 nonce = 1;
+}
+
+// --- Introductions -----------------------------------------------------------
+//
+// When A can't reach its friend C directly, it asks friends it is connected
+// to (B) to introduce them. B forwards the request to C only if C is B's
+// friend too and online; C answers only if it trusts A. Both then dial each
+// other at the same time from their peer sockets, which opens both NATs
+// (UDP hole punching). B answers A the same way whether C refused, is
+// unknown to B or is offline, so A learns nothing C didn't agree to.
+
+// IntroRequest, from A to B: please introduce me to target.
+message IntroRequest {
+  uint64 nonce = 1;
+  bytes target = 2;               // C's peer ID
+  repeated Address addresses = 3; // A's addresses
+}
+
+// IntroOffer, from B to C: A (a friend of both) wants to connect.
+message IntroOffer {
+  uint64 nonce = 1;               // chosen by B
+  bytes from = 2;                 // A's peer ID
+  repeated Address addresses = 3; // A's addresses, the one B sees first
+}
+
+// IntroAnswer, from C to B. When ok, C is already dialing A.
+message IntroAnswer {
+  uint64 nonce = 1;
+  bool ok = 2;
+  repeated Address addresses = 3; // C's addresses
+}
+
+// IntroReply, from B to A. When ok, A dials target at the addresses (the
+// one B sees first).
+message IntroReply {
+  uint64 nonce = 1;
+  bytes target = 2;
+  bool ok = 3;
+  repeated Address addresses = 4;
 }
 
 enum TransferStatus {
