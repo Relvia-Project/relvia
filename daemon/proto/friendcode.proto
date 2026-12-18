@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+syntax = "proto3";
+
+package relvia.v1;
+
+option go_package = "git.drakia.xyz/Relvia/slop/daemon/proto;pb";
+
+// Address says how to reach a node: an IP literal or a DNS name, plus a UDP
+// port. Exactly one of ip and host is set.
+message Address {
+  bytes ip = 1;    // 4 or 16 bytes
+  string host = 2; // DNS name, e.g. a DDNS hostname
+  uint32 port = 3;
+}
+
+// FriendCodeBody is the signed part of a friend code.
+message FriendCodeBody {
+  uint32 version = 1;    // 1
+  bytes public_key = 2;  // Ed25519, 32 bytes: the node's identity
+  string display_name = 3;
+  repeated Address addresses = 4;
+  int64 created_at = 5;  // Unix seconds
+}
+
+// FriendCode is what "relvia1:<base32>" encodes. The signature covers the
+// body bytes exactly as transmitted, so re-encoding is never needed to check
+// it.
+message FriendCode {
+  bytes body = 1;      // serialized FriendCodeBody
+  bytes signature = 2; // Ed25519 over "relvia-friendcode-v1\0" || body
+}

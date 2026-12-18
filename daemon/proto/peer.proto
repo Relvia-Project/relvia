@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+syntax = "proto3";
+
+package relvia.v1;
+
+import "friendcode.proto";
+
+option go_package = "git.drakia.xyz/Relvia/slop/daemon/proto;pb";
+
+// Envelope frames every message on a peer connection's control stream.
+// Frames are a 4-byte big-endian length followed by the serialized Envelope.
+message Envelope {
+  oneof msg {
+    Hello hello = 1;
+    Ping ping = 2;
+    Pong pong = 3;
+    ProfileUpdate profile_update = 4;
+  }
+  // 16-31: file lists (Phase 3). 32-47: availability (Phase 5).
+  // 48-63: reachability, introductions and relay (Phase 6).
+  reserved 16 to 63;
+}
+
+// Hello is the first message each side sends on the control stream.
+message Hello {
+  uint32 protocol_version = 1; // 1
+  string display_name = 2;
+  // Addresses the sender can be reached at.
+  repeated Address addresses = 3;
+  // Optional capabilities, so new features don't need a new ALPN.
+  repeated string features = 4;
+  // The address the sender sees the receiver's connection coming from.
+  Address observed_address = 5;
+}
+
+// Ping asks for a Pong with the same nonce; the round trip is the latency.
+message Ping {
+  uint64 nonce = 1;
+}
+
+message Pong {
+  uint64 nonce = 1;
+}
+
+// ProfileUpdate announces a changed display name or address list.
+message ProfileUpdate {
+  string display_name = 1;
+  repeated Address addresses = 2;
+}
