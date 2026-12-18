@@ -29,6 +29,17 @@ jobs:
       - name: Check, test and cross-compile
         run: sh scripts/ci/daemon.sh
 
+  fuzz:
+    runs-on: docker
+    container:
+      image: golang:1.26-trixie
+    steps:
+      - name: Install Node.js (for actions/checkout)
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs
+      - uses: actions/checkout@v4
+      - name: Fuzz each parser briefly
+        run: FUZZTIME=20s sh scripts/ci/fuzz.sh
+
   gui-linux:
     runs-on: docker
     container:
