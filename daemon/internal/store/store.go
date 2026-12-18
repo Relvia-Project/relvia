@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package store is the daemon's SQLite database: settings changed at
-// runtime, paired controllers, and (in later phases) friends, the file index
-// and transfer state.
+// runtime, paired controllers, friends, the file index, friends' file lists
+// and (in later phases) transfer state.
 package store
 
 import (
@@ -110,6 +110,30 @@ var migrations = []string{
 	// 5: per-share change watching and rescan interval (0 = the default).
 	`ALTER TABLE shares ADD COLUMN watch INTEGER NOT NULL DEFAULT 1;
 	ALTER TABLE shares ADD COLUMN rescan_minutes INTEGER NOT NULL DEFAULT 0;`,
+	// 6: friends' file lists. view identifies the list a friend serves us
+	// (see internal/filelist); an empty view means no complete copy.
+	`CREATE TABLE remote_lists (
+		peer_id   BLOB PRIMARY KEY,
+		view      BLOB NOT NULL,
+		revision  INTEGER NOT NULL,
+		synced_at INTEGER NOT NULL
+	);
+	CREATE TABLE remote_shares (
+		peer_id  BLOB NOT NULL,
+		share_id INTEGER NOT NULL,
+		name     TEXT NOT NULL,
+		PRIMARY KEY (peer_id, share_id)
+	);
+	CREATE TABLE remote_files (
+		peer_id   BLOB NOT NULL,
+		share_id  INTEGER NOT NULL,
+		dir       TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		size      INTEGER NOT NULL,
+		mtime     INTEGER NOT NULL,
+		root_hash BLOB NOT NULL,
+		PRIMARY KEY (peer_id, share_id, dir, name)
+	) WITHOUT ROWID;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
