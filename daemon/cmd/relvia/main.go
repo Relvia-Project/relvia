@@ -57,6 +57,16 @@ Commands:
   browse FRIEND [SHARE[/PATH]]  list a friend's shares or one of their folders
   search [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
          [--limit N] [--all] TEXT  search your friends' files
+  get [--to DIR] FRIEND SHARE[/PATH]  download a file or folder from a friend
+  downloads [list]              list downloads
+  downloads pause|resume ID...  pause or resume downloads
+  downloads cancel [--keep] ID...  cancel downloads (finished ones are only
+                                removed from the list)
+  downloads move ID... top|up|down|bottom  change the queue order
+  downloads clear               remove finished downloads from the list
+  downloads settings [--dir D] [--share on|off] [--max N]  show or change
+                                the download folder and how many run at once
+  uploads                       list what friends are downloading from you
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
@@ -127,6 +137,12 @@ func run(args []string, out io.Writer) error {
 		return cmdBrowse(g, rest, out)
 	case "search":
 		return cmdSearch(g, rest, out)
+	case "get":
+		return cmdGet(g, rest, out)
+	case "downloads":
+		return cmdDownloads(g, rest, out)
+	case "uploads":
+		return cmdUploads(g, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil

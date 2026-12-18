@@ -80,18 +80,9 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 		}
 		return printListing(out, top)
 	}
-	shareName, path, _ := strings.Cut(strings.Trim(strings.ReplaceAll(args[1], "\\", "/"), "/"), "/")
-	var share *api.BrowseFolder
-	for i, f := range top.Folders {
-		if strings.EqualFold(f.Name, shareName) || strconv.FormatInt(f.ShareID, 10) == shareName {
-			if share != nil {
-				return fmt.Errorf("several shares are called %q; give the share's number instead", shareName)
-			}
-			share = &top.Folders[i]
-		}
-	}
-	if share == nil {
-		return fmt.Errorf("they share nothing called %q", shareName)
+	share, path, err := resolveSharePath(top, args[1])
+	if err != nil {
+		return err
 	}
 	var l api.BrowseListing
 	if err := call(g, "browse.list", api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: path}, &l); err != nil {
@@ -100,12 +91,34 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 	return printListing(out, l)
 }
 
-// haveText notes that we already have a file, and where.
-func haveText(c *api.LocalCopy) string {
-	if c == nil {
-		return ""
+// resolveSharePath splits "SHARE/PATH" and finds the share by name or
+// number among a friend's shares (top is their top-level listing).
+func resolveSharePath(top api.BrowseListing, arg string) (*api.BrowseFolder, string, error) {
+	shareName, path, _ := strings.Cut(strings.Trim(strings.ReplaceAll(arg, "\\", "/"), "/"), "/")
+	var share *api.BrowseFolder
+	for i, f := range top.Folders {
+		if strings.EqualFold(f.Name, shareName) || strconv.FormatInt(f.ShareID, 10) == shareName {
+			if share != nil {
+				return nil, "", fmt.Errorf("several shares are called %q; give the share's number instead", shareName)
+			}
+			share = &top.Folders[i]
+		}
 	}
-	return "(you have it: " + c.ShareName + "/" + c.Path + ")"
+	if share == nil {
+		return nil, "", fmt.Errorf("they share nothing called %q", shareName)
+	}
+	return share, path, nil
+}
+
+// haveText notes that we already have a file, and where.
+func haveText(c *api.LocalCopy, d *api.DownloadRef) string {
+	switch {
+	case c != nil:
+		return "(you have it: " + c.ShareName + "/" + c.Path + ")"
+	case d != nil:
+		return fmt.Sprintf("(downloading: %s, download %d)", d.State, d.ID)
+	}
+	return ""
 }
 
 func printListing(out io.Writer, l api.BrowseListing) error {
@@ -119,7 +132,7 @@ func printListing(out io.Writer, l api.BrowseListing) error {
 	}
 	for _, f := range l.Files {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", f.Name, formatBytes(f.Size), f.ModTime.Local().Format("2006-01-02 15:04"),
-			haveText(f.Have))
+			haveText(f.Have, f.Downloading))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -201,7 +214,7 @@ func cmdSearch(g globals, args []string, out io.Writer) error {
 		if len(r.Locations) > 0 {
 			where = location(names, r.Locations[0])
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, formatBytes(r.Size), sources(r), where, haveText(r.Have))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, formatBytes(r.Size), sources(r), where, haveText(r.Have, r.Downloading))
 		if *all {
 			for _, l := range r.Locations[1:] {
 				fmt.Fprintf(tw, "  %s\t\t\t%s\n", l.Name, location(names, l))
