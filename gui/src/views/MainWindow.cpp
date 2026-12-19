@@ -6,6 +6,7 @@
 #include "client/MappingHealth.h"
 #include "client/SharesService.h"
 #include "client/TransfersService.h"
+#include "client/Updates.h"
 #include "models/StatusIcon.h"
 #include "views/BrowsePage.h"
 #include "views/ConnectionsDialog.h"
@@ -21,6 +22,7 @@
 #include "views/SharesPage.h"
 #include "views/TransfersPage.h"
 #include "views/TrayIcon.h"
+#include "views/UpdateBar.h"
 #include "views/AppIcon.h"
 #include "views/AppSettings.h"
 #include "views/UiHelpers.h"
@@ -46,6 +48,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeView>
+#include <QVBoxLayout>
 
 #include <utility>
 
@@ -66,6 +69,8 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_shares(new SharesService(client, this))
     , m_lists(new FileListService(client, this))
     , m_transfers(new TransfersService(client, this))
+    , m_updates(new UpdateService(client, this))
+    , m_updateBar(new UpdateBar(client, m_updates, this))
     , m_mappingHealth(new MappingHealth(client, this))
     , m_files(new FileActions(client, m_mappingHealth, this))
     , m_downloads(new DownloadActions(m_transfers, m_shares, m_files, this))
@@ -106,7 +111,14 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
 
     m_root->addWidget(m_disconnected);
     m_root->addWidget(m_mainArea);
-    setCentralWidget(m_root);
+    // The update bar above everything, when there's an update to tell of.
+    auto *central = new QWidget(this);
+    auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    centralLayout->addWidget(m_updateBar);
+    centralLayout->addWidget(m_root, 1);
+    setCentralWidget(central);
 
     createPages();
     createMenus();
@@ -165,6 +177,9 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
         m_transfersPage->showGroup(id);
     });
     connect(m_tray, &TrayIcon::quitRequested, this, &MainWindow::quit);
+    connect(m_updateBar, &UpdateBar::newNotice, this, [this](const UpdateNotice &n) {
+        m_tray->showMessage(tr("Relvia %1 is available").arg(n.latest), n.text);
+    });
     // Signing out or shutting down quits without asking anything.
     connect(qApp, &QGuiApplication::commitDataRequest, this, [this] { saveSettings(); });
     onStateChanged();
@@ -443,7 +458,7 @@ void MainWindow::maybeOfferSetup()
     QTimer::singleShot(0, this, [this, profile] {
         if (m_client->profile().id != profile || m_client->state() != DaemonClient::State::Connected)
             return;
-        auto *wizard = new SetupWizard(m_client, m_friends, m_shares, m_transfers, this);
+        auto *wizard = new SetupWizard(m_client, m_friends, m_shares, m_transfers, m_updates, this);
         wizard->setAttribute(Qt::WA_DeleteOnClose);
         connect(wizard, &QDialog::accepted, this, [this, wizard] {
             if (wizard->addFriendRequested()) {
@@ -629,7 +644,7 @@ void MainWindow::offerRevokeOldPairing()
 
 void MainWindow::showSettings()
 {
-    SettingsDialog dlg(m_client, m_friends, m_transfers, this);
+    SettingsDialog dlg(m_client, m_friends, m_transfers, m_updates, this);
     dlg.exec();
 }
 

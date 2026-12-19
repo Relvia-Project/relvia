@@ -84,4 +84,27 @@ QIcon warning(int size)
     return icon;
 }
 
+QIcon newer(int size)
+{
+    QIcon icon;
+    for (int scale : {1, 2}) {
+        QPixmap pm(size * scale, size * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor blue(0x3a, 0x7b, 0xd5);
+        const qreal s = size;
+        p.setPen(QPen(blue.darker(130), 1.0));
+        p.setBrush(blue);
+        p.drawEllipse(QRectF(0.5, 0.5, s - 1, s - 1));
+        p.setPen(QPen(Qt::white, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(s / 2, s * 0.75), QPointF(s / 2, s * 0.28));
+        p.drawPolyline(QPolygonF{QPointF(s * 0.3, s * 0.48), QPointF(s / 2, s * 0.28),
+                                 QPointF(s * 0.7, s * 0.48)});
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
 } // namespace StatusIcon

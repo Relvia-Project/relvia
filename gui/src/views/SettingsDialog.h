@@ -15,6 +15,7 @@
 class DaemonClient;
 class FriendsService;
 class TransfersService;
+class UpdateService;
 class QSpinBox;
 class QCheckBox;
 class QComboBox;
@@ -136,7 +137,8 @@ class GeneralSettingsPage : public QWidget
     Q_OBJECT
 
 public:
-    GeneralSettingsPage(DaemonClient *client, FriendsService *friends, QWidget *parent = nullptr);
+    GeneralSettingsPage(DaemonClient *client, FriendsService *friends, UpdateService *updates,
+                        QWidget *parent = nullptr);
 
 private:
     void refresh();
@@ -146,6 +148,8 @@ private:
     void confirmImport(const QByteArray &data, const QString &passphrase, const IdentityImport &r);
     QWidget *createAppBox();
     void refreshApp();
+    QWidget *createUpdatesBox();
+    void refreshUpdates();
 
     DaemonClient *m_client;
     FriendsService *m_friends;
@@ -157,6 +161,13 @@ private:
     QCheckBox *m_notifyOnline = nullptr;
     QCheckBox *m_stopDaemon = nullptr;
     QLabel *m_trayNote = nullptr;
+    UpdateService *m_updates;
+    QCheckBox *m_checkUpdates = nullptr;
+    QLabel *m_updatesNote = nullptr;
+    QLabel *m_updatesState = nullptr;
+    QLabel *m_olderApp = nullptr;
+    QPushButton *m_checkNow = nullptr;
+    bool m_checking = false;
     QLabel *m_identity;
     QPushButton *m_export;
     QPushButton *m_import;
@@ -266,5 +277,5 @@ class SettingsDialog : public QDialog
 
 public:
     SettingsDialog(DaemonClient *client, FriendsService *friends, TransfersService *transfers,
-                   QWidget *parent = nullptr);
+                   UpdateService *updates, QWidget *parent = nullptr);
 };

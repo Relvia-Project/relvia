@@ -68,6 +68,8 @@ add_library(relvia_client STATIC
     src/client/Transfers.h
     src/client/TransfersService.cpp
     src/client/TransfersService.h
+    src/client/Updates.cpp
+    src/client/Updates.h
 )
 target_include_directories(relvia_client PUBLIC src)
 target_link_libraries(relvia_client PUBLIC Qt6::Core Qt6::Network)
@@ -152,6 +154,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/TransfersPage.h
     src/views/TrayIcon.cpp
     src/views/TrayIcon.h
+    src/views/UpdateBar.cpp
+    src/views/UpdateBar.h
     src/views/UiHelpers.cpp
     src/views/UiHelpers.h
     src/views/WelcomeDialog.cpp

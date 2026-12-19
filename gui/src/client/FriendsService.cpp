@@ -2,6 +2,7 @@
 #include "client/FriendsService.h"
 
 #include "client/DaemonClient.h"
+#include "client/Updates.h"
 
 #include <QJsonArray>
 
@@ -32,6 +33,16 @@ const Friend *FriendsService::findFriend(const QString &id) const
             return &f;
     }
     return nullptr;
+}
+
+QString FriendsService::daemonVersion() const
+{
+    return m_client->state() == DaemonClient::State::Connected ? m_client->status().version : QString();
+}
+
+bool FriendsService::runsNewerRelvia(const Friend &f) const
+{
+    return f.isOnline() && ReleaseVersion::isNewer(f.version, daemonVersion());
 }
 
 void FriendsService::onClientState()

@@ -7,6 +7,7 @@
 #include "client/RpcError.h"
 #include "client/SharesService.h"
 #include "client/TransfersService.h"
+#include "client/Updates.h"
 #include "models/StatusIcon.h"
 #include "views/FileActions.h"
 #include "views/UiHelpers.h"
@@ -243,8 +244,10 @@ private:
 class NetworkPage : public QWizardPage
 {
 public:
-    explicit NetworkPage(DaemonClient *client)
+    NetworkPage(DaemonClient *client, UpdateService *updates)
         : m_client(client)
+        , m_updates(updates)
+        , m_checkUpdates(new QCheckBox(tr("Check once a day whether a newer Relvia is &available"), this))
         , m_icon(new QLabel(this))
         , m_summary(new QLabel(tr("Checking…"), this))
         , m_explanation(note(QString(), this))
@@ -266,6 +269,14 @@ public:
         layout->addWidget(note(tr("The check finishes once a friend outside your network is connected. "
                                   "Settings ▸ Network shows the details at any time."),
                                this));
+        // Off unless the user ticks it: the check tells our site that this
+        // computer runs Relvia.
+        m_updateNote = note(tr("Relvia then asks relvia.drakai.xyz, which learns your internet address "
+                               "and Relvia version, nothing else. Nothing is downloaded or installed."),
+                            this);
+        layout->addSpacing(12);
+        layout->addWidget(m_checkUpdates);
+        layout->addWidget(m_updateNote);
         m_icon->setPixmap(StatusIcon::dot(StatusIcon::pending(), 14).pixmap(14, 14));
 
         m_timer->setInterval(2000);
@@ -274,6 +285,11 @@ public:
 
     void initializePage() override
     {
+        const bool supported = m_updates->isSupported();
+        m_checkUpdates->setVisible(supported);
+        m_updateNote->setVisible(supported);
+        if (supported)
+            m_checkUpdates->setChecked(m_updates->status().check);
         poll();
         m_timer->start();
     }
@@ -281,6 +297,9 @@ public:
     bool validatePage() override
     {
         m_timer->stop();
+        if (m_updates->isSupported() && m_checkUpdates->isChecked() != m_updates->status().check)
+            m_updates->setCheck(m_checkUpdates->isChecked(), this,
+                                [this](const RpcError *e) { warn(this, tr("Updates"), e); });
         return true;
     }
 
@@ -311,6 +330,9 @@ private:
     }
 
     DaemonClient *m_client;
+    UpdateService *m_updates;
+    QCheckBox *m_checkUpdates;
+    QLabel *m_updateNote = nullptr;
     QLabel *m_icon;
     QLabel *m_summary;
     QLabel *m_explanation;
@@ -373,7 +395,7 @@ private:
 } // namespace
 
 SetupWizard::SetupWizard(DaemonClient *client, FriendsService *friends, SharesService *shares,
-                         TransfersService *transfers, QWidget *parent)
+                         TransfersService *transfers, UpdateService *updates, QWidget *parent)
     : QWizard(parent)
     , m_client(client)
     , m_profile(client->profile().id)
@@ -386,7 +408,7 @@ SetupWizard::SetupWizard(DaemonClient *client, FriendsService *friends, SharesSe
     addPage(new NamePage(friends));
     addPage(new DownloadsPage(client, transfers));
     addPage(new SharePage(client, shares));
-    addPage(new NetworkPage(client));
+    addPage(new NetworkPage(client, updates));
     addPage(new CodePage(this, friends));
     resize(640, 500);
 }

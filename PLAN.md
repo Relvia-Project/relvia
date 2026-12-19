@@ -1318,7 +1318,8 @@ won't go looking.
 - **The daemon checks, the GUI shows.** A NAS daemon has no GUI, and a GUI-only install has no
   daemon of its own, so the one side that always exists does the fetch (new package
   `internal/update`).
-  - First check 1–5 minutes after start, then every 24 h ± 2 h. A failure retries after 1 h,
+  - First check 1–5 minutes after start, then every 24 h ± 2 h. One fetch gives up after
+    20 s, within the GUI's 30 s call timeout. A failure retries after 1 h,
     doubling up to 24 h. `If-None-Match` / `If-Modified-Since` with the stored validators.
     The body is read up to 64 KiB, and the parser has a fuzz target.
   - The result is kept in the store (setting `update.state`: latest version, URL, security
@@ -1354,14 +1355,18 @@ won't go looking.
   - Event `update.changed` (topic `update`).
 - **GUI.** It compares the daemon's `latest` with both the daemon's version and its own.
   - A newer release than this GUI or its daemon: a bar at the top of the main window ("Relvia
-    1.4.0 is available." **&Download…** opens `url`, **&Dismiss**) and one tray notification
-    per version. Dismissing is per version and per profile. A `security` release can't be
-    dismissed for good: the bar comes back at every start.
+    1.4.0 is available." **&Download…** opens `url`, **D&ismiss**) and one tray notification
+    per version and profile. Dismissing is per version and per profile. A `security` release
+    can't be dismissed for good: the bar comes back at every start. With a daemon on this
+    computer, one notice covers both (they're installed together) and says how to update
+    from the daemon's packaging.
   - A remote daemon older than the latest: "The daemon on “NAS” runs Relvia 1.3.2; 1.4.0 is
     available", with the packaging hint.
   - Without a network check: a daemon newer than the GUI gets a quiet hint in Settings ▸
     General ("This app is older than the daemon it controls").
-  - Settings ▸ General: the checkbox, **Check &Now**, and "Last checked … / Couldn't check: …".
+  - Settings ▸ General ▸ Updates: the checkbox, **&Check Now**, and "Last checked … /
+    Couldn't check …: …". A daemon without the `update` feature disables the section with a
+    hint.
 - **Friends' versions.** Hello carries `client_version` (Phase 7 hardening), so this needs no
   network request and works with the check off. In the Friends list, a friend running a newer
   release than ours gets a small mark, with "Alice runs Relvia 1.4.0; you have 1.3.2" in the
@@ -1377,12 +1382,16 @@ won't go looking.
   precedence; version comparison table (dev builds, prerelease tags); GUI banner and dismissal
   against `FakeDaemon`; the end-to-end test points the daemon at a local server through a
   test-only override (`RELVIA_UPDATE_URL`, honoured only in builds without a release version).
-- **Status: daemon side done (2026-12-19).** `internal/update` (manifest parser with a fuzz
-  target, version comparison, the checker and its schedule), the `update.*` methods and event,
-  `[update] check`, `buildinfo.Packaging` stamped by every release build, the CA roots
-  fallback, and the CLI (`relvia update`, the `relvia status` line, `relvia setup
-  --update-check`). Left: the GUI (setup wizard, banner, Settings ▸ General, friends' versions)
-  and the release script that writes and publishes the manifest.
+- **Status: done except publishing (2026-12-19).** Daemon: `internal/update` (manifest parser
+  with a fuzz target, version comparison, the checker and its schedule), the `update.*`
+  methods and event, `[update] check`, `buildinfo.Packaging` stamped by every release build,
+  the CA roots fallback, and the CLI (`relvia update`, the `relvia status` line, `relvia setup
+  --update-check`). GUI: `UpdateService`, `UpdateNotice` and `ReleaseVersion` in
+  `relvia_client` (`client/Updates.h`), the `UpdateBar` above the main window with its tray
+  notification, the question on the setup wizard's network page (unticked), Settings ▸
+  General ▸ Updates, and the mark for friends on a newer release (`tst_updates`, including a
+  real daemon reading a local manifest). Left: the release script that writes and publishes
+  the manifest, and the site's `/download` and `/releases/<version>` pages.
 
 ---
 

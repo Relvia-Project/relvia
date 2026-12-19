@@ -19,6 +19,8 @@ class SharesService;
 class TransfersPage;
 class TransfersService;
 class TrayIcon;
+class UpdateBar;
+class UpdateService;
 class ProfileStore;
 class QLabel;
 class QListWidget;
@@ -95,6 +97,8 @@ private:
     SearchPage *m_searchPage = nullptr;
     BrowsePage *m_browsePage = nullptr;
     TransfersService *m_transfers;
+    UpdateService *m_updates;
+    UpdateBar *m_updateBar;
     MappingHealth *m_mappingHealth;
     FileActions *m_files;
     DownloadActions *m_downloads;

@@ -32,6 +32,11 @@ public:
     bool acceptRequests() const { return m_acceptRequests; }
     int onlineCount() const;
     const Friend *findFriend(const QString &id) const;
+    // The connected daemon's Relvia version, to compare friends' with.
+    QString daemonVersion() const;
+    // Whether a friend runs a newer Relvia release than our daemon (as they
+    // say: it isn't verified, so it's only ever shown).
+    bool runsNewerRelvia(const Friend &f) const;
 
     void parseCode(const QString &code, QObject *context,
                    std::function<void(const FriendCodeInfo &)> onResult,

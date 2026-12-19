@@ -192,6 +192,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
         }
         if (index.column() == StatusColumn && !f->isOnline() && !f->unreachable.isEmpty())
             return StatusIcon::warning();
+        if (index.column() == StatusColumn && m_service && m_service->runsNewerRelvia(*f))
+            return StatusIcon::newer();
         break;
     case Qt::ToolTipRole:
         switch (index.column()) {
@@ -220,7 +222,10 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                     lines << tr("Connected since %1")
                                  .arg(QLocale().toString(f->connectedAt.toLocalTime(),
                                                          QLocale::ShortFormat));
-                if (!f->version.isEmpty())
+                if (m_service && m_service->runsNewerRelvia(*f))
+                    lines << tr("Running Relvia %1, newer than yours (%2)")
+                                 .arg(f->version, m_service->daemonVersion());
+                else if (!f->version.isEmpty())
                     lines << tr("Running Relvia %1").arg(f->version);
                 if (f->via == "lan"_L1) {
                     lines << tr("Found on your local network.");

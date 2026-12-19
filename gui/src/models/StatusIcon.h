@@ -21,5 +21,7 @@ QColor downloading();
 QIcon dot(const QColor &color, int size = 10);
 // A small amber warning triangle.
 QIcon warning(int size = 12);
+// A small blue circle with an arrow pointing up: a newer version.
+QIcon newer(int size = 12);
 
 } // namespace StatusIcon

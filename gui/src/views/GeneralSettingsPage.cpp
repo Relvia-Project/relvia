@@ -3,9 +3,11 @@
 
 #include "client/DaemonClient.h"
 #include "client/FriendsService.h"
+#include "client/Updates.h"
 #include "views/AppSettings.h"
 #include "views/UiHelpers.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -112,10 +114,12 @@ private:
 
 } // namespace
 
-GeneralSettingsPage::GeneralSettingsPage(DaemonClient *client, FriendsService *friends, QWidget *parent)
+GeneralSettingsPage::GeneralSettingsPage(DaemonClient *client, FriendsService *friends,
+                                         UpdateService *updates, QWidget *parent)
     : QWidget(parent)
     , m_client(client)
     , m_friends(friends)
+    , m_updates(updates)
     , m_identity(new QLabel(this))
     , m_export(new QPushButton(tr("&Export Identity…"), this))
     , m_import(new QPushButton(tr("&Import Identity…"), this))
@@ -142,6 +146,7 @@ GeneralSettingsPage::GeneralSettingsPage(DaemonClient *client, FriendsService *f
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(createAppBox());
+    layout->addWidget(createUpdatesBox());
     layout->addWidget(idBox);
     layout->addStretch();
 
@@ -239,6 +244,116 @@ void GeneralSettingsPage::refreshApp()
     if (!m_client->profile().isLocal())
         m_stopDaemon->setToolTip(tr("Relvia is connected to a daemon on another computer, which "
                                     "keeps running either way"));
+}
+
+QWidget *GeneralSettingsPage::createUpdatesBox()
+{
+    auto *box = new QGroupBox(tr("Updates"), this);
+    m_checkUpdates = new QCheckBox(tr("Check once a day whether a newer Relvia is &available"), box);
+    m_updatesNote = new QLabel(box);
+    m_updatesNote->setWordWrap(true);
+    Ui::makeSecondary(m_updatesNote);
+    m_updatesState = new QLabel(box);
+    m_updatesState->setWordWrap(true);
+    m_updatesState->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_checkNow = new QPushButton(tr("&Check Now"), box);
+    m_olderApp = new QLabel(box);
+    m_olderApp->setWordWrap(true);
+    Ui::makeSecondary(m_olderApp);
+
+    auto *row = new QHBoxLayout;
+    row->addWidget(m_updatesState, 1);
+    row->addWidget(m_checkNow, 0, Qt::AlignTop);
+    auto *l = new QVBoxLayout(box);
+    l->addWidget(m_checkUpdates);
+    l->addWidget(m_updatesNote);
+    l->addLayout(row);
+    l->addWidget(m_olderApp);
+
+    connect(m_checkUpdates, &QCheckBox::toggled, this, [this](bool on) {
+        if (on == m_updates->status().check)
+            return;
+        m_updates->setCheck(on, this, [this](const RpcError *e) {
+            if (e)
+                QMessageBox::warning(this, tr("Updates"), Ui::sentence(e->message));
+            refreshUpdates();
+        });
+    });
+    connect(m_checkNow, &QPushButton::clicked, this, [this] {
+        m_checking = true;
+        refreshUpdates();
+        m_updates->checkNow(this, [this](const RpcError *e) {
+            m_checking = false;
+            // A timeout isn't the end: the daemon still reports the result.
+            if (e && e->code != RpcError::Timeout)
+                QMessageBox::warning(this, tr("Updates"), Ui::sentence(e->message));
+            refreshUpdates();
+        });
+    });
+    connect(m_updates, &UpdateService::changed, this, &GeneralSettingsPage::refreshUpdates);
+    connect(m_client, &DaemonClient::stateChanged, this, &GeneralSettingsPage::refreshUpdates);
+    refreshUpdates();
+    return box;
+}
+
+void GeneralSettingsPage::refreshUpdates()
+{
+    const bool connected = m_client->state() == DaemonClient::State::Connected;
+    const bool supported = m_updates->isSupported();
+    const UpdateStatus &st = m_updates->status();
+    const QString app = QApplication::applicationVersion();
+    const QString daemon = m_client->status().version;
+    const bool local = m_client->profile().isLocal();
+
+    {
+        const QSignalBlocker block(m_checkUpdates);
+        m_checkUpdates->setChecked(supported && st.check);
+    }
+    m_checkUpdates->setEnabled(supported && m_updates->isLoaded());
+    m_checkNow->setEnabled(supported && m_updates->isLoaded() && !m_checking);
+
+    if (!connected)
+        m_updatesNote->setText(tr("Not connected to the daemon."));
+    else if (!supported)
+        m_updatesNote->setText(tr("The daemon needs a newer Relvia to check for updates."));
+    else if (local)
+        m_updatesNote->setText(tr("Relvia asks relvia.drakai.xyz, which learns your internet address and "
+                                  "Relvia version, nothing else. Nothing is downloaded or installed."));
+    else
+        m_updatesNote->setText(tr("The daemon on “%1” asks relvia.drakai.xyz, which learns its internet "
+                                  "address and Relvia version, nothing else. Nothing is downloaded or "
+                                  "installed.")
+                                   .arg(m_client->profile().name));
+
+    QStringList lines;
+    if (supported && m_updates->isLoaded()) {
+        const UpdateNotice n = UpdateNotice::from(st, app, local, m_client->profile().name);
+        if (m_checking)
+            lines << tr("Checking…");
+        else if (n.show)
+            lines << n.text;
+        else if (!st.latest.isEmpty())
+            lines << tr("Relvia %1 is the latest release.").arg(st.latest);
+        if (st.checkedAt.isValid())
+            lines << tr("Last checked %1.")
+                         .arg(QLocale().toString(st.checkedAt.toLocalTime(), QLocale::ShortFormat));
+        else if (st.error.isEmpty() && !m_checking)
+            lines << tr("Not checked yet.");
+        if (!st.error.isEmpty() && st.errorAt.isValid())
+            lines << tr("Couldn't check %1: %2")
+                         .arg(QLocale().toString(st.errorAt.toLocalTime(), QLocale::ShortFormat), st.error);
+        else if (!st.error.isEmpty())
+            lines << tr("Couldn't check: %1").arg(st.error);
+    }
+    m_updatesState->setText(lines.join(u'\n'));
+    m_updatesState->setVisible(!lines.isEmpty());
+
+    // Without any check: an app older than the daemon it controls.
+    const bool older = connected && ReleaseVersion::isNewer(daemon, app);
+    m_olderApp->setText(older ? tr("This app (Relvia %1) is older than the daemon it controls (Relvia %2).")
+                                    .arg(app, daemon)
+                              : QString());
+    m_olderApp->setVisible(older);
 }
 
 void GeneralSettingsPage::refresh()

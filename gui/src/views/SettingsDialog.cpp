@@ -748,13 +748,13 @@ void DownloadsSettingsPage::apply(const DownloadSettingsChange &change)
 }
 
 SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
-                               TransfersService *transfers, QWidget *parent)
+                               TransfersService *transfers, UpdateService *updates, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("Settings — %1").arg(client->profile().name));
 
     auto *tabs = new QTabWidget(this);
-    tabs->addTab(new GeneralSettingsPage(client, friends, tabs), tr("General"));
+    tabs->addTab(new GeneralSettingsPage(client, friends, updates, tabs), tr("General"));
     tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Transfers"));
     tabs->addTab(new SharingSettingsPage(client, tabs), tr("Sharing"));
     tabs->addTab(new NetworkSettingsPage(client, tabs), tr("Network"));
