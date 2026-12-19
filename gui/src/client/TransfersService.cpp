@@ -52,11 +52,8 @@ const Download *TransfersService::download(qint64 id) const
 
 const DownloadGroup *TransfersService::group(qint64 id) const
 {
-    for (const DownloadGroup &g : m_groups) {
-        if (g.id == id)
-            return &g;
-    }
-    return nullptr;
+    const int row = m_groupRows.value(id, -1);
+    return row < 0 ? nullptr : &m_groups.at(row);
 }
 
 const Download *TransfersService::unfinished(const QString &hash, qint64 size) const
@@ -223,15 +220,47 @@ void TransfersService::finishLoad()
 void TransfersService::reindex()
 {
     m_rows.clear();
+    m_groupRows.clear();
     m_unfinished.clear();
     m_completed.clear();
+    m_running = m_paused = m_finished = 0;
+    m_groupCounts.clear();
     for (int i = 0; i < m_downloads.size(); ++i) {
         const Download &d = m_downloads.at(i);
         m_rows.insert(d.id, i);
+        account(d, 1);
+    }
+    for (int i = 0; i < m_groups.size(); ++i)
+        m_groupRows.insert(m_groups.at(i).id, i);
+}
+
+void TransfersService::account(const Download &d, int sign)
+{
+    const QString key = contentKey(d.hash, d.size);
+    QMultiHash<QString, qint64> *byContent = !d.isFinished() ? &m_unfinished
+                                             : d.isCompleted() ? &m_completed
+                                                               : nullptr;
+    if (byContent) {
+        if (sign > 0)
+            byContent->insert(key, d.id);
+        else
+            byContent->remove(key, d.id);
+    }
+    if (d.isActive() || d.isQueued())
+        m_running += sign;
+    else if (d.isPaused())
+        m_paused += sign;
+    else if (d.isFinished())
+        m_finished += sign;
+    if (d.groupId != 0) {
+        GroupCount &g = m_groupCounts[d.groupId];
+        g.files += sign;
         if (!d.isFinished())
-            m_unfinished.insert(contentKey(d.hash, d.size), d.id);
-        else if (d.isCompleted())
-            m_completed.insert(contentKey(d.hash, d.size), d.id);
+            g.unfinished += sign;
+        else if (d.isFailed())
+            g.failed += sign;
+        if (g.files == 0)
+            m_groupCounts.remove(d.groupId);
     }
 }
 
@@ -291,10 +320,9 @@ void TransfersService::onNotification(const QString &method, const QJsonValue &p
             return;
         }
         const bool wasCompleted = m_downloads.at(row).isCompleted();
-        const QString oldState = m_downloads.at(row).state;
+        account(m_downloads.at(row), -1);
         m_downloads[row] = d;
-        if (oldState != d.state)
-            reindex();
+        account(d, 1);
         Q_EMIT downloadChanged(row);
         if (!wasCompleted && d.isCompleted())
             Q_EMIT downloadCompleted(d);

@@ -109,13 +109,8 @@ void TrayIcon::updateState()
 void TrayIcon::updateMenu()
 {
     const bool connected = m_client->state() == DaemonClient::State::Connected;
-    bool canPause = false, canResume = false;
-    for (const Download &d : m_transfers->downloads()) {
-        canPause |= d.isActive() || d.isQueued();
-        canResume |= d.isPaused();
-    }
-    m_pause->setEnabled(connected && canPause);
-    m_resume->setEnabled(connected && canResume);
+    m_pause->setEnabled(connected && m_transfers->runningCount() > 0);
+    m_resume->setEnabled(connected && m_transfers->pausedCount() > 0);
 }
 
 void TrayIcon::pauseAll(bool pause)

@@ -347,11 +347,7 @@ void MainWindow::updateTransfersSummary()
     m_transferText->setVisible(!parts.isEmpty());
 
     // Unfinished downloads on the navigation item.
-    int running = 0;
-    for (const Download &d : m_transfers->downloads()) {
-        if (d.isActive() || d.isQueued())
-            ++running;
-    }
+    const int running = m_transfers->runningCount();
     if (QListWidgetItem *item = m_nav->item(m_transfersRow))
         item->setText(running > 0 ? tr("Transfers (%1)").arg(running) : tr("Transfers"));
 }

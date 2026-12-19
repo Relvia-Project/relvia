@@ -22,11 +22,13 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPushButton>
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 #include <QUrl>
@@ -275,7 +277,14 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
         updateCounts();
         updateActions();
     });
-    connect(m_downloadsModel, &QAbstractItemModel::dataChanged, this, &TransfersPage::updateActions);
+    // Rows change with every event and progress tick, often many at once:
+    // look at the selection once they're all in.
+    m_actionsLater = new QTimer(this);
+    m_actionsLater->setSingleShot(true);
+    m_actionsLater->setInterval(0);
+    connect(m_actionsLater, &QTimer::timeout, this, &TransfersPage::updateActions);
+    connect(m_downloadsModel, &QAbstractItemModel::dataChanged, m_actionsLater,
+            qOverload<>(&QTimer::start));
     connect(m_downloads->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             &TransfersPage::updateActions);
     connect(m_downloads->selectionModel(), &QItemSelectionModel::currentChanged, this,
@@ -322,10 +331,10 @@ TransfersPage::Selection TransfersPage::selection() const
 {
     Selection s;
     const QModelIndexList rows = m_downloads->selectionModel()->selectedRows();
-    QList<qint64> seen;
+    QSet<qint64> seen; // a folder download may have thousands of files
     auto addDownload = [&](const Download *d) {
         if (!seen.contains(d->id)) {
-            seen.append(d->id);
+            seen.insert(d->id);
             s.downloads.append(d);
         }
     };
@@ -382,8 +391,7 @@ void TransfersPage::updateActions()
         if (d->isPaused() || d->isFailed())
             canResume = true;
     }
-    const bool anyFinished = std::any_of(m_transfers->downloads().begin(), m_transfers->downloads().end(),
-                                         [](const Download &d) { return d.isFinished(); });
+    const bool anyFinished = m_transfers->finishedCount() > 0;
     m_resume->setEnabled(connected && canResume);
     m_pause->setEnabled(connected && canPause);
     m_move->setEnabled(connected && unfinished);
@@ -432,11 +440,7 @@ void TransfersPage::updateActions()
 
 void TransfersPage::updateCounts()
 {
-    int running = 0;
-    for (const Download &d : m_transfers->downloads()) {
-        if (d.isActive() || d.isQueued())
-            ++running;
-    }
+    const int running = m_transfers->runningCount();
     const int uploading = int(std::count_if(m_transfers->uploads().begin(), m_transfers->uploads().end(),
                                             [](const Upload &u) { return u.active; }));
     m_tabs->setTabText(0, running > 0 ? tr("Downloads (%1)").arg(running) : tr("Downloads"));

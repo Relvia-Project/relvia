@@ -48,39 +48,29 @@ DownloadNotices::DownloadNotices(TransfersService *transfers, QObject *parent)
 
 void DownloadNotices::checkGroups()
 {
-    struct Count
-    {
-        QList<const Download *> members;
-        int unfinished = 0;
-        int failed = 0;
-    };
-    QHash<qint64, Count> counts;
-    for (const Download &d : m_transfers->downloads()) {
-        if (!m_groups.contains(d.groupId))
-            continue;
-        Count &c = counts[d.groupId];
-        c.members.append(&d);
-        if (!d.isFinished())
-            ++c.unfinished;
-        else if (d.isFailed())
-            ++c.failed;
-    }
+    // The service keeps per-folder counts, so a folder download that is
+    // still going costs nothing here; its files are gathered once it's done.
     for (auto it = m_groups.begin(); it != m_groups.end();) {
-        const auto c = counts.constFind(*it);
-        if (c == counts.cend()) {
+        const TransfersService::GroupCount c = m_transfers->groupCount(*it);
+        if (c.files == 0) {
             it = m_groups.erase(it); // gone (cleared, cancelled, disconnected)
             continue;
         }
-        if (c->unfinished > 0) {
+        if (c.unfinished > 0) {
             ++it;
             continue;
         }
+        QList<const Download *> members;
+        for (const Download &d : m_transfers->downloads()) {
+            if (d.groupId == *it)
+                members.append(&d);
+        }
         const DownloadGroup *g = m_transfers->group(*it);
         add(Item{.groupId = *it,
-                 .name = g ? g->name : c->members.first()->name,
-                 .path = downloadGroupRoot(c->members),
-                 .files = int(c->members.size()),
-                 .failed = c->failed});
+                 .name = g ? g->name : members.first()->name,
+                 .path = downloadGroupRoot(members),
+                 .files = c.files,
+                 .failed = c.failed});
         it = m_groups.erase(it);
     }
 }

@@ -43,6 +43,19 @@ public:
     // A completed download of this content still in the list, if any.
     const Download *completed(const QString &hash, qint64 size) const;
 
+    // Counts, kept up to date as events come (not recounted each time).
+    int runningCount() const { return m_running; }   // active or queued
+    int pausedCount() const { return m_paused; }
+    int finishedCount() const { return m_finished; } // completed or failed
+    struct GroupCount
+    {
+        int files = 0;
+        int unfinished = 0;
+        int failed = 0;
+    };
+    // A folder download's files (none if it isn't in the list).
+    GroupCount groupCount(qint64 groupId) const { return m_groupCounts.value(groupId); }
+
     // dir: daemon-side folder; empty for the download folder.
     void addFile(const QString &friendId, const QString &hash, qint64 size, const QString &name,
                  const QString &dir, QObject *context,
@@ -99,7 +112,11 @@ private:
     void fetchPage(quint64 gen, quint64 request);
     void finishLoad();
     void setUploads(const QJsonObject &o);
+    // Rebuilds the lookups and counts below from the whole list.
     void reindex();
+    // Adds a download to the lookups and counts (sign 1), or takes it out
+    // (-1), so a state change costs as much as one download, not the list.
+    void account(const Download &d, int sign);
     void call(const QString &method, const QJsonValue &params, QObject *context,
               std::function<void(const QJsonValue &, const RpcError *)> done);
     void callDone(const QString &method, const QJsonValue &params, QObject *context, Done done);
@@ -131,8 +148,14 @@ private:
     qint64 m_lastSeq = -1;
 
     QHash<qint64, int> m_rows;
-    QHash<QString, qint64> m_unfinished; // "hash:size" -> id
-    QHash<QString, qint64> m_completed;
+    QHash<qint64, int> m_groupRows; // group id -> row in m_groups
+    // "hash:size" -> ids (the same content may be downloaded twice).
+    QMultiHash<QString, qint64> m_unfinished;
+    QMultiHash<QString, qint64> m_completed;
+    int m_running = 0;
+    int m_paused = 0;
+    int m_finished = 0;
+    QHash<qint64, GroupCount> m_groupCounts;
     QList<Upload> m_uploads;
     DownloadSettings m_settings;
     double m_downloadRate = 0;

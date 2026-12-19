@@ -6,8 +6,10 @@
 #include "models/StatusIcon.h"
 
 #include <QLocale>
+#include <QSet>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 using namespace Qt::StringLiterals;
@@ -90,18 +92,26 @@ void DownloadsModel::rebuild()
     beginResetModel();
     m_top.clear();
     m_where.clear();
+    m_groupTop.clear();
+    m_counted.clear();
     const QList<Download> &all = m_transfers->downloads();
     QHash<qint64, int> groups; // group id -> top row
     for (int i = 0; i < all.size(); ++i) {
         const Download &d = all.at(i);
         if (d.groupId == 0) {
-            m_top.append(Top{0, i, {}, d.position});
+            Top t;
+            t.row = i;
+            t.position = d.position;
+            m_top.append(t);
             continue;
         }
         auto it = groups.find(d.groupId);
         if (it == groups.end()) {
             it = groups.insert(d.groupId, int(m_top.size()));
-            m_top.append(Top{d.groupId, -1, {}, d.position});
+            Top t;
+            t.groupId = d.groupId;
+            t.position = d.position;
+            m_top.append(t);
         }
         Top &t = m_top[*it];
         t.members.append(i);
@@ -115,11 +125,25 @@ void DownloadsModel::rebuild()
     std::stable_sort(m_top.begin(), m_top.end(),
                      [](const Top &a, const Top &b) { return a.position < b.position; });
     for (int r = 0; r < m_top.size(); ++r) {
-        const Top &t = m_top.at(r);
-        if (t.groupId == 0)
+        Top &t = m_top[r];
+        if (t.groupId == 0) {
             m_where.insert(t.row, {r, -1});
-        for (int c = 0; c < t.members.size(); ++c)
-            m_where.insert(t.members.at(c), {r, c});
+            continue;
+        }
+        m_groupTop.insert(t.groupId, r);
+        QSet<QString> friends;
+        for (int c = 0; c < t.members.size(); ++c) {
+            const int row = t.members.at(c);
+            const Download &d = all.at(row);
+            m_where.insert(row, {r, c});
+            const Totals one = totalsOf(d);
+            m_counted.insert(row, one);
+            t.totals += one;
+            if (!friends.contains(d.friendId)) {
+                friends.insert(d.friendId);
+                t.friendIds.append(d.friendId);
+            }
+        }
     }
     endResetModel();
 }
@@ -127,12 +151,20 @@ void DownloadsModel::rebuild()
 void DownloadsModel::rowsChanged(const QList<int> &rows)
 {
     QList<int> tops;
+    const QList<Download> &all = m_transfers->downloads();
     for (int row : rows) {
         const auto it = m_where.constFind(row);
         if (it == m_where.cend())
             continue;
         const auto [top, child] = *it;
         if (child >= 0) {
+            // Swap this file's old share of the folder's totals for its new one.
+            Totals &counted = m_counted[row];
+            const Totals now = totalsOf(all.at(row));
+            Totals &tot = m_top[top].totals;
+            tot -= counted;
+            tot += now;
+            counted = now;
             const QModelIndex parent = index(top, 0);
             Q_EMIT dataChanged(index(child, 0, parent), index(child, ColumnCount - 1, parent));
         }
@@ -191,13 +223,18 @@ QModelIndex DownloadsModel::indexOfDownload(qint64 id) const
     return child < 0 ? index(top, 0) : index(child, 0, index(top, 0));
 }
 
+const DownloadsModel::Totals *DownloadsModel::groupTotals(const QModelIndex &index) const
+{
+    if (!index.isValid() || index.model() != this || index.internalId() != 0)
+        return nullptr;
+    const Top &t = m_top.at(index.row());
+    return t.groupId == 0 ? nullptr : &t.totals;
+}
+
 QModelIndex DownloadsModel::indexOfGroup(qint64 id) const
 {
-    for (int r = 0; r < m_top.size(); ++r) {
-        if (m_top.at(r).groupId == id)
-            return index(r, 0);
-    }
-    return {};
+    const int r = m_groupTop.value(id, -1);
+    return r < 0 ? QModelIndex() : index(r, 0);
 }
 
 QModelIndex DownloadsModel::index(int row, int column, const QModelIndex &parent) const
@@ -280,26 +317,62 @@ QString DownloadsModel::Totals::state() const
     return u"completed"_s;
 }
 
+DownloadsModel::Totals &DownloadsModel::Totals::operator+=(const Totals &o)
+{
+    size += o.size;
+    done += o.done;
+    rate += o.rate;
+    files += o.files;
+    completed += o.completed;
+    failed += o.failed;
+    active += o.active;
+    queued += o.queued;
+    paused += o.paused;
+    return *this;
+}
+
+DownloadsModel::Totals &DownloadsModel::Totals::operator-=(const Totals &o)
+{
+    size -= o.size;
+    done -= o.done;
+    rate -= o.rate;
+    files -= o.files;
+    completed -= o.completed;
+    failed -= o.failed;
+    active -= o.active;
+    queued -= o.queued;
+    paused -= o.paused;
+    return *this;
+}
+
+DownloadsModel::Totals DownloadsModel::totalsOf(const Download &d)
+{
+    Totals t;
+    t.files = 1;
+    t.size = d.size;
+    t.done = d.isCompleted() ? d.size : d.doneBytes;
+    if (d.isActive()) {
+        t.active = 1;
+        // Whole bytes per second: sums of whole numbers stay exact however
+        // often shares are added and taken out again.
+        t.rate = std::round(d.bytesPerSec);
+    } else if (d.isQueued()) {
+        t.queued = 1;
+    } else if (d.isPaused()) {
+        t.paused = 1;
+    } else if (d.isFailed()) {
+        t.failed = 1;
+    } else if (d.isCompleted()) {
+        t.completed = 1;
+    }
+    return t;
+}
+
 DownloadsModel::Totals DownloadsModel::totals(const QList<const Download *> &downloads)
 {
     Totals t;
-    for (const Download *d : downloads) {
-        ++t.files;
-        t.size += d->size;
-        t.done += d->isCompleted() ? d->size : d->doneBytes;
-        if (d->isActive()) {
-            ++t.active;
-            t.rate += d->bytesPerSec;
-        } else if (d->isQueued()) {
-            ++t.queued;
-        } else if (d->isPaused()) {
-            ++t.paused;
-        } else if (d->isFailed()) {
-            ++t.failed;
-        } else if (d->isCompleted()) {
-            ++t.completed;
-        }
-    }
+    for (const Download *d : downloads)
+        t += totalsOf(*d);
     return t;
 }
 
@@ -420,11 +493,7 @@ QVariant DownloadsModel::downloadData(const Download &d, int column, int role) c
 QVariant DownloadsModel::groupData(const Top &t, int column, int role) const
 {
     const DownloadGroup *g = m_transfers ? m_transfers->group(t.groupId) : nullptr;
-    QList<const Download *> members;
-    const QList<Download> &all = m_transfers->downloads();
-    for (int row : t.members)
-        members.append(&all.at(row));
-    const Totals tot = totals(members);
+    const Totals &tot = t.totals;
     const QString name = g ? g->name : QString();
     switch (role) {
     case Qt::DisplayRole:
@@ -455,8 +524,8 @@ QVariant DownloadsModel::groupData(const Top &t, int column, int role) const
                                   : QString();
         case FromColumn: {
             QStringList names;
-            for (const Download *d : members) {
-                const QString n = friendName(d->friendId);
+            for (const QString &id : t.friendIds) {
+                const QString n = friendName(id);
                 if (!names.contains(n))
                     names.append(n);
             }

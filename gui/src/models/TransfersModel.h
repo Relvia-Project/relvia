@@ -69,8 +69,15 @@ public:
         int queued = 0;
         int paused = 0;
         QString state() const;
+        Totals &operator+=(const Totals &o);
+        Totals &operator-=(const Totals &o);
+        bool operator==(const Totals &) const = default;
     };
+    // One download's share of its folder download's totals.
+    static Totals totalsOf(const Download &d);
     static Totals totals(const QList<const Download *> &downloads);
+    // A folder download row's totals (null for other rows).
+    const Totals *groupTotals(const QModelIndex &index) const;
 
     QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
     QModelIndex parent(const QModelIndex &child) const override;
@@ -88,6 +95,10 @@ private:
         int row = -1;          // a single download (row in the service's list)
         QList<int> members;    // a folder download's rows in the service's list
         qint64 position = 0;
+        // A folder download's totals, kept up to date in rowsChanged, and
+        // the friends its files come from (in order of first appearance).
+        Totals totals;
+        QStringList friendIds;
     };
 
     void rebuild();
@@ -101,6 +112,10 @@ private:
     QIcon m_folderIcon;
     QList<Top> m_top;
     QHash<int, QPair<int, int>> m_where; // service row -> (top row, child row or -1)
+    QHash<qint64, int> m_groupTop;       // group id -> top row
+    // Each folder download file's share of its totals as last counted
+    // (service row -> totals), to take out when it changes.
+    QHash<int, Totals> m_counted;
 };
 
 // Uploads: files friends are downloading from us, or did recently.

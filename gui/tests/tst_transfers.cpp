@@ -8,6 +8,8 @@
 #include "models/TransfersModel.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QRandomGenerator>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -394,6 +396,169 @@ private Q_SLOTS:
         QTRY_VERIFY(!s.download(10));
         QTest::qWait(600);
         QCOMPARE(got.size(), 2);
+    }
+
+    // The service's counts and lookups and the model's folder totals are
+    // kept up to date event by event rather than recounted: after a long
+    // run of random state and progress events they still match a recount.
+    void incrementalCounts()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        d.on("uploads.list", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        QJsonArray list;
+        for (qint64 id = 1; id <= 40; ++id) {
+            const qint64 group = id <= 4 ? 0 : (id <= 30 ? 7 : 8);
+            QJsonObject o = download(id, group, u"f%1"_s.arg(id), u"queued"_s, 1000 + id, 0, id);
+            o.insert("friend", id % 3 == 0 ? u"F2"_s : u"F1"_s);
+            list.append(o);
+        }
+        // The same file twice (in and outside a folder download).
+        QJsonObject twin = list.at(1).toObject();
+        twin.insert("hash", list.at(10).toObject().value("hash"));
+        twin.insert("size", list.at(10).toObject().value("size"));
+        list[1] = twin;
+        const QJsonArray groups{QJsonObject{{"id", 7}, {"name", "A"}, {"dir", "/dl"}},
+                                QJsonObject{{"id", 8}, {"name", "B"}, {"dir", "/dl"}}};
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list}, {"groups", groups}};
+        });
+        QVERIFY(d.listen());
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        DownloadsModel model(&s);
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+
+        const auto check = [&] {
+            int running = 0, paused = 0, finished = 0;
+            QHash<qint64, TransfersService::GroupCount> groupsSeen;
+            for (const Download &x : s.downloads()) {
+                running += x.isActive() || x.isQueued();
+                paused += x.isPaused();
+                finished += x.isFinished();
+                if (x.groupId) {
+                    auto &g = groupsSeen[x.groupId];
+                    ++g.files;
+                    g.unfinished += !x.isFinished();
+                    g.failed += x.isFailed();
+                }
+                // Lookups by content find a download of it in that state,
+                // whenever there is one.
+                auto any = [&](auto pred) {
+                    return std::ranges::any_of(s.downloads(), [&](const Download &y) {
+                        return y.hash == x.hash && y.size == x.size && pred(y);
+                    });
+                };
+                const Download *u = s.unfinished(x.hash, x.size);
+                QCOMPARE(u != nullptr, any([](const Download &y) { return !y.isFinished(); }));
+                QVERIFY(!u || (u->hash == x.hash && !u->isFinished()));
+                const Download *done = s.completed(x.hash, x.size);
+                QCOMPARE(done != nullptr, any([](const Download &y) { return y.isCompleted(); }));
+                QVERIFY(!done || (done->hash == x.hash && done->isCompleted()));
+            }
+            QCOMPARE(s.runningCount(), running);
+            QCOMPARE(s.pausedCount(), paused);
+            QCOMPARE(s.finishedCount(), finished);
+            for (qint64 g : {7, 8}) {
+                QCOMPARE(s.groupCount(g).files, groupsSeen[g].files);
+                QCOMPARE(s.groupCount(g).unfinished, groupsSeen[g].unfinished);
+                QCOMPARE(s.groupCount(g).failed, groupsSeen[g].failed);
+                const QModelIndex gi = model.indexOfGroup(g);
+                QVERIFY(gi.isValid());
+                QVERIFY(model.groupTotals(gi));
+                QVERIFY(*model.groupTotals(gi) == DownloadsModel::totals(model.downloadsAt(gi)));
+                QCOMPARE(s.group(g)->id, g);
+            }
+        };
+        check();
+
+        static const QStringList states{u"queued"_s, u"active"_s, u"paused"_s, u"completed"_s,
+                                        u"failed"_s};
+        QRandomGenerator rng(8); // fixed: the same run every time
+        qint64 marker = 0;       // a unique doneBytes, to know the last event is in
+        for (int batch = 0; batch < 20; ++batch) {
+            qint64 lastId = 0;
+            for (int i = 0; i < 25; ++i) {
+                const qsizetype at = rng.bounded(int(list.size()));
+                QJsonObject o = list.at(at).toObject();
+                lastId = o.value("id").toInteger();
+                ++marker;
+                if (rng.bounded(2) == 0) {
+                    o.insert("state", states.at(rng.bounded(int(states.size()))));
+                    o.insert("doneBytes", marker);
+                    o.insert("bytesPerSec", rng.bounded(100000) / 7.0);
+                    list[at] = o;
+                    d.notifyAll("download.state", o);
+                } else {
+                    // Progress for whatever it is now (the daemon sends it
+                    // for active ones; the GUI must cope either way).
+                    o.insert("doneBytes", marker);
+                    o.insert("bytesPerSec", rng.bounded(100000) / 7.0);
+                    list[at] = o;
+                    d.notifyAll("download.progress",
+                                QJsonObject{{"bytesPerSec", 0},
+                                            {"downloads", QJsonArray{QJsonObject{
+                                                              {"id", lastId},
+                                                              {"doneBytes", marker},
+                                                              {"bytesPerSec", o.value("bytesPerSec")}}}}});
+                }
+            }
+            QVERIFY(wait(s, [&] { return s.download(lastId)->doneBytes == marker; }));
+            check();
+        }
+    }
+
+    // A big folder download finishing one file at a time: each event costs
+    // about as much as one download, not the whole list.
+    void bigFolderEvents()
+    {
+        constexpr int Files = 20000;
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        d.on("uploads.list", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        QJsonArray list;
+        for (qint64 id = 1; id <= Files; ++id) {
+            QJsonObject o = download(id, 7, u"f%1"_s.arg(id), u"queued"_s, 10, 0, id);
+            o.insert("hash", QString::number(id).rightJustified(64, u'0'));
+            list.append(o);
+        }
+        const QJsonArray groups{QJsonObject{{"id", 7}, {"name", "Big"}, {"dir", "/dl"}}};
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list}, {"groups", groups}};
+        });
+        QVERIFY(d.listen());
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        DownloadsModel model(&s);
+        DownloadNotices notices(&s);
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+        QCOMPARE(s.downloads().size(), Files);
+
+        QElapsedTimer timer;
+        timer.start();
+        for (const QJsonValue &v : std::as_const(list)) {
+            QJsonObject o = v.toObject();
+            o.insert("state", "completed");
+            d.notifyAll("download.state", o);
+        }
+        QVERIFY(QTest::qWaitFor([&] { return s.finishedCount() == Files; }, 120000));
+        const qint64 ms = timer.elapsed();
+        qInfo("%d state events took %lld ms", Files, ms);
+        const QModelIndex gi = model.indexOfGroup(7);
+        QCOMPARE(model.groupTotals(gi)->completed, Files);
+        // Recounting the list on each event took minutes; now it's seconds
+        // even in a debug build.
+        QVERIFY2(ms < 30000, qPrintable(u"%1 ms"_s.arg(ms)));
     }
 
     // Lost events reload the list: a gap in the seqs of download.state, a

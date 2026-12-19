@@ -18,6 +18,7 @@ class QPushButton;
 class QSortFilterProxyModel;
 class QSplitter;
 class QStackedWidget;
+class QTimer;
 class QTabWidget;
 class QToolButton;
 class QTreeView;
@@ -87,6 +88,7 @@ private:
     QToolButton *m_move;
     QPushButton *m_cancel;
     QPushButton *m_clear;
+    QTimer *m_actionsLater = nullptr; // updateActions once rows stop changing
 
     QList<qint64> m_savedExpanded;
     QList<qint64> m_savedIds;
