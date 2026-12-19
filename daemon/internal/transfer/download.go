@@ -1300,34 +1300,57 @@ func (m *Manager) complete(j *job, hashes []byte) error {
 }
 
 // place moves the part file (or a new empty file) to a free name in the
-// target folder.
+// target folder. It never replaces a file: if one appears under the name
+// picked before the move, the next free name is tried.
 func (m *Manager) place(rec store.Download) (string, error) {
 	if err := os.MkdirAll(rec.Dir, 0o755); err != nil {
 		return "", localf("can't create %s: %w", rec.Dir, err)
 	}
 	windows := runtime.GOOS == "windows"
-	dest, err := freePath(rec.Dir, SafeName(rec.Name, runtime.GOOS), windows)
-	if err != nil {
-		return "", localf("can't name the file in %s: %w", rec.Dir, err)
+	for attempt := 0; ; attempt++ {
+		dest, err := freePath(rec.Dir, SafeName(rec.Name, runtime.GOOS), windows)
+		if err != nil {
+			return "", localf("can't name the file in %s: %w", rec.Dir, err)
+		}
+		err = moveTo(rec, dest)
+		if errors.Is(err, fs.ErrExist) && attempt < 100 {
+			continue // taken since freePath looked
+		}
+		if err != nil {
+			return "", localf("can't move the file to %s: %w", dest, err)
+		}
+		if rec.Size > 0 {
+			// Before Completed indexes it: on Windows this changes its
+			// mtime.
+			markDownloaded(dest)
+		}
+		return dest, nil
 	}
+}
+
+// moveTo moves the part file (or a new empty file) to dest, failing with
+// fs.ErrExist if dest exists.
+func moveTo(rec store.Download, dest string) error {
 	if rec.Size == 0 {
 		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
-			return "", localf("can't create %s: %w", dest, err)
+			return err
 		}
-		return dest, f.Close()
+		return f.Close()
 	}
-	if err := os.Rename(rec.PartPath, dest); err != nil {
-		// Probably another volume: copy, then delete the part file.
-		if cerr := copyFile(rec.PartPath, dest); cerr != nil {
-			os.Remove(dest)
-			return "", localf("can't move the file to %s: %w", dest, cerr)
+	err := renameNoReplace(rec.PartPath, dest)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	// Probably another volume: copy, then delete the part file.
+	if err := copyFile(rec.PartPath, dest); err != nil {
+		if !errors.Is(err, fs.ErrExist) {
+			os.Remove(dest) // ours, half copied
 		}
-		os.Remove(rec.PartPath)
+		return err
 	}
-	// Before Completed indexes it: on Windows this changes its mtime.
-	markDownloaded(dest)
-	return dest, nil
+	os.Remove(rec.PartPath)
+	return nil
 }
 
 func copyFile(from, to string) error {

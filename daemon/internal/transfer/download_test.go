@@ -5,6 +5,9 @@ package transfer
 import (
 	"context"
 	"encoding/hex"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -12,6 +15,7 @@ import (
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 )
 
 // TestPartNamesOfDuplicates: identical files in one Add get numbered part
@@ -63,6 +67,49 @@ func TestConcurrentAddsOfSameContent(t *testing.T) {
 			t.Fatalf("two downloads share the part file %s", p)
 		}
 		seen[p] = true
+	}
+}
+
+// TestMoveNeverReplaces: moving a finished download to a name that was
+// taken meanwhile fails with fs.ErrExist and leaves both files alone.
+func TestMoveNeverReplaces(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	check := func(p, want string) {
+		t.Helper()
+		if got, err := os.ReadFile(p); err != nil || string(got) != want {
+			t.Fatalf("%s: %q, %v; want %q", filepath.Base(p), got, err, want)
+		}
+	}
+
+	part, dest := write("a.part", "download"), write("a.txt", "the user's")
+	if err := renameNoReplace(part, dest); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("rename onto an existing file: %v, want fs.ErrExist", err)
+	}
+	check(part, "download")
+	check(dest, "the user's")
+	if err := moveTo(store.Download{PartPath: part, Size: 8}, dest); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("moveTo an existing file: %v, want fs.ErrExist", err)
+	}
+	if err := moveTo(store.Download{Size: 0}, dest); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("moveTo (empty file) an existing file: %v, want fs.ErrExist", err)
+	}
+	check(part, "download")
+	check(dest, "the user's")
+
+	free := filepath.Join(dir, "b.txt")
+	if err := renameNoReplace(part, free); err != nil {
+		t.Fatal(err)
+	}
+	check(free, "download")
+	if _, err := os.Stat(part); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("part file still there: %v", err)
 	}
 }
 
