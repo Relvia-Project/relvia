@@ -203,6 +203,11 @@ var migrations = []string{
 	ALTER TABLE remote_files_new RENAME TO remote_files;
 	CREATE INDEX remote_files_content ON remote_files (root_hash, size);
 	ALTER TABLE remote_lists ADD COLUMN gen INTEGER NOT NULL DEFAULT 0;`,
+
+	// 12: the latest revision of each share, for the revision of what one
+	// friend can see (SharesRevision).
+	`CREATE INDEX files_share_rev ON files (share_id, rev);
+	CREATE INDEX removed_files_share_rev ON removed_files (share_id, rev);`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

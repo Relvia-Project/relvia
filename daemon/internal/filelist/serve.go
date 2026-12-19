@@ -125,14 +125,13 @@ func (w deadlineWriter) Write(b []byte) (int, error) {
 
 func (s *Service) serve(p identity.PeerID, req *pb.FileListRequest, st *quic.Stream) error {
 	ctx := s.ctx
-	shares := s.visible(p)
-	view := s.view(shares)
 	// Read the revision before the rows: anything changed meanwhile is
 	// sent again in the next delta.
-	rev, err := s.opts.Store.Revision(ctx)
+	shares, cur, err := s.current(ctx, p)
 	if err != nil {
 		return err
 	}
+	view, rev := cur.view, cur.rev
 	floor, err := s.opts.Store.TombstoneFloor(ctx)
 	if err != nil {
 		return err
@@ -200,7 +199,35 @@ func (s *Service) serve(p identity.PeerID, req *pb.FileListRequest, st *quic.Str
 		return err
 	}
 	st.SetWriteDeadline(time.Now().Add(ioTimeout))
-	return st.Close()
+	if err := st.Close(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.told[p] = cur
+	s.mu.Unlock()
+	return nil
+}
+
+// version identifies the list a friend can get from us: its view and
+// revision.
+type version struct {
+	view []byte
+	rev  int64
+}
+
+func (v version) equal(o version) bool { return v.rev == o.rev && bytes.Equal(v.view, o.view) }
+
+// current is the list a friend can get from us now: the shares they see
+// and its version. The revision is that of those shares alone, so changes
+// in folders a friend can't see neither reach nor show to them.
+func (s *Service) current(ctx context.Context, p identity.PeerID) ([]store.Share, version, error) {
+	shares := s.visible(p)
+	ids := make([]int64, len(shares))
+	for i, sh := range shares {
+		ids[i] = sh.ID
+	}
+	rev, err := s.opts.Store.SharesRevision(ctx, ids)
+	return shares, version{view: s.view(shares), rev: rev}, err
 }
 
 // LocalChanged says our list changed (files indexed or removed, or share
@@ -235,22 +262,55 @@ func (s *Service) announceLoop() {
 	}
 }
 
-// announce sends each connected friend the current view and revision of
-// our list for them.
+// announce sends each connected friend whose list from us changed its
+// new view and revision.
 func (s *Service) announce() {
-	rev, err := s.opts.Store.Revision(s.ctx)
-	if err != nil {
-		return
-	}
 	for _, p := range s.opts.Peers.Online() {
 		if !s.opts.Peers.HasFeature(p, Feature) {
 			continue
 		}
+		_, cur, err := s.current(s.ctx, p)
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		last, ok := s.told[p]
+		s.mu.Unlock()
+		if ok && last.equal(cur) {
+			continue
+		}
 		env := &pb.Envelope{Msg: &pb.Envelope_FileListUpdate{FileListUpdate: &pb.FileListUpdate{
-			View: s.view(s.visible(p)), Revision: uint64(rev),
+			View: cur.view, Revision: uint64(cur.rev),
 		}}}
-		if err := s.opts.Peers.Send(p, env); err != nil && !errors.Is(err, peer.ErrOffline) && !errors.Is(err, context.Canceled) {
-			s.log.Debug("announce file list", "peer", p.Fingerprint(), "err", err)
+		if err := s.opts.Peers.Send(p, env); err != nil {
+			if !errors.Is(err, peer.ErrOffline) && !errors.Is(err, context.Canceled) {
+				s.log.Debug("announce file list", "peer", p.Fingerprint(), "err", err)
+			}
+			continue
+		}
+		s.mu.Lock()
+		s.told[p] = cur
+		s.mu.Unlock()
+	}
+}
+
+// pruneLoop runs prune (pruning tombstones) every interval, so removal
+// records don't pile up on a daemon that runs for months.
+func (s *Service) pruneLoop(every time.Duration, prune func(context.Context) error) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := prune(s.ctx); err != nil && s.ctx.Err() == nil {
+			s.log.Warn("prune removal records", "err", err)
 		}
 	}
+}
+
+func (s *Service) pruneTombstones(ctx context.Context) error {
+	return s.opts.Store.PruneTombstones(ctx, keepTombstones)
 }

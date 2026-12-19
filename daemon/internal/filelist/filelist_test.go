@@ -5,7 +5,9 @@ package filelist
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
@@ -196,5 +198,26 @@ func TestStagedSnapshot(t *testing.T) {
 	s.mu.Unlock()
 	if s.ix.Len() != 0 || l.staged != nil {
 		t.Fatalf("%d docs left", s.ix.Len())
+	}
+}
+
+// Tombstones are pruned periodically, not only at startup.
+func TestPruneLoop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := New(ctx, Options{})
+	var runs atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.pruneLoop(5*time.Millisecond, func(context.Context) error { runs.Add(1); return nil })
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for runs.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if runs.Load() < 3 {
+		t.Fatalf("pruned %d times", runs.Load())
 	}
 }

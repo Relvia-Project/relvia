@@ -946,7 +946,9 @@ func (x *ProfileUpdate) GetAddresses() []*Address {
 }
 
 // FileListUpdate, on the control stream, says the sender's list for the
-// receiver changed. The receiver fetches the changes when it likes.
+// receiver changed. The receiver fetches the changes when it likes. The
+// revision is that of the folders the receiver can see: changes elsewhere
+// neither move it nor send an update.
 type FileListUpdate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	View          []byte                 `protobuf:"bytes,1,opt,name=view,proto3" json:"view,omitempty"`

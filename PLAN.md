@@ -308,6 +308,10 @@ list** (names, directory structure, sizes, mtimes, root hashes; no chunk hashes)
   (download is only available while they're online).
 - Sync is **incremental**: each node keeps a revision number. On connect, a peer asks "changes
   since rev N" and gets a zstd-compressed delta, or a full snapshot if N is too old.
+  **(added)** The revision a friend sees is that of the folders they can see (the latest
+  change in those shares), and a node tells a friend about changes only when that, or the
+  set of folders, moved since it last told them or served them. So friends learn nothing,
+  not even timing, about changes in folders they can't see, and don't fetch empty deltas.
 - Lists are filtered per friend by share permissions before sending.
 - **(added)** A node sends at most four lists at once, one per friend. A request beyond that
   gets `FileListBusy {retry_after_ms}` (also while the node is still starting up); the
@@ -783,7 +787,8 @@ Each phase ends with something runnable and tested.
     full snapshot, otherwise a delta. Replies stream zstd-compressed frames per folder; the
     receiver applies them in batches of 5000 and records the revision at the end, so an
     interrupted snapshot is fetched in full again. Changes are announced on the control
-    stream, at most every 2 s.
+    stream, at most every 2 s. Tombstones are pruned to the newest 200,000 at startup and
+    daily.
   - **(added)** A full snapshot doesn't empty the copy it replaces. It is staged beside it:
     in SQLite as a new generation of the friend's `remote_files` rows, in memory as a
     second tree under a spare search-index owner that searches skip. When the end frame

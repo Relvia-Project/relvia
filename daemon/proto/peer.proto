@@ -94,7 +94,9 @@ message ProfileUpdate {
 // A sender serving too many lists replies with just a FileListBusy frame.
 
 // FileListUpdate, on the control stream, says the sender's list for the
-// receiver changed. The receiver fetches the changes when it likes.
+// receiver changed. The receiver fetches the changes when it likes. The
+// revision is that of the folders the receiver can see: changes elsewhere
+// neither move it nor send an update.
 message FileListUpdate {
   bytes view = 1;
   uint64 revision = 2;

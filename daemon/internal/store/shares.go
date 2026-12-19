@@ -399,6 +399,24 @@ func (s *Store) Revision(ctx context.Context) (int64, error) {
 	return strconv.ParseInt(v, 10, 64)
 }
 
+// SharesRevision is the latest revision at which a file in one of these
+// shares was added, changed or removed (0 if none): the revision of a list
+// made of them. Changes elsewhere don't move it.
+func (s *Store) SharesRevision(ctx context.Context, shares []int64) (int64, error) {
+	var rev int64
+	for _, id := range shares {
+		var r int64
+		err := s.db.QueryRowContext(ctx,
+			`SELECT MAX(COALESCE((SELECT MAX(rev) FROM files WHERE share_id = ?1), 0),
+			            COALESCE((SELECT MAX(rev) FROM removed_files WHERE share_id = ?1), 0))`, id).Scan(&r)
+		if err != nil {
+			return 0, err
+		}
+		rev = max(rev, r)
+	}
+	return rev, nil
+}
+
 func bumpRevision(ctx context.Context, tx *sql.Tx) (int64, error) {
 	var rev int64
 	err := tx.QueryRowContext(ctx,

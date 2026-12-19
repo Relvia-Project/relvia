@@ -31,8 +31,10 @@ const Feature = "filelist/1"
 
 const (
 	instanceKey = "filelist.instance"
-	// Each list's tombstones are pruned beyond this many.
+	// Each list's tombstones are pruned beyond this many, at startup and
+	// every pruneEvery.
 	keepTombstones = 200_000
+	pruneEvery     = 24 * time.Hour
 	// maxFiles caps one friend's list, so a misbehaving friend can't
 	// exhaust memory.
 	maxFiles = 5_000_000
@@ -94,6 +96,10 @@ type Service struct {
 	owners   map[identity.PeerID]uint32
 	ownerIDs []identity.PeerID
 	lists    map[identity.PeerID]*list
+	// told is the view and revision each friend last got from us, in an
+	// update or a transfer: announce skips friends it would tell nothing
+	// new.
+	told map[identity.PeerID]version
 	// spare is each friend's second search-index owner, for a full
 	// snapshot being staged; it trades places with owners when the
 	// snapshot is complete. ownerIDs maps both back to the friend.
@@ -152,6 +158,7 @@ func New(ctx context.Context, opts Options) *Service {
 		notify:  make(chan struct{}, 1),
 		owners:  map[identity.PeerID]uint32{},
 		spare:   map[identity.PeerID]uint32{},
+		told:    map[identity.PeerID]version{},
 		lists:   map[identity.PeerID]*list{},
 	}
 }
@@ -174,7 +181,7 @@ func (s *Service) Start() error {
 		}
 	}
 	s.instance = []byte(inst)
-	if err := s.opts.Store.PruneTombstones(ctx, keepTombstones); err != nil {
+	if err := s.pruneTombstones(ctx); err != nil {
 		s.log.Warn("prune removal records", "err", err)
 	}
 
@@ -209,10 +216,14 @@ func (s *Service) Start() error {
 	if total > 0 {
 		s.log.Info("friends' file lists loaded", "files", total, "took", time.Since(start).Round(time.Millisecond))
 	}
-	s.wg.Add(1)
+	s.wg.Add(2)
 	go func() {
 		defer s.wg.Done()
 		s.announceLoop()
+	}()
+	go func() {
+		defer s.wg.Done()
+		s.pruneLoop(pruneEvery, s.pruneTombstones)
 	}()
 	s.ready.Store(true)
 	for _, p := range s.opts.Peers.Online() {
@@ -491,6 +502,7 @@ func (s *Service) Forget(ctx context.Context, peer identity.PeerID) error {
 		s.clearLocked(l)
 		delete(s.lists, peer)
 	}
+	delete(s.told, peer)
 	s.mu.Unlock()
 	return s.opts.Store.ClearRemoteList(ctx, peer)
 }

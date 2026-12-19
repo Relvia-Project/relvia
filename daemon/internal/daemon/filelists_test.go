@@ -407,3 +407,53 @@ func TestFileListSnapshotStaged(t *testing.T) {
 	})
 	shows("Cinema")
 }
+
+// TestFileListUpdatesPerFriend: a change in a folder Bob can't see doesn't
+// reach him (no update, so no fetch), and a change he can see does.
+func TestFileListUpdatesPerFriend(t *testing.T) {
+	var served atomic.Int32
+	alice, _ := startDaemonWith(t, t.TempDir(), "", func(o *Options) {
+		o.listServe = func(busy bool) {
+			if !busy {
+				served.Add(1)
+			}
+		}
+	})
+	bob := startDaemon(t, "")
+	films, hidden := t.TempDir(), t.TempDir()
+	writeFiles(t, films, map[string]string{"Alien.mkv": "alien"})
+	writeFiles(t, hidden, map[string]string{"diary.txt": "secret"})
+	no := false
+	filmsShare := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: films, Name: "Films"})
+	hiddenShare := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: hidden, Name: "Hidden", AllFriends: &no})
+	indexed := func(id, files int64) {
+		t.Helper()
+		call[bool](t, alice, "shares.rescan", api.ShareIDParams{ID: id})
+		eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, id); return s.Files == files })
+	}
+	indexed(filmsShare.ID, 1)
+	indexed(hiddenShare.ID, 1)
+	aID, _ := befriend(t, alice, bob)
+	eventually(t, "Bob has Alice's list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == 1
+	})
+	before := served.Load()
+
+	writeFiles(t, hidden, map[string]string{"diary 2.txt": "more secrets"})
+	indexed(hiddenShare.ID, 2)
+	time.Sleep(3 * time.Second) // longer than filelist's announceEvery
+	if n := served.Load() - before; n != 0 {
+		t.Fatalf("Bob fetched %d times after a change he can't see", n)
+	}
+
+	writeFiles(t, films, map[string]string{"Blade Runner.mkv": "blade runner"})
+	indexed(filmsShare.ID, 2)
+	eventually(t, "Bob has the new film", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == 2
+	})
+	if n := served.Load() - before; n != 1 {
+		t.Fatalf("%d fetches for one change", n)
+	}
+}

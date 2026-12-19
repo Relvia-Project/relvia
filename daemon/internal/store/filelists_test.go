@@ -265,3 +265,41 @@ func TestRemoteFilesMigration(t *testing.T) {
 		t.Fatalf("holders %v, %v", h, err)
 	}
 }
+
+// A list's revision moves only with changes to its own shares.
+func TestSharesRevision(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	a, _ := s.AddShare(ctx, Share{Path: "/a", Name: "A", AllFriends: true, CreatedAt: time.Now()})
+	b, _ := s.AddShare(ctx, Share{Path: "/b", Name: "B", AllFriends: true, CreatedAt: time.Now()})
+	rev := func(shares ...int64) int64 {
+		t.Helper()
+		r, err := s.SharesRevision(ctx, shares)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	put := func(share int64, p string) int64 {
+		r, err := s.PutFiles(ctx, []IndexedFile{{ShareID: share, RelPath: p, Size: 1, RootHash: []byte{1}, ChunkHashes: []byte{1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if rev(a) != 0 || rev() != 0 {
+		t.Fatal("empty shares have a revision")
+	}
+	ra := put(a, "x")
+	rb := put(b, "y")
+	if rev(a) != ra || rev(b) != rb || rev(a, b) != rb {
+		t.Fatalf("revisions %d %d %d; want %d %d", rev(a), rev(b), rev(a, b), ra, rb)
+	}
+	removed, err := s.RemoveFiles(ctx, a, []string{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev(a) != removed || rev(b) != rb {
+		t.Fatalf("after a removal in A: %d %d", rev(a), rev(b))
+	}
+}
