@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -491,7 +492,7 @@ func (d *downloads) list(_ context.Context, _ *control.Session, p json.RawMessag
 	for _, g := range d.m.Groups() {
 		out.Groups = append(out.Groups, toAPIGroup(g))
 	}
-	slices.SortFunc(out.Groups, func(a, b api.DownloadGroup) int { return int(a.ID - b.ID) })
+	slices.SortFunc(out.Groups, func(a, b api.DownloadGroup) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
 }
 

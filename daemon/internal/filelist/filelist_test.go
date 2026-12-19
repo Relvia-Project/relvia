@@ -4,6 +4,7 @@ package filelist
 
 import (
 	"context"
+	"math"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -293,5 +294,19 @@ func TestBrowsePages(t *testing.T) {
 	}
 	if pg, _ := s.Browse(p, 0, "", 1, 10); pg.Total != 1 || len(pg.Folders) != 0 {
 		t.Fatalf("past the shares %+v", pg)
+	}
+}
+
+// TestVisibleOrder checks that shares are ordered by ID even where
+// subtracting the IDs would overflow.
+func TestVisibleOrder(t *testing.T) {
+	shares := []store.Share{{ID: math.MaxInt64, AllFriends: true}, {ID: 1, AllFriends: true}, {ID: -2, AllFriends: true}}
+	s := New(context.Background(), Options{Shares: func() []store.Share { return shares }})
+	var got []int64
+	for _, sh := range s.visible(identity.PeerID{1}) {
+		got = append(got, sh.ID)
+	}
+	if want := []int64{-2, 1, math.MaxInt64}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
 	}
 }

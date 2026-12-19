@@ -7,6 +7,7 @@
 package filelist
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -595,7 +596,7 @@ func (s *Service) visible(peer identity.PeerID) []store.Share {
 			out = append(out, sh)
 		}
 	}
-	slices.SortFunc(out, func(a, b store.Share) int { return int(a.ID - b.ID) })
+	slices.SortFunc(out, func(a, b store.Share) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 
