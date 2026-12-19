@@ -336,6 +336,7 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 	dls := make([]store.Download, len(reqs))
 	m.mu.Lock()
 	taken := map[string]bool{}
+	next := map[string]int{} // part path base -> next number to try
 	for _, j := range m.jobs {
 		if j.rec.State != StateCompleted {
 			taken[j.rec.PartPath] = true
@@ -351,10 +352,14 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 		}
 		// Part files are named by content, so a download cancelled with
 		// its part file kept picks up where it left off when added again.
-		base := hex.EncodeToString(r.RootHash)
-		part := filepath.Join(r.PartDir, base+".part")
-		for n := 2; taken[part]; n++ {
-			part = filepath.Join(r.PartDir, base+"-"+strconv.Itoa(n)+".part")
+		base := filepath.Join(r.PartDir, hex.EncodeToString(r.RootHash))
+		part := base + ".part"
+		// next[base] skips the numbers already tried: a folder of many
+		// identical files (empty ones, say) would otherwise retry them all
+		// for each file.
+		for n := max(next[base], 2); taken[part]; n++ {
+			part = base + "-" + strconv.Itoa(n) + ".part"
+			next[base] = n + 1
 		}
 		taken[part] = true
 		dls[i] = store.Download{RootHash: r.RootHash, Size: r.Size, Name: r.Name, RelDir: r.RelDir, Dir: r.Dir,
