@@ -55,6 +55,7 @@ type node struct {
 	serve atomic.Pointer[func(identity.PeerID, *pb.Envelope, *quic.Stream)]
 	// gate, while non-nil, holds chunk requests until it's closed.
 	gate     atomic.Pointer[chan struct{}]
+	held     atomic.Int64 // chunk requests waiting at the gate
 	chunks   atomic.Int64 // chunk requests served
 	stale    atomic.Int64
 	complete chan string
@@ -109,10 +110,15 @@ func newNode(t testing.TB) *node {
 		},
 		OnStream: func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
 			if first.GetChunkRequest() != nil {
-				if g := n.gate.Load(); g != nil {
+				g := n.gate.Load()
+				if g != nil {
+					n.held.Add(1)
 					<-*g
 				}
 				n.chunks.Add(1)
+				if g != nil {
+					n.held.Add(-1) // after counting it: see TestResume
+				}
 			}
 			if f := n.serve.Load(); f != nil {
 				(*f)(p, first, st)
@@ -404,6 +410,9 @@ func TestResume(t *testing.T) {
 	bob.m.Stop() // waits for the run, which saves its progress
 	close(gate)
 	alice.gate.Store(nil)
+	// Requests Bob sent before stopping were held at the gate: let them
+	// count themselves before counting what the restart fetches.
+	eventually(t, "held requests released", func() bool { return alice.held.Load() == 0 })
 	saved, _ := bob.db.Downloads(context.Background())
 	if bitfield(saved[0].Have).count() != 4 || saved[0].State != StateQueued || saved[0].DoneBytes != 4*index.ChunkSize {
 		t.Fatalf("saved: %+v", saved[0])
