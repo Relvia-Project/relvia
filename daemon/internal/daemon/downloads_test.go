@@ -438,3 +438,27 @@ func TestDownloadAddTwice(t *testing.T) {
 		t.Fatalf("queued again for %s: %d, not %d", a, again.ID, first.ID)
 	}
 }
+
+// TestDownloadSettingsAtomic checks that a change which can't be stored in
+// full changes nothing, stored or running.
+func TestDownloadSettingsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	c, stop := startDaemonIn(t, dir, "")
+	before := call[api.DownloadSettings](t, c, "downloads.getSettings", nil)
+	refuseSetting(t, dir, settingUploadLimit)
+	share, limit := !before.ShareDownloads, before.UploadLimit+1000
+	var out api.DownloadSettings
+	if err := c.Call(ctxT(t), "downloads.setSettings", api.DownloadSettingsParams{ShareDownloads: &share, UploadLimit: &limit}, &out); err == nil {
+		t.Fatal("no error")
+	}
+	check := func(what string) {
+		got := call[api.DownloadSettings](t, c, "downloads.getSettings", nil)
+		if got.ShareDownloads != before.ShareDownloads || got.UploadLimit != before.UploadLimit {
+			t.Fatalf("%s settings changed: %+v", what, got)
+		}
+	}
+	check("running")
+	stop()
+	c, _ = startDaemonIn(t, dir, "")
+	check("stored")
+}

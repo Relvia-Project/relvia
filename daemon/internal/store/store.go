@@ -275,6 +275,24 @@ func (s *Store) Setting(ctx context.Context, key string) (value string, ok bool,
 	return value, err == nil, err
 }
 
+// SetSettings stores several runtime settings in one transaction: all of
+// them or, on an error, none.
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for k, v := range values {
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+				k, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // SetSetting stores a runtime setting.
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx,

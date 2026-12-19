@@ -343,25 +343,21 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 			return nil, control.InvalidParams("speed limits can't be negative")
 		}
 	}
+	// Stored together, before memory changes: all or nothing.
+	save := map[string]string{}
 	var sched transfer.Schedule
 	if req.Schedule != nil {
 		if sched, err = scheduleFromAPI(*req.Schedule); err != nil {
 			return nil, err
 		}
 		b, _ := json.Marshal(scheduleToAPI(sched))
-		if err := d.db.SetSetting(ctx, settingSchedule, string(b)); err != nil {
-			return nil, err
-		}
+		save[settingSchedule] = string(b)
 	}
 	if req.Dir != nil {
-		if err := d.db.SetSetting(ctx, settingDownloadDir, dir); err != nil {
-			return nil, err
-		}
+		save[settingDownloadDir] = dir
 	}
 	if req.ShareDownloads != nil {
-		if err := d.db.SetSetting(ctx, settingShareDownloads, strconv.FormatBool(*req.ShareDownloads)); err != nil {
-			return nil, err
-		}
+		save[settingShareDownloads] = strconv.FormatBool(*req.ShareDownloads)
 	}
 	nums := map[string]*int64{settingUploadLimit: req.UploadLimit, settingDownloadLimit: req.DownloadLimit,
 		settingAltUpload: req.AltUploadLimit, settingAltDownload: req.AltDownloadLimit}
@@ -373,10 +369,11 @@ func (d *downloads) setSettings(ctx context.Context, _ *control.Session, p json.
 	}
 	for key, v := range nums {
 		if v != nil {
-			if err := d.db.SetSetting(ctx, key, strconv.FormatInt(*v, 10)); err != nil {
-				return nil, err
-			}
+			save[key] = strconv.FormatInt(*v, 10)
 		}
+	}
+	if err := d.db.SetSettings(ctx, save); err != nil {
+		return nil, err
 	}
 	d.mu.Lock()
 	if req.Dir != nil {

@@ -401,73 +401,83 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 		return nil, control.InvalidParams("the relay limit can't be negative")
 	}
 
+	// Everything is stored in one transaction before any of it is applied,
+	// so a failure leaves both the stored and the running settings as they
+	// were. A new port is the exception: binding it can fail, so it comes
+	// first, and is undone if storing fails.
+	save := map[string]string{}
 	if listen != cur.listen {
-		if err := pm.Rebind(listen); err != nil {
-			return nil, control.InvalidParams("can't use %s: %v", listen, err)
-		}
-		if err := n.db.SetSetting(ctx, settingNetListen, listen); err != nil {
-			return nil, err
-		}
-		cur.listen = listen
+		save[settingNetListen] = listen
 	}
-	setBool := func(v *bool, key string, dst *bool, apply func(bool)) error {
-		if v == nil {
-			return nil
-		}
-		if err := n.db.SetSetting(ctx, key, strconv.FormatBool(*v)); err != nil {
-			return err
-		}
-		if *dst != *v {
-			*dst = *v
-			apply(*v)
-		}
-		return nil
+	bools := []struct {
+		v     *bool
+		key   string
+		dst   *bool
+		apply func(bool)
+	}{
+		{req.PortMapping, settingNetPortMapping, &cur.portMapping, pm.SetPortMapping},
+		{req.LANDiscovery, settingNetLANDiscovery, &cur.lanDiscovery, pm.SetLANDiscovery},
+		{req.Introductions, settingNetIntroductions, &cur.introductions, pm.SetIntroductions},
+		{req.STUN, settingNetSTUN, &cur.stun, pm.SetSTUN},
+		{req.Relay, settingNetRelay, &cur.relay, pm.SetRelay},
 	}
-	if err := setBool(req.PortMapping, settingNetPortMapping, &cur.portMapping, pm.SetPortMapping); err != nil {
-		return nil, err
-	}
-	if err := setBool(req.LANDiscovery, settingNetLANDiscovery, &cur.lanDiscovery, pm.SetLANDiscovery); err != nil {
-		return nil, err
-	}
-	if err := setBool(req.Introductions, settingNetIntroductions, &cur.introductions, pm.SetIntroductions); err != nil {
-		return nil, err
+	for _, b := range bools {
+		if b.v != nil {
+			save[b.key] = strconv.FormatBool(*b.v)
+		}
 	}
 	if req.STUNServers != nil {
 		b, _ := json.Marshal(stunServers)
 		if stunServers == nil {
 			b = []byte("[]")
 		}
-		if err := n.db.SetSetting(ctx, settingNetSTUNServers, string(b)); err != nil {
-			return nil, err
-		}
-		if !slices.Equal(cur.stunServers, stunServers) {
-			cur.stunServers = stunServers
-			pm.SetSTUNServers(stunServers)
-		}
-	}
-	if err := setBool(req.STUN, settingNetSTUN, &cur.stun, pm.SetSTUN); err != nil {
-		return nil, err
+		save[settingNetSTUNServers] = string(b)
 	}
 	if req.RelayLimit != nil {
-		if err := n.db.SetSetting(ctx, settingNetRelayLimit, strconv.FormatInt(*req.RelayLimit, 10)); err != nil {
-			return nil, err
-		}
-		if cur.relayLimit != *req.RelayLimit {
-			cur.relayLimit = *req.RelayLimit
-			pm.SetRelayLimit(cur.relayLimit)
-		}
-	}
-	if err := setBool(req.Relay, settingNetRelay, &cur.relay, pm.SetRelay); err != nil {
-		return nil, err
+		save[settingNetRelayLimit] = strconv.FormatInt(*req.RelayLimit, 10)
 	}
 	if req.Addresses != nil {
 		b, _ := json.Marshal(addrs)
 		if addrs == nil {
 			b = []byte("[]")
 		}
-		if err := n.db.SetSetting(ctx, settingNetAddresses, string(b)); err != nil {
-			return nil, err
+		save[settingNetAddresses] = string(b)
+	}
+
+	if listen != cur.listen {
+		if err := pm.Rebind(listen); err != nil {
+			return nil, control.InvalidParams("can't use %s: %v", listen, err)
 		}
+	}
+	if err := n.db.SetSettings(ctx, save); err != nil {
+		if listen != cur.listen {
+			_ = pm.Rebind(cur.listen) // best effort; the error below is what matters
+		}
+		return nil, err
+	}
+	cur.listen = listen
+	setBool := func(i int) {
+		if b := bools[i]; b.v != nil && *b.dst != *b.v {
+			*b.dst = *b.v
+			b.apply(*b.v)
+		}
+	}
+	setBool(0) // port mapping
+	setBool(1) // LAN discovery
+	setBool(2) // introductions
+	// The servers before STUN itself, and the relay limit before relaying,
+	// so neither starts with the old value.
+	if req.STUNServers != nil && !slices.Equal(cur.stunServers, stunServers) {
+		cur.stunServers = stunServers
+		pm.SetSTUNServers(stunServers)
+	}
+	setBool(3) // STUN
+	if req.RelayLimit != nil && cur.relayLimit != *req.RelayLimit {
+		cur.relayLimit = *req.RelayLimit
+		pm.SetRelayLimit(cur.relayLimit)
+	}
+	setBool(4) // relay
+	if req.Addresses != nil {
 		cur.addresses = addrs
 		pm.SetAddresses(addrs)
 	}

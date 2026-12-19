@@ -3,11 +3,14 @@
 package daemon
 
 import (
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/stun"
@@ -82,6 +85,49 @@ func TestNetSettingsPersist(t *testing.T) {
 	got := call[api.NetSettings](t, c, "net.getSettings", nil)
 	if *got.LANDiscovery || !*got.PortMapping {
 		t.Fatalf("after restart %+v", got)
+	}
+}
+
+// refuseSetting makes the store of the daemon with its home in dir fail to
+// write key, through a second connection to its database.
+func refuseSetting(t *testing.T, dir, key string) {
+	t.Helper()
+	paths, err := config.ResolvePaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(paths.DataDir, "relvia.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, op := range []string{"INSERT", "UPDATE"} {
+		if _, err := db.Exec(`CREATE TRIGGER refuse_` + op + ` BEFORE ` + op + ` ON settings
+			WHEN NEW.key = '` + key + `' BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestNetSettingsAtomic checks that a change which can't be stored in full
+// changes nothing, stored or running.
+func TestNetSettingsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	c, stop := startDaemonIn(t, dir, "")
+	before := call[api.NetSettings](t, c, "net.getSettings", nil)
+	refuseSetting(t, dir, settingNetRelay)
+	off, relay := false, !*before.Relay
+	var out api.NetSettings
+	if err := c.Call(ctxT(t), "net.setSettings", api.NetSettings{LANDiscovery: &off, Relay: &relay}, &out); err == nil {
+		t.Fatal("no error")
+	}
+	if got := call[api.NetSettings](t, c, "net.getSettings", nil); !*got.LANDiscovery || *got.Relay != *before.Relay {
+		t.Fatalf("running settings changed: %+v", got)
+	}
+	stop()
+	c, _ = startDaemonIn(t, dir, "")
+	if got := call[api.NetSettings](t, c, "net.getSettings", nil); !*got.LANDiscovery || *got.Relay != *before.Relay {
+		t.Fatalf("stored settings changed: %+v", got)
 	}
 }
 

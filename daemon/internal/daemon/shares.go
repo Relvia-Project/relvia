@@ -172,16 +172,18 @@ func (s *shares) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 		return nil, control.InvalidParams("rescanMinutes must be between 0 (never) and 43200 (30 days)")
 	}
 
+	save := map[string]string{}
 	if req.Ignore != nil {
 		b, _ := json.Marshal(ignore)
-		if err := s.db.SetSetting(ctx, settingIndexIgnore, string(b)); err != nil {
-			return nil, err
-		}
+		save[settingIndexIgnore] = string(b)
 	}
 	if req.RescanMinutes != nil {
-		if err := s.db.SetSetting(ctx, settingIndexRescan, strconv.Itoa(*req.RescanMinutes)); err != nil {
-			return nil, err
-		}
+		save[settingIndexRescan] = strconv.Itoa(*req.RescanMinutes)
+	}
+	if err := s.db.SetSettings(ctx, save); err != nil {
+		return nil, err
+	}
+	if req.RescanMinutes != nil {
 		s.rescan.Store(int64(time.Duration(*req.RescanMinutes) * time.Minute))
 	}
 	if req.Ignore != nil {
