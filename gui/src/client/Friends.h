@@ -70,10 +70,12 @@ struct Friend
     // closed.
     QString reach;
     QString reachPort;
-    // How the live connection was made: direct, incoming, lan or
-    // introduced (by the friend introducedBy).
+    // How the live connection was made: direct, incoming, lan, introduced
+    // (by the friend introducedBy) or relayed (through the friend
+    // relayedBy).
     QString via;
     QString introducedBy;
+    QString relayedBy;
     // Why a direct connection to them doesn't work ("" if nothing specific).
     QString unreachable;
     int failedAttempts = 0;

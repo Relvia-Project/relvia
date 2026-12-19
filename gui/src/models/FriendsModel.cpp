@@ -101,6 +101,13 @@ QString FriendsModel::reachText(const Friend &f)
     return {};
 }
 
+QString FriendsModel::addressText(const Friend &f, const Friend *relay)
+{
+    if (f.isOnline() && f.via == "relayed"_L1)
+        return relay ? tr("Relayed by %1").arg(relay->displayName()) : tr("Relayed");
+    return f.address;
+}
+
 QString FriendsModel::reachToolTip(const Friend &f)
 {
     if (f.reach == "public"_L1)
@@ -148,7 +155,7 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
         case ReachColumn:
             return reachText(*f);
         case AddressColumn:
-            return f->address;
+            return addressText(*f, m_service ? m_service->findFriend(f->relayedBy) : nullptr);
         case FingerprintColumn:
             return f->fingerprint;
         }
@@ -171,7 +178,7 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
         case ReachColumn:
             return reachText(*f);
         case AddressColumn:
-            return f->address;
+            return addressText(*f, m_service ? m_service->findFriend(f->relayedBy) : nullptr);
         case FingerprintColumn:
             return f->fingerprint;
         }
@@ -219,6 +226,14 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                     const Friend *by = m_service ? m_service->findFriend(f->introducedBy) : nullptr;
                     lines << (by ? tr("Introduced by %1, a friend you both have.").arg(by->displayName())
                                  : tr("Introduced by a friend you both have."));
+                } else if (f->via == "relayed"_L1) {
+                    const Friend *by = m_service ? m_service->findFriend(f->relayedBy) : nullptr;
+                    const QString name = by ? by->displayName() : tr("a friend you both have");
+                    lines << tr("Relayed by %1: neither of you can reach the other directly. The "
+                                "connection is encrypted between the two of you, but its speed is "
+                                "limited by %1's connection and relay limit. Relvia switches to a "
+                                "direct connection by itself when one becomes possible.")
+                                 .arg(name);
                 }
                 if (!lines.isEmpty())
                     return lines.join(u'\n');
@@ -227,6 +242,9 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
         case ReachColumn:
             return reachToolTip(*f);
         case AddressColumn:
+            if (f->isOnline() && f->via == "relayed"_L1)
+                return tr("Connected through a friend you both have. They pass on your "
+                          "encrypted traffic but can't read it.");
             if (!f->addresses.isEmpty())
                 return tr("Known addresses:\n%1").arg(f->addresses.join(u'\n'));
             break;

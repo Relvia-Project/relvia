@@ -207,7 +207,8 @@ private:
 };
 
 // Settings ▸ Network: the peer port, port mapping, LAN discovery,
-// introductions and extra addresses, with the reachability diagnosis.
+// introductions, extra addresses and relaying for friends, with the
+// reachability diagnosis.
 class NetworkSettingsPage : public QWidget
 {
     Q_OBJECT
@@ -222,6 +223,7 @@ private:
     void applyStatus(const QJsonObject &status);
     void applyEdits();
     void setFlag(const QString &key, bool on);
+    void applyRelayLimit();
     void check();
     void showError(const QString &what, const QString &message);
 
@@ -248,6 +250,10 @@ private:
     QCheckBox *m_intros;
     QCheckBox *m_stun;
     QLabel *m_stunNote;
+    QCheckBox *m_relay;
+    QSpinBox *m_relayLimit;
+    QLabel *m_relayStatus;
+    qint64 m_relayLimitValue = -1; // as the daemon last reported it
 
     bool m_subscribed = false;
     bool m_updating = false;

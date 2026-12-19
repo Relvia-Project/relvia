@@ -82,6 +82,9 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     , m_intros(new QCheckBox(tr("Let friends we both have &introduce us when we can't connect directly"), this))
     , m_stun(new QCheckBox(tr("Ask public &STUN servers for my internet address"), this))
     , m_stunNote(wrapping(this))
+    , m_relay(new QCheckBox(tr("&Relay connections between friends who can't reach each other"), this))
+    , m_relayLimit(Ui::limitSpinBox(this))
+    , m_relayStatus(wrapping(this))
 {
     // --- Diagnosis ----------------------------------------------------
     auto *reachBox = new QGroupBox(tr("How friends reach you"), this);
@@ -167,9 +170,35 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     Ui::makeSecondary(m_stunNote);
     setLayout->addWidget(m_stunNote);
 
+    // --- Relaying ----------------------------------------------------
+    auto *relayBox = new QGroupBox(tr("Relaying for friends"), this);
+    auto *relayHelp = new QLabel(
+        tr("When two of your friends can't connect to each other in any other way (for example "
+           "when both are behind carrier-grade NAT), Relvia can pass their connection through "
+           "you. It stays encrypted between them: you only see how much passes. It uses your "
+           "internet connection, up to the limit below."),
+        this);
+    relayHelp->setWordWrap(true);
+    Ui::makeSecondary(relayHelp);
+    m_relayLimit->setToolTip(tr("Most speed for everything you relay, both ways together"));
+    auto *relayForm = new QFormLayout;
+    auto *relayLimitLabel = new QLabel(tr("Relay &limit:"), this);
+    relayLimitLabel->setBuddy(m_relayLimit);
+    auto *limitRow = new QHBoxLayout;
+    limitRow->addWidget(m_relayLimit);
+    limitRow->addStretch();
+    relayForm->addRow(relayLimitLabel, limitRow);
+    relayForm->addRow(tr("Now:"), m_relayStatus);
+    m_relayStatus->setWordWrap(false);
+    auto *relayLayout = new QVBoxLayout(relayBox);
+    relayLayout->addWidget(m_relay);
+    relayLayout->addWidget(relayHelp);
+    relayLayout->addLayout(relayForm);
+
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(reachBox);
     layout->addWidget(setBox);
+    layout->addWidget(relayBox);
     layout->addStretch();
 
     m_apply->setEnabled(false);
@@ -188,6 +217,11 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     connect(m_lan, &QCheckBox::toggled, this, [this](bool on) { setFlag(u"lanDiscovery"_s, on); });
     connect(m_intros, &QCheckBox::toggled, this, [this](bool on) { setFlag(u"introductions"_s, on); });
     connect(m_stun, &QCheckBox::toggled, this, [this](bool on) { setFlag(u"stun"_s, on); });
+    connect(m_relay, &QCheckBox::toggled, this, [this](bool on) {
+        m_relayLimit->setEnabled(on);
+        setFlag(u"relay"_s, on);
+    });
+    connect(m_relayLimit, &QSpinBox::editingFinished, this, &NetworkSettingsPage::applyRelayLimit);
 
     connect(m_client, &DaemonClient::stateChanged, this, &NetworkSettingsPage::onClientState);
     connect(m_client->rpc(), &JsonRpcConnection::notificationReceived, this,
@@ -378,6 +412,48 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
            "friend is online, and puts that address in your friend code. The servers (%1) learn "
            "your IP address, nothing else.")
             .arg(stringList(set.value("stunServers"_L1)).join(u", "_s)));
+
+    // Relaying.
+    const QJsonObject relay = s.value("relay"_L1).toObject();
+    const bool relayOn = set.value("relay"_L1).toBool();
+    m_relay->setChecked(relayOn);
+    m_relayLimit->setEnabled(relayOn);
+    const qint64 limit = set.value("relayLimit"_L1).toInteger();
+    if (limit != m_relayLimitValue && !m_relayLimit->hasFocus()) {
+        m_relayLimitValue = limit;
+        Ui::setLimitValue(m_relayLimit, limit);
+    }
+    QStringList circuits;
+    for (const QJsonValue &v : relay.value("circuits"_L1).toArray()) {
+        const QJsonObject c = v.toObject();
+        circuits << tr("%1 and %2, %3 since %4")
+                        .arg(c.value("fromName"_L1).toString(), c.value("toName"_L1).toString(),
+                             QLocale().formattedDataSize(c.value("bytes"_L1).toInteger(), 1,
+                                                         QLocale::DataSizeIecFormat),
+                             shortTime(c.value("since"_L1)));
+    }
+    if (!relayOn)
+        m_relayStatus->setText(tr("Off"));
+    else if (circuits.isEmpty())
+        m_relayStatus->setText(tr("Not relaying for anyone right now."));
+    else
+        m_relayStatus->setText(tr("Relaying %n connection(s):", nullptr, int(circuits.size())) +
+                               u'\n' + circuits.join(u'\n'));
+}
+
+void NetworkSettingsPage::applyRelayLimit()
+{
+    const qint64 limit = Ui::limitValue(m_relayLimit);
+    if (m_updating || limit == m_relayLimitValue)
+        return;
+    m_client->rpc()->call(
+        u"net.setSettings"_s, QJsonObject{{u"relayLimit"_s, limit}}, this,
+        [this](const QJsonValue &) { refresh(); },
+        [this](const RpcError &e) {
+            m_relayLimitValue = -1;
+            refresh();
+            showError(tr("Couldn't change the network settings."), Ui::sentence(e.message));
+        });
 }
 
 void NetworkSettingsPage::applyEdits()

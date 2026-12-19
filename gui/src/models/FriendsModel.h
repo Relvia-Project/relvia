@@ -50,6 +50,9 @@ public:
     // Their reachability, e.g. "Behind NAT", and what it means.
     static QString reachText(const Friend &f);
     static QString reachToolTip(const Friend &f);
+    // The address column: the live address, or who relays the connection
+    // (relay, if known).
+    static QString addressText(const Friend &f, const Friend *relay);
 
 private:
     void sync();

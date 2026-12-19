@@ -87,6 +87,17 @@ private Q_SLOTS:
                      QJsonObject{{u"reach"_s, u"nat"_s}, {u"reachPort"_s, u"open"_s}})),
                  u"NAT, port open"_s);
 
+        // A relayed connection shows who relays it in place of an address.
+        const Friend relayed = Friend::fromJson(QJsonObject{
+            {u"state"_s, u"online"_s},
+            {u"via"_s, u"relayed"_s},
+            {u"relayedBy"_s, u"bob-id"_s},
+        });
+        QCOMPARE(relayed.relayedBy, u"bob-id"_s);
+        QCOMPARE(FriendsModel::addressText(relayed, nullptr), u"Relayed"_s);
+        QCOMPARE(FriendsModel::addressText(relayed, &g), u"Relayed by C"_s);
+        QCOMPARE(FriendsModel::addressText(f, nullptr), f.address);
+
         QVERIFY(FriendCodes::looksLikeCode(u"here: RELVIA1:abc"_s));
         QVERIFY(!FriendCodes::looksLikeCode(u"hello"_s));
     }
