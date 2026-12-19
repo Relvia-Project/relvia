@@ -18,6 +18,9 @@ $env:PATH = "$env:QT_DIR\bin;$env:MINGW_DIR\bin;" + $(if ($env:NINJA_DIR) { "$en
 
 Write-Host '== daemon tests'
 Push-Location "$root\daemon"
+# go.mod sets the minimum Go version; with GOTOOLCHAIN=auto (the default
+# outside the golang images) an older Go downloads it.
+Invoke-Checked { go version }
 Invoke-Checked { go vet ./... }
 Invoke-Checked { go test -count=1 ./... }
 $env:CGO_ENABLED = '0'

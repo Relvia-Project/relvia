@@ -2,9 +2,12 @@
 # The Relvia daemon for NAS and server installs. Build from the repository
 # root, for one platform or several:
 #
-#   docker build -f packaging/docker/Dockerfile -t relvia .
-#   docker buildx build -f packaging/docker/Dockerfile \
+#   docker build --pull -f packaging/docker/Dockerfile -t relvia .
+#   docker buildx build --pull -f packaging/docker/Dockerfile \
 #       --platform linux/amd64,linux/arm64,linux/arm/v7 -t relvia .
+#
+# --pull fetches the newest Go 1.26 image; go.mod needs 1.26.12 at least, and
+# an older cached image fails the build.
 #
 # See docs/headless.md for running it.
 

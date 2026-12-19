@@ -9,7 +9,12 @@
 #     MINGW_DIR (see scripts/ci/windows.ps1).
 #
 # The steps live in scripts/ci/ so they can be run locally, e.g.:
-#   docker run --rm -v "$PWD:/src" -w /src golang:1.26-trixie sh scripts/ci/daemon.sh
+#   docker run --rm --pull always -v "$PWD:/src" -w /src golang:1.26-trixie sh scripts/ci/daemon.sh
+#
+# The golang:1.26-* images track the newest Go 1.26 release. go.mod requires
+# 1.26.12 at least, and these images don't download newer toolchains
+# (GOTOOLCHAIN=local), so a stale cached image fails rather than building
+# with an older Go: configure the runner to pull images (force_pull).
 
 name: CI
 

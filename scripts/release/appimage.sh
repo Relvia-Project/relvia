@@ -11,7 +11,8 @@
 set -eu
 VERSION=${1:?usage: appimage.sh VERSION}
 QT_VERSION=${QT_VERSION:-6.8.3}
-GO_VERSION=${GO_VERSION:-1.26.0}
+# GO_VERSION: default the newest Go 1.26 release (go.mod needs 1.26.12 at least).
+GO_VERSION=${GO_VERSION:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out="$root/packaging/out"
 work=$(mktemp -d)
@@ -26,6 +27,12 @@ apt-get install -y -qq --no-install-recommends ca-certificates wget file g++ mak
     libwayland-client0 libwayland-cursor0 libwayland-egl1 >/dev/null
 
 # Qt and Go.
+if [ -z "$GO_VERSION" ]; then
+    GO_VERSION=$(wget -q -O- 'https://go.dev/dl/?mode=json&include=all' |
+        grep -o '"version": *"go1\.26\.[0-9]*"' | grep -o '1\.26\.[0-9]*' | sort -t. -k3 -n | tail -1)
+    [ -n "$GO_VERSION" ] || { echo "can't find the newest Go 1.26 release on go.dev" >&2; exit 1; }
+fi
+echo "Using Go $GO_VERSION"
 pip3 install -q aqtinstall
 (cd "$work" && aqt install-qt -O "$work/qt" linux desktop "$QT_VERSION" linux_gcc_64 >/dev/null)
 qt="$work/qt/$QT_VERSION/gcc_64"

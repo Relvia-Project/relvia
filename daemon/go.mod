@@ -1,6 +1,8 @@
 module git.drakia.xyz/Relvia/slop/daemon
 
-go 1.26.0
+// 1.26.12 at least: under -race on Windows, older 1.26 releases now and then
+// panicked inside crypto/tls's TLS 1.3 handshake.
+go 1.26.12
 
 require (
 	github.com/BurntSushi/toml v1.6.0

@@ -9,7 +9,7 @@ version being released, e.g. `1.2.3`.
 | `relvia-gui` .deb | `docker run --rm -v "$PWD:/src" -w /src debian:trixie sh scripts/release/gui-deb.sh 1.2.3` (use the Debian or Ubuntu release you are targeting) | `relvia-gui_1.2.3_amd64.deb` |
 | AppImage (app and daemon in one file, glibc 2.35+) | `docker run --rm -v "$PWD:/src" -w /src ubuntu:22.04 sh scripts/release/appimage.sh 1.2.3` | `Relvia-1.2.3-x86_64.AppImage` |
 | Windows installer (app, daemon, or both) | `scripts\release\windows.ps1 -Version 1.2.3` with `QT_DIR` and `MINGW_DIR` set; uses Inno Setup 6 if installed, otherwise Docker | `Relvia-1.2.3-setup.exe` |
-| Docker image (amd64, arm64, armv7) | `docker buildx build -f packaging/docker/Dockerfile --platform linux/amd64,linux/arm64,linux/arm/v7 --build-arg VERSION=1.2.3 -t relvia:1.2.3 .` (multi-platform needs a `docker-container` builder, or build one platform at a time) | image |
+| Docker image (amd64, arm64, armv7) | `docker buildx build --pull -f packaging/docker/Dockerfile --platform linux/amd64,linux/arm64,linux/arm/v7 --build-arg VERSION=1.2.3 -t relvia:1.2.3 .` (multi-platform needs a `docker-container` builder, or build one platform at a time) | image |
 
 ## Files
 

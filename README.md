@@ -23,7 +23,7 @@ even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE
 
 ## Building
 
-- **Daemon** (Go 1.26+): `cd daemon && go build -o bin/ ./cmd/...` produces `relviad`
+- **Daemon** (Go 1.26.12+): `cd daemon && go build -o bin/ ./cmd/...` produces `relviad`
   (the daemon) and `relvia` (the CLI).
 - **GUI** (Qt 6.8+, CMake, Ninja): see [gui/README.md](gui/README.md).
 - **CI checks locally:** `scripts/ci/daemon.sh`, `scripts/ci/gui-linux.sh` and

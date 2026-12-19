@@ -4,6 +4,8 @@
 # cross-compilation for every release target.
 set -eu
 cd "$(dirname "$0")/../../daemon"
+# go.mod sets the minimum Go version (an older one fails here).
+go version
 
 echo "== gofmt"
 unformatted=$(gofmt -l .)
