@@ -13,8 +13,8 @@ import (
 )
 
 // checkNowTimeout is the least time relvia update check waits: the daemon
-// may take up to 30 s to give up on the manifest.
-const checkNowTimeout = 40 * time.Second
+// may take up to 20 s to give up on the manifest.
+const checkNowTimeout = 30 * time.Second
 
 func cmdUpdate(g globals, args []string, out io.Writer) error {
 	var st api.UpdateStatus

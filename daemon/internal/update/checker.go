@@ -29,8 +29,9 @@ const (
 	// CheckNow fetches again only once this long has passed since the
 	// last attempt.
 	checkNowEvery = time.Minute
-	// requestTimeout bounds one fetch.
-	requestTimeout = 30 * time.Second
+	// requestTimeout bounds one fetch, well within the GUI's 30 s call
+	// timeout for update.checkNow.
+	requestTimeout = 20 * time.Second
 )
 
 // State is what the checker knows. It is kept by the caller between runs
