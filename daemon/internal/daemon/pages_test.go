@@ -16,10 +16,15 @@ import (
 // TestBigLists: downloads.list and browse.list of 30,000 entries come in
 // pages that stay under the message cap, and fit together.
 func TestBigLists(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("slow (and far slower with -race)")
+	if testing.Short() {
+		t.Skip("slow")
 	}
-	const n = 30_000
+	n := 30_000
+	if raceEnabled {
+		// -race can't index 30,000 files in time; this is still three
+		// pages of each list.
+		n = 12_000
+	}
 	alice, bob := startDaemon(t, ""), startDaemon(t, "")
 	dir := filepath.Join(t.TempDir(), "Big")
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
@@ -35,11 +40,11 @@ func TestBigLists(t *testing.T) {
 		}
 	}
 	sh := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: dir, Name: "Big"})
-	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == n+1 })
+	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == int64(n+1) })
 	aID, _ := befriend(t, alice, bob)
 	eventually(t, "Bob has Alice's list", func() bool {
 		f, _ := friendState(t, bob, aID.ID)
-		return f.ListState == "synced" && f.SharedFiles == n+1
+		return f.ListState == "synced" && f.SharedFiles == int64(n+1)
 	})
 
 	// Browse: the subfolder first, then the files, in pages.
@@ -73,7 +78,7 @@ func TestBigLists(t *testing.T) {
 
 	res := call[api.DownloadAddFolderResult](t, bob, "downloads.addFolder", api.DownloadAddFolderParams{
 		Friend: aID.ID, ShareID: sid})
-	const queued = n + 1 // with sub/x.txt
+	queued := n + 1 // with sub/x.txt
 	if res.Files != queued {
 		t.Fatalf("queued %d files", res.Files)
 	}
