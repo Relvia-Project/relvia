@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+	"golang.org/x/time/rate"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
@@ -148,6 +149,11 @@ type Options struct {
 	// loopback listen address only loopback servers are asked.
 	STUN        bool
 	STUNServers []string
+	// Relay relays connections between friends who can't reach each other
+	// otherwise, within RelayLimit bytes per second over all of them (0: no
+	// cap).
+	Relay      bool
+	RelayLimit int64
 	// PortMap adjusts port mapping (tests); Port and OnChange are set by
 	// the manager.
 	PortMap portmap.Options
@@ -156,6 +162,8 @@ type Options struct {
 	// addresses.
 	isPublic   func(netip.Addr) bool
 	localAddrs func() []netip.Addr
+	// canDial, in tests, refuses direct dials to some addresses.
+	canDial func(netip.AddrPort) bool
 }
 
 // FriendStatus is a friend with their live connection state.
@@ -166,9 +174,10 @@ type FriendStatus struct {
 	ConnectedAt time.Time
 	RTT         time.Duration
 	// Via says how the live connection was made: "direct", "incoming",
-	// "lan" or "introduced" (by IntroducedBy).
+	// "lan", "introduced" (by IntroducedBy) or "relayed" (by RelayedBy).
 	Via          string
 	IntroducedBy identity.PeerID
+	RelayedBy    identity.PeerID
 	// RequestSent means our last attempt reached them but they haven't
 	// added us yet: it was recorded as a friend request.
 	RequestSent bool
@@ -200,6 +209,12 @@ type friend struct {
 	introFound bool
 	introBy    identity.PeerID
 	introByAt  time.Time
+	// Relays (A side): our last attempt, whether it found a relay, and how
+	// many friends who relay were online for it.
+	relayAt      time.Time
+	relayTried   bool
+	relayFound   bool
+	relayHelpers int
 }
 
 // Manager owns the peer endpoint and the in-memory trust state.
@@ -259,6 +274,12 @@ type Manager struct {
 	stunCancel  context.CancelFunc
 	stunWaits   map[stun.TxID]chan stunAnswer
 	stunWake    chan struct{}
+	// Relays (see relay.go): relayOn and relayLimit under mu.
+	relayOn         bool
+	relayLimit      int64
+	relayLim        *rate.Limiter
+	relayOfferLimit *bucket
+	circuits        map[*circuit]struct{}
 }
 
 // New creates a manager; call Start to bring it up.
@@ -273,7 +294,7 @@ func New(opts Options) *Manager {
 		opts.localAddrs = interfaceAddrs
 	}
 	features := slices.Clone(opts.Features)
-	features = append(features, FeatureReach, FeatureIntro)
+	features = append(features, FeatureReach, FeatureIntro, FeatureRelay)
 	return &Manager{
 		opts:       opts,
 		listenOn:   opts.Listen,
@@ -288,24 +309,29 @@ func New(opts Options) *Manager {
 			KeepAlivePeriod:      20 * time.Second,
 			MaxIncomingStreams:   256,
 		},
-		reqLimit:       newBucket(requestBurst, requestInterval),
-		name:           identity.CleanName(opts.Name),
-		acceptRequests: opts.AcceptRequests,
-		friends:        make(map[identity.PeerID]*friend),
-		blocked:        make(map[identity.PeerID]bool),
-		manual:         slices.Clone(opts.Addresses),
-		portMapping:    opts.PortMapping,
-		lanDiscovery:   opts.LANDiscovery,
-		introductions:  opts.Introductions,
-		mapping:        portmap.Status{State: portmap.StateOff},
-		reach:          initialReach(),
-		probes:         make(map[uint64]*probeWait),
-		relays:         make(map[uint64]*introRelay),
-		introWaits:     make(map[uint64]chan introResponse),
-		stunOn:         opts.STUN,
-		stunServers:    slices.Clone(opts.STUNServers),
-		stunWaits:      make(map[stun.TxID]chan stunAnswer),
-		stunWake:       make(chan struct{}, 1),
+		reqLimit:        newBucket(requestBurst, requestInterval),
+		name:            identity.CleanName(opts.Name),
+		acceptRequests:  opts.AcceptRequests,
+		friends:         make(map[identity.PeerID]*friend),
+		blocked:         make(map[identity.PeerID]bool),
+		manual:          slices.Clone(opts.Addresses),
+		portMapping:     opts.PortMapping,
+		lanDiscovery:    opts.LANDiscovery,
+		introductions:   opts.Introductions,
+		mapping:         portmap.Status{State: portmap.StateOff},
+		reach:           initialReach(),
+		probes:          make(map[uint64]*probeWait),
+		relays:          make(map[uint64]*introRelay),
+		introWaits:      make(map[uint64]chan introResponse),
+		stunOn:          opts.STUN,
+		stunServers:     slices.Clone(opts.STUNServers),
+		stunWaits:       make(map[stun.TxID]chan stunAnswer),
+		stunWake:        make(chan struct{}, 1),
+		relayOn:         opts.Relay,
+		relayLimit:      max(opts.RelayLimit, 0),
+		relayLim:        rate.NewLimiter(relayRate(opts.RelayLimit), relayBurst),
+		relayOfferLimit: newBucket(introBurst, introInterval),
+		circuits:        make(map[*circuit]struct{}),
 	}
 }
 
@@ -510,7 +536,14 @@ func (m *Manager) Stop() {
 			sessions = append(sessions, f.sess)
 		}
 	}
+	var circuits []*circuit
+	for c := range m.circuits {
+		circuits = append(circuits, c)
+	}
 	m.mu.Unlock()
+	for _, c := range circuits {
+		c.stop()
+	}
 	for _, s := range sessions {
 		s.close(codeShutdown, "shutting down")
 	}
@@ -640,6 +673,14 @@ func (m *Manager) session(id identity.PeerID) *session {
 	return nil
 }
 
+// directSession is a friend's session unless it is relayed.
+func (m *Manager) directSession(id identity.PeerID) *session {
+	if s := m.session(id); s != nil && !s.relayed() {
+		return s
+	}
+	return nil
+}
+
 // Send sends a message on a friend's control stream.
 func (m *Manager) Send(id identity.PeerID, env *pb.Envelope) error {
 	s := m.session(id)
@@ -699,6 +740,9 @@ func (m *Manager) statusLocked(f *friend) FriendStatus {
 		st.ConnectedAt = f.sess.connectedAt
 		st.RTT = f.sess.RTT()
 		st.Via, st.IntroducedBy = f.sess.via, f.sess.introducedBy
+		if f.sess.relayed() {
+			st.Address, st.RelayedBy = "", f.sess.relayedBy
+		}
 		st.RequestSent, st.LastError = false, ""
 	case f.dialing:
 		st.State = Connecting
@@ -706,6 +750,9 @@ func (m *Manager) statusLocked(f *friend) FriendStatus {
 	if f.sess == nil && f.lastErr != "" && !f.requestSent {
 		noAddrs := len(f.rec.Addresses) == 0 && !f.lanAddr.IsValid()
 		st.Unreachable = unreachableReason(m.reach, st.Reach, st.ReachPort, noAddrs, f.introTried, f.introFound)
+		if st.Unreachable != "" {
+			st.Unreachable += relayNote(f.relayTried, f.relayFound, f.relayHelpers)
+		}
 	}
 	return st
 }
@@ -1024,8 +1071,10 @@ func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
 		Addresses:       identity.AddressesToProto(m.Addresses()),
 		Features:        m.features,
 	}
-	if a, err := identity.ParseAddress(addrString(conn.RemoteAddr())); err == nil {
-		h.ObservedAddress = a
+	if _, relayed := conn.RemoteAddr().(relayAddr); !relayed {
+		if a, err := identity.ParseAddress(addrString(conn.RemoteAddr())); err == nil {
+			h.ObservedAddress = a
+		}
 	}
 	return &pb.Envelope{Msg: &pb.Envelope_Hello{Hello: h}}
 }
@@ -1086,6 +1135,12 @@ func (m *Manager) acceptLoop(ln *quic.Listener) {
 }
 
 func (m *Manager) handleIncoming(conn *quic.Conn) {
+	m.handleIncomingConn(conn, nil)
+}
+
+// handleIncomingConn serves a connection a friend dialed: directly, or
+// over a relay path (link).
+func (m *Manager) handleIncomingConn(conn *quic.Conn, link *relayLink) {
 	pub, err := connPeerKey(conn)
 	if err != nil {
 		conn.CloseWithError(codeProtocol, "")
@@ -1109,7 +1164,7 @@ func (m *Manager) handleIncoming(conn *quic.Conn) {
 	m.mu.Unlock()
 	if p := env.GetDialBackProbe(); p != nil {
 		// A friend testing whether fresh connections reach us.
-		if isFriend {
+		if isFriend && link == nil {
 			m.probeArrived(id, p.Nonce)
 		}
 		conn.CloseWithError(codeNormal, "")
@@ -1121,10 +1176,18 @@ func (m *Manager) handleIncoming(conn *quic.Conn) {
 		return
 	}
 	if !isFriend {
+		if link != nil {
+			conn.CloseWithError(codeNotFriends, "")
+			return
+		}
 		m.recordRequest(conn, pub, h)
 		return
 	}
-	_, _ = m.register(id, conn, st, h, false, "incoming")
+	via := "incoming"
+	if link != nil {
+		via = "relayed"
+	}
+	_, _ = m.register(id, conn, st, h, false, via, link)
 }
 
 // recordRequest saves a stranger's connection as a friend request.
@@ -1169,11 +1232,14 @@ func (m *Manager) recordRequest(conn *quic.Conn, pub ed25519.PublicKey, h *pb.He
 
 // --- Sessions --------------------------------------------------------------
 
-// preferNew decides a duplicate-connection race: keep the connection dialed
-// by the peer with the higher ID, so both sides pick the same one. Between
-// two connections from the same dialer, the newer one wins (the old one is
-// probably dead).
+// preferNew decides a duplicate-connection race: a direct connection beats
+// a relayed one; otherwise keep the connection dialed by the peer with the
+// higher ID, so both sides pick the same one. Between two connections from
+// the same dialer, the newer one wins (the old one is probably dead).
 func preferNew(newS, oldS *session) bool {
+	if newS.relayed() != oldS.relayed() {
+		return !newS.relayed()
+	}
 	dn, do := newS.dialer(), oldS.dialer()
 	if dn == do {
 		return true
@@ -1183,10 +1249,14 @@ func preferNew(newS, oldS *session) bool {
 
 // register turns an authenticated connection with a received Hello into
 // the friend's session. For incoming connections it sends our Hello reply.
-func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool, via string) (*session, error) {
+// link is the relay path of a relayed connection (nil for a direct one).
+func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool, via string, link *relayLink) (*session, error) {
 	s := newSession(m, id, conn, st, outgoing, h.Features)
 	s.via = via
-	if h.ObservedAddress != nil {
+	if link != nil {
+		s.relayedBy = link.by
+	}
+	if h.ObservedAddress != nil && link == nil {
 		if a, err := identity.FormatAddress(h.ObservedAddress); err == nil {
 			if ap, err := netip.ParseAddrPort(a); err == nil {
 				s.observed = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
@@ -1217,7 +1287,7 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	}
 	f.sess = s
 	f.requestSent, f.lastErr = false, ""
-	if !outgoing && f.introBy != (identity.PeerID{}) && time.Since(f.introByAt) < 2*dialTimeout {
+	if link == nil && (!outgoing || via == "introduced") && f.introBy != (identity.PeerID{}) && time.Since(f.introByAt) < 2*dialTimeout {
 		s.via, s.introducedBy = "introduced", f.introBy
 	}
 	fails := f.rec.ReachFails
@@ -1228,11 +1298,19 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	if len(addrs) > 0 {
 		f.rec.Addresses = addrs
 	}
-	f.rec.LastAddr, f.rec.LastSeenAt = s.remoteAddr, s.connectedAt.UTC()
+	if link == nil {
+		// A relayed connection's address is no use for dialing them.
+		f.rec.LastAddr = s.remoteAddr
+	}
+	f.rec.LastSeenAt = s.connectedAt.UTC()
 	rec := f.rec
-	select {
-	case f.wake <- struct{}{}:
-	default:
+	if link == nil {
+		// Their loop may be sleeping between attempts. A relayed session
+		// doesn't wake it: it would only try a direct connection at once.
+		select {
+		case f.wake <- struct{}{}:
+		default:
+		}
 	}
 	m.mu.Unlock()
 
@@ -1250,7 +1328,11 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 			s.close(codeProtocol, "")
 		}
 	}
-	s.log.Info("friend connected", "outgoing", outgoing)
+	if link != nil {
+		s.log.Info("friend connected", "outgoing", outgoing, "relayedBy", link.by.Fingerprint())
+	} else {
+		s.log.Info("friend connected", "outgoing", outgoing)
+	}
 	if err := m.opts.Store.UpdateFriendProfile(m.ctx, id, rec.Name, rec.Addresses); err != nil && m.ctx.Err() == nil {
 		s.log.Warn("save friend profile", "err", err)
 	}
@@ -1276,9 +1358,11 @@ func (m *Manager) sessionEnded(s *session) {
 	m.mu.Lock()
 	f, ok := m.friends[s.peer]
 	current := ok && f.sess == s
+	var lastAddr string
 	if current {
 		f.sess = nil
 		f.rec.LastSeenAt = time.Now().UTC()
+		lastAddr = f.rec.LastAddr
 	}
 	m.mu.Unlock()
 	if !current {
@@ -1286,7 +1370,7 @@ func (m *Manager) sessionEnded(s *session) {
 	}
 	s.log.Info("friend disconnected")
 	if m.ctx.Err() == nil {
-		_ = m.opts.Store.TouchFriend(m.ctx, s.peer, s.remoteAddr, time.Now().UTC())
+		_ = m.opts.Store.TouchFriend(m.ctx, s.peer, lastAddr, time.Now().UTC())
 	}
 	m.emit(Event{Kind: FriendChanged, ID: s.peer})
 	m.emit(Event{Kind: SessionEnded, ID: s.peer})
@@ -1358,10 +1442,20 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 		s := f.sess
 		m.mu.Unlock()
 		if s != nil {
-			select {
-			case <-s.done:
-			case <-ctx.Done():
-				return
+			if s.relayed() {
+				if m.waitRelayed(ctx, f, s) {
+					m.tryUpgrade(ctx, f)
+					continue
+				}
+				if ctx.Err() != nil {
+					return
+				}
+			} else {
+				select {
+				case <-s.done:
+				case <-ctx.Done():
+					return
+				}
 			}
 			backoff = backoffMin
 			// A short random pause, so both sides don't redial in lockstep.
@@ -1374,12 +1468,22 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 		m.setDialing(f, true, nil)
 		err := m.dialFriend(ctx, f)
 		if err != nil && introducible(err) {
+			failed := false
 			if ierr, tried := m.tryIntroduction(ctx, f); tried {
 				if ierr == nil {
 					err = nil
 				} else {
-					m.countFailure(f)
+					failed = true
 				}
+			}
+			if err != nil {
+				// No direct path at all: a friend may relay us.
+				if rerr, tried := m.tryRelay(ctx, f); tried && rerr == nil {
+					err, failed = nil, false
+				}
+			}
+			if failed {
+				m.countFailure(f)
 			}
 		}
 		if ctx.Err() != nil {
@@ -1521,13 +1625,17 @@ func (m *Manager) dialAddrs(ctx context.Context, f *friend, targets []string, vi
 	if lanTarget != "" && connAddr != lanTarget && via == "lan" {
 		via = "direct"
 	}
-	if m.session(id) != nil {
+	if m.directSession(id) != nil {
 		// A connection from them (or another attempt of ours) got there
 		// first; keep it rather than replace it.
 		conn.CloseWithError(codeNormal, "")
 		return nil
 	}
+	return m.handshake(ctx, id, conn, via, nil)
+}
 
+// handshake exchanges Hellos on a connection we dialed and registers it.
+func (m *Manager) handshake(ctx context.Context, id identity.PeerID, conn *quic.Conn, via string, link *relayLink) error {
 	st, err := conn.OpenStreamSync(ctx)
 	if err != nil {
 		conn.CloseWithError(codeProtocol, "")
@@ -1542,7 +1650,7 @@ func (m *Manager) dialAddrs(ctx context.Context, f *friend, targets []string, vi
 		conn.CloseWithError(codeProtocol, "")
 		return closeReason(err)
 	}
-	_, err = m.register(id, conn, st, h, true, via)
+	_, err = m.register(id, conn, st, h, true, via, link)
 	return err
 }
 
@@ -1563,6 +1671,9 @@ func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) 
 	ap, err := netip.ParseAddrPort(net.JoinHostPort(ip.String(), port))
 	if err != nil {
 		return nil, err
+	}
+	if m.opts.canDial != nil && !m.opts.canDial(ap) {
+		return nil, errors.New("blocked (test)")
 	}
 	tr := m.transport()
 	if tr == nil {

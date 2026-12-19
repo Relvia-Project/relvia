@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"testing"
+	"time"
 
+	"github.com/quic-go/quic-go"
 	"google.golang.org/protobuf/proto"
 
 	pb "git.drakia.xyz/Relvia/slop/daemon/proto"
@@ -62,3 +64,37 @@ func FuzzParseBeacon(f *testing.F) {
 		}
 	})
 }
+
+// FuzzRelayPackets feeds what arrives on a relay stream (from the relaying
+// friend, or anyone it forwards) to a relayPacketConn: it must never panic
+// or return more than the packet, and must stop at the first bad frame.
+func FuzzRelayPackets(f *testing.F) {
+	f.Add([]byte{0, 3, 'a', 'b', 'c', 0, 0, 0, 1, 'x'})
+	f.Add([]byte{0xff, 0xff})
+	f.Add([]byte{0, 5, 'a'})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		c := newRelayPacketConn(readOnlyStream{bytes.NewReader(data)}, relayAddr{}, relayAddr{})
+		defer c.Close()
+		buf := make([]byte, maxRelayPacket)
+		for range len(data) + 1 {
+			n, _, err := c.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n > maxRelayPacket {
+				t.Fatalf("packet of %d bytes", n)
+			}
+		}
+		t.Fatal("more packets than bytes")
+	})
+}
+
+// readOnlyStream is a relayStream that reads from r and discards writes.
+type readOnlyStream struct{ r *bytes.Reader }
+
+func (s readOnlyStream) Read(p []byte) (int, error)       { return s.r.Read(p) }
+func (s readOnlyStream) Write(p []byte) (int, error)      { return len(p), nil }
+func (s readOnlyStream) SetWriteDeadline(time.Time) error { return nil }
+func (s readOnlyStream) Close() error                     { return nil }
+func (s readOnlyStream) CancelRead(quic.StreamErrorCode)  {}
+func (s readOnlyStream) CancelWrite(quic.StreamErrorCode) {}

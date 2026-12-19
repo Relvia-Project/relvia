@@ -111,6 +111,8 @@ type Reachability struct {
 	PortMapping   bool
 	LANDiscovery  bool
 	Introductions bool
+	// Relay is whether we relay for friends, and what we carry now.
+	Relay RelayStatus
 
 	Summary     string
 	Explanation string

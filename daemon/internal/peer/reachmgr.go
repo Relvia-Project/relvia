@@ -122,6 +122,7 @@ func (m *Manager) Reachability() Reachability {
 	r.Mapping = m.mapping
 	r.STUN = m.stunStatusLocked()
 	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
+	r.Relay = m.relayStatusLocked()
 	return r
 }
 
@@ -257,12 +258,7 @@ func (m *Manager) updateReach() {
 	m.mu.Unlock()
 
 	if classChanged {
-		env := m.reachMessage()
-		for _, s := range sessions {
-			if s.has(FeatureReach) {
-				go s.send(env)
-			}
-		}
+		m.sendReach(sessions)
 	}
 	if addrsChanged {
 		m.broadcastProfile(sessions)
@@ -273,11 +269,29 @@ func (m *Manager) updateReach() {
 
 func (m *Manager) reachMessage() *pb.Envelope {
 	m.mu.Lock()
-	r := m.reach
+	r, relays := m.reach, m.relayOn
 	m.mu.Unlock()
 	return &pb.Envelope{Msg: &pb.Envelope_Reachability{Reachability: &pb.Reachability{
-		Class: classProto[r.Class], Port: portProto[r.Port],
+		Class: classProto[r.Class], Port: portProto[r.Port], Relays: relays,
 	}}}
+}
+
+// sendReach tells friends our reachability.
+func (m *Manager) sendReach(sessions []*session) {
+	env := m.reachMessage()
+	for _, s := range sessions {
+		if s.has(FeatureReach) {
+			go s.send(env)
+		}
+	}
+}
+
+// broadcastReach tells every connected friend our reachability.
+func (m *Manager) broadcastReach() {
+	m.mu.Lock()
+	sessions := m.sessionsLocked()
+	m.mu.Unlock()
+	m.sendReach(sessions)
 }
 
 // sessionReach runs when a friend connects: tell them our reachability
@@ -308,6 +322,9 @@ func (m *Manager) sessionReach(s *session) {
 
 // reachReceived records a friend's reachability.
 func (m *Manager) reachReceived(s *session, msg *pb.Reachability) {
+	if msg.Relays != s.relays.Swap(msg.Relays) && msg.Relays && !s.relayed() {
+		m.relayHelperOnline(s)
+	}
 	class, port := int(msg.Class), int(msg.Port)
 	m.mu.Lock()
 	f, ok := m.friends[s.peer]

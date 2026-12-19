@@ -46,6 +46,10 @@ type session struct {
 	observed     netip.AddrPort
 	via          string
 	introducedBy identity.PeerID
+	// relayedBy is the friend relaying the connection (zero: direct).
+	relayedBy identity.PeerID
+	// relays: they relay for friends now (from their Reachability).
+	relays atomic.Bool
 	// lastDialBack rate-limits their dial-back requests (reader only).
 	lastDialBack time.Time
 
@@ -83,6 +87,9 @@ func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.St
 	s.log = m.log.With("peer", peer.Fingerprint(), "addr", s.remoteAddr)
 	return s
 }
+
+// relayed reports whether the connection goes through a relaying friend.
+func (s *session) relayed() bool { return s.relayedBy != (identity.PeerID{}) }
 
 // has reports whether the friend announced a feature.
 func (s *session) has(feature string) bool { return slices.Contains(s.features, feature) }
@@ -206,6 +213,9 @@ func (s *session) acceptStreams() {
 			st.SetReadDeadline(time.Now().Add(helloTimeout))
 			env, err := readFrame(st)
 			st.SetReadDeadline(time.Time{})
+			if err == nil && s.relayStream(env, st) {
+				return
+			}
 			h := s.m.opts.OnStream
 			if err != nil || h == nil {
 				st.CancelRead(streamRefused)
@@ -222,6 +232,28 @@ func (s *session) acceptStreams() {
 			h(s.peer, env, st)
 		}()
 	}
+}
+
+// relayStream serves a stream opened for relaying, reporting false for
+// any other.
+func (s *session) relayStream(env *pb.Envelope, st *quic.Stream) bool {
+	req, offer := env.GetRelayRequest(), env.GetRelayOffer()
+	if req == nil && offer == nil {
+		return false
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("relay handler panicked", "panic", r, "stack", string(debug.Stack()))
+			st.CancelRead(streamRefused)
+			st.CancelWrite(streamRefused)
+		}
+	}()
+	if req != nil {
+		s.m.relayRequested(s, req, st)
+	} else {
+		s.m.relayOffered(s, offer, st)
+	}
+	return true
 }
 
 // deliver hands a control message to OnMessage. A handler that panics on

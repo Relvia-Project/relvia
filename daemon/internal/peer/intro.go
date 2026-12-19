@@ -63,7 +63,7 @@ func (m *Manager) tryIntroduction(ctx context.Context, f *friend) (err error, tr
 	f.introAt = time.Now()
 	var helpers []*session
 	for id, o := range m.friends {
-		if id != f.rec.ID && o.sess != nil && o.sess.has(FeatureIntro) {
+		if id != f.rec.ID && o.sess != nil && !o.sess.relayed() && o.sess.has(FeatureIntro) {
 			helpers = append(helpers, o.sess)
 		}
 	}
@@ -115,7 +115,7 @@ func (m *Manager) introduce(ctx context.Context, f *friend, helpers []*session) 
 			f.introBy, f.introByAt = r.from, time.Now()
 			m.mu.Unlock()
 			err := m.dialAddrs(ctx, f, addrs, "introduced", "")
-			if err == nil || m.session(target) != nil {
+			if err == nil || m.directSession(target) != nil {
 				m.markIntroduced(target, r.from)
 				return nil
 			}
@@ -126,7 +126,7 @@ func (m *Manager) introduce(ctx context.Context, f *friend, helpers []*session) 
 			return ctx.Err()
 		}
 	}
-	if m.session(target) != nil {
+	if m.directSession(target) != nil {
 		// C's punch reached us even though ours didn't reach C.
 		return nil
 	}
@@ -136,7 +136,7 @@ func (m *Manager) introduce(ctx context.Context, f *friend, helpers []*session) 
 // markIntroduced labels a live session as made through an introduction.
 func (m *Manager) markIntroduced(target, by identity.PeerID) {
 	m.mu.Lock()
-	if f, ok := m.friends[target]; ok && f.sess != nil && f.sess.via != "lan" {
+	if f, ok := m.friends[target]; ok && f.sess != nil && f.sess.via != "lan" && !f.sess.relayed() {
 		f.sess.via, f.sess.introducedBy = "introduced", by
 	}
 	m.mu.Unlock()
@@ -173,7 +173,8 @@ func (m *Manager) introRequested(s *session, req *pb.IntroRequest) {
 	if ok {
 		ts = tf.sess
 	}
-	if !m.introductions || target == s.peer || ts == nil || !ts.has(FeatureIntro) ||
+	// Over a relay neither side's address is known.
+	if !m.introductions || target == s.peer || ts == nil || !ts.has(FeatureIntro) || s.relayed() || ts.relayed() ||
 		len(m.relays) >= maxIntroRelays || !m.introLimit.allow() {
 		m.mu.Unlock()
 		no()
@@ -244,7 +245,9 @@ func (m *Manager) introOffered(s *session, offer *pb.IntroOffer) {
 	}
 	m.mu.Lock()
 	f, ok := m.friends[from]
-	accept := m.introductions && ok && f.sess == nil && from != s.peer && m.introLimit.allow()
+	// A relayed session is worth replacing with a direct one.
+	accept := m.introductions && ok && (f.sess == nil || f.sess.relayed()) && from != s.peer &&
+		!s.relayed() && m.introLimit.allow()
 	if accept {
 		f.introBy, f.introByAt = s.peer, time.Now()
 	}
@@ -275,12 +278,12 @@ func (m *Manager) introOffered(s *session, offer *pb.IntroOffer) {
 				return
 			}
 		}
-		if m.session(from) != nil {
+		if m.directSession(from) != nil {
 			m.markIntroduced(from, s.peer)
 			return
 		}
 		err := m.dialAddrs(m.ctx, f, addrs, "introduced", "")
-		if err == nil || m.session(from) != nil {
+		if err == nil || m.directSession(from) != nil {
 			m.markIntroduced(from, s.peer)
 		}
 	}()
