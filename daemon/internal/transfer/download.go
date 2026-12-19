@@ -136,8 +136,9 @@ type Manager struct {
 
 	mu        sync.Mutex
 	jobs      map[int64]*job
-	order     []int64        // queue order
-	running   map[int64]*job // jobs with a run going (start to ended)
+	byKey     map[ContentKey][]*job // jobs by content (completed ones too)
+	order     []int64               // queue order
+	running   map[int64]*job        // jobs with a run going (start to ended)
 	groups    map[int64]store.DownloadGroup
 	maxActive int
 
@@ -203,7 +204,7 @@ func NewManager(ctx context.Context, opts ManagerOptions) *Manager {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	m := &Manager{opts: opts, log: opts.Log, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1),
-		jobs: map[int64]*job{}, running: map[int64]*job{}, groups: map[int64]store.DownloadGroup{}, maxActive: opts.MaxActive,
+		jobs: map[int64]*job{}, byKey: map[ContentKey][]*job{}, running: map[int64]*job{}, groups: map[int64]store.DownloadGroup{}, maxActive: opts.MaxActive,
 		subs: map[ContentKey]map[identity.PeerID]bool{}, subCount: map[identity.PeerID]int{},
 		pending: map[ContentKey][]uint64{}, haveLimits: map[identity.PeerID]*rate.Limiter{}}
 	m.bufs.New = func() any { b := make([]byte, index.ChunkSize); return &b }
@@ -228,8 +229,7 @@ func (m *Manager) Start() error {
 		}
 		j.rec.Have = nil
 		j.sampled = d.DoneBytes
-		m.jobs[d.ID] = j
-		m.order = append(m.order, d.ID)
+		m.addJobLocked(j)
 	}
 	for _, g := range groups {
 		m.groups[g.ID] = g
@@ -390,8 +390,7 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 		m.groups[group.ID] = *group
 	}
 	for _, d := range dls {
-		m.jobs[d.ID] = newJob(d)
-		m.order = append(m.order, d.ID)
+		m.addJobLocked(newJob(d))
 	}
 	m.mu.Unlock()
 	m.changed(nil, true)
@@ -570,6 +569,37 @@ func (m *Manager) GroupMembers(groups []int64) []int64 {
 // ContentKey identifies content.
 type ContentKey = store.ContentKey
 
+// addJobLocked adds a job at the end of the queue.
+func (m *Manager) addJobLocked(j *job) {
+	m.jobs[j.rec.ID] = j
+	m.order = append(m.order, j.rec.ID)
+	k := j.key()
+	m.byKey[k] = append(m.byKey[k], j)
+}
+
+// dropJobLocked forgets a job; the caller takes it out of m.order.
+func (m *Manager) dropJobLocked(j *job) {
+	delete(m.jobs, j.rec.ID)
+	k := j.key()
+	if js := slices.DeleteFunc(m.byKey[k], func(o *job) bool { return o == j }); len(js) > 0 {
+		m.byKey[k] = js
+	} else {
+		delete(m.byKey, k)
+	}
+}
+
+// withKeyLocked returns the downloads of some content, in queue order.
+// Friends ask about content all the time (HaveMap, HaveQuery, chunks of
+// partial files): this is a map lookup, not a walk of every download.
+func (m *Manager) withKeyLocked(k ContentKey) []*job {
+	js := m.byKey[k]
+	if len(js) > 1 {
+		js = slices.Clone(js)
+		slices.SortFunc(js, func(a, b *job) int { return cmp.Compare(a.rec.Position, b.rec.Position) })
+	}
+	return js
+}
+
 // Unfinished finds downloads not completed yet for some contents: so
 // files being downloaded can be marked in listings.
 func (m *Manager) Unfinished(keys []ContentKey) map[ContentKey]Info {
@@ -580,16 +610,12 @@ func (m *Manager) Unfinished(keys []ContentKey) map[ContentKey]Info {
 	out := map[ContentKey]Info{}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, id := range m.order {
-		j := m.jobs[id]
-		if j.rec.State == StateCompleted {
-			continue
-		}
-		var k ContentKey
-		copy(k.Hash[:], j.rec.RootHash)
-		k.Size = j.rec.Size
-		if _, seen := out[k]; want[k] && !seen {
-			out[k] = m.infoLocked(j)
+	for k := range want {
+		for _, j := range m.withKeyLocked(k) {
+			if j.rec.State != StateCompleted {
+				out[k] = m.infoLocked(j) // the first in the queue
+				break
+			}
 		}
 	}
 	return out
@@ -766,7 +792,7 @@ func (m *Manager) remove(gone []*job, keepPartial bool) error {
 	}
 	m.mu.Lock()
 	for _, j := range gone {
-		delete(m.jobs, j.rec.ID)
+		m.dropJobLocked(j)
 	}
 	m.order = slices.DeleteFunc(m.order, func(id int64) bool { return m.jobs[id] == nil })
 	used := map[int64]bool{}

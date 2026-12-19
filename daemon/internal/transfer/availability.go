@@ -113,8 +113,8 @@ func (m *Manager) haveReceived(p identity.PeerID, k ContentKey, update func(old 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	started := false
-	for _, j := range m.jobs {
-		if j.rec.State == StateCompleted || j.key() != k {
+	for _, j := range m.byKey[k] {
+		if j.rec.State == StateCompleted {
 			continue
 		}
 		if j.avail == nil {
@@ -229,9 +229,8 @@ func (m *Manager) partialJob(p identity.PeerID, k ContentKey) *job {
 	}
 	var cands []cand
 	m.mu.Lock()
-	for _, id := range m.order {
-		j := m.jobs[id]
-		if j.rec.State != StateCompleted && j.have != nil && j.rec.HasHashes && j.key() == k {
+	for _, j := range m.withKeyLocked(k) {
+		if j.rec.State != StateCompleted && j.have != nil && j.rec.HasHashes {
 			cands = append(cands, cand{j, j.rec.Dir})
 		}
 	}
@@ -310,8 +309,8 @@ func (m *Manager) flushHave() {
 		for p := range m.subs[k] {
 			u.subs = append(u.subs, p)
 		}
-		for _, j := range m.jobs {
-			if j.key() == k && j.rec.State != StateCompleted {
+		for _, j := range m.withKeyLocked(k) {
+			if j.rec.State != StateCompleted {
 				u.dir = j.rec.Dir
 				break
 			}

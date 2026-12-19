@@ -149,3 +149,107 @@ func TestWakeTimerNotMultiplied(t *testing.T) {
 		t.Fatal("the rearmed timer didn't wake the scheduler")
 	}
 }
+
+// checkContentIndex fails unless byKey holds every download exactly once,
+// under its content.
+func checkContentIndex(t *testing.T, m *Manager) {
+	t.Helper()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for k, js := range m.byKey {
+		if len(js) == 0 {
+			t.Errorf("empty entry for %x", k.Hash[:4])
+		}
+		for _, j := range js {
+			if m.jobs[j.rec.ID] != j || j.key() != k {
+				t.Errorf("download %d indexed wrongly", j.rec.ID)
+			}
+		}
+		n += len(js)
+	}
+	if n != len(m.jobs) {
+		t.Errorf("index has %d downloads, the list %d", n, len(m.jobs))
+	}
+}
+
+// TestContentIndex: downloads are found by content through an index that
+// follows adds, moves, cancels and restarts, and the first in the queue
+// is the one reported.
+func TestContentIndex(t *testing.T) {
+	n := newNode(t)
+	key := func(b byte) ContentKey {
+		var k ContentKey
+		k.Hash[0], k.Size = b, 1<<20
+		return k
+	}
+	add := func(b byte) int64 {
+		k := key(b)
+		// From a friend who isn't online: they stay queued.
+		dls, err := n.m.Add(context.Background(), nil, []Request{{RootHash: k.Hash[:], Size: k.Size,
+			Name: "f", Dir: n.dir, PartDir: n.dir, Source: identity.PeerID{9}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dls[0].ID
+	}
+	first, second, other := add(1), add(1), add(2)
+	checkContentIndex(t, n.m)
+	found := func(b byte) int64 {
+		t.Helper()
+		return n.m.Unfinished([]ContentKey{key(b), key(b)})[key(b)].ID
+	}
+	if found(1) != first || found(2) != other || found(3) != 0 {
+		t.Fatalf("found %d, %d, %d", found(1), found(2), found(3))
+	}
+	if err := n.m.Move([]int64{second}, "top"); err != nil {
+		t.Fatal(err)
+	}
+	if found(1) != second {
+		t.Fatalf("after moving the second up: %d", found(1))
+	}
+	if err := n.m.Cancel([]int64{second}, false); err != nil {
+		t.Fatal(err)
+	}
+	checkContentIndex(t, n.m)
+	if found(1) != first {
+		t.Fatalf("after cancelling the second: %d", found(1))
+	}
+	n.m.Stop()
+	n.startManager() // loaded from the database
+	checkContentIndex(t, n.m)
+	if found(1) != first || found(2) != other {
+		t.Fatalf("after a restart: %d, %d", found(1), found(2))
+	}
+	if err := n.m.Cancel([]int64{first, other}, false); err != nil {
+		t.Fatal(err)
+	}
+	checkContentIndex(t, n.m)
+	if len(n.m.byKey) != 0 {
+		t.Fatalf("%d contents left in the index", len(n.m.byKey))
+	}
+}
+
+// BenchmarkHaveReceived: a friend's HaveUpdate with 100,000 downloads in
+// the list.
+func BenchmarkHaveReceived(b *testing.B) {
+	m := NewManager(context.Background(), ManagerOptions{Log: testLog()})
+	const downloads = 100_000
+	var k ContentKey
+	for i := range downloads {
+		var root [index.HashSize]byte
+		root[0], root[1], root[2] = byte(i), byte(i>>8), byte(i>>16)
+		m.mu.Lock()
+		m.addJobLocked(newJob(store.Download{ID: int64(i + 1), RootHash: root[:], Size: 1 << 20,
+			State: StateQueued, Position: int64(i + 1)}))
+		m.mu.Unlock()
+		if i == downloads/2 {
+			copy(k.Hash[:], root[:])
+			k.Size = 1 << 20
+		}
+	}
+	p := identity.PeerID{1}
+	for b.Loop() {
+		m.haveReceived(p, k, func(old *peerHave, n int64) *peerHave { return &peerHave{bits: newBitfield(n)} })
+	}
+}
