@@ -1165,6 +1165,41 @@ the public friend. They must connect through it and download a file.
 friend who relays, download from each other at up to that friend's cap, and switch to a
 direct connection by themselves once one becomes possible.
 
+**Status: done (2026-12-18).** Protocol: `RelayRequest` / `RelayOffer` / `RelayAnswer`
+(types 56–58), `Reachability.relays` and the Hello feature `relay/1`. Daemon:
+`internal/peer/relayconn.go` (the framed `net.PacketConn` over a stream; writes never block
+and drop when 256 packets are queued) and `relay.go` (asking, relaying, accepting,
+upgrading). `register` takes the relay path; `preferNew` puts direct before relayed;
+introductions and dial results check for a *direct* session, so a relayed one doesn't stop
+them. Config `[peer] relay` / `relay_limit`, settings `net.relay` / `net.relayLimit`,
+`net.status.relay`, `relayedBy` on friends. CLI: `relvia net set --relay on|off --relay-limit
+RATE`, a "Relay for friends" line with the circuits in `relvia net`, and "relayed by Bob" in
+`relvia friends`. GUI: Settings ▸ Network ▸ Relaying for friends (switch, limit, the
+connections relayed now); the Friends page's address column reads "Relayed by Bob", with
+tooltips. Docs: `docs/headless.md` suggests an always-on NAS as the relay.
+Exit test: `scripts/nat/nat-test.sh RELAY=1` (with `NETEM=15ms`): both NATs are symmetric,
+the introduction's punches fail, and A and C connect through B within 10 s; A downloads a
+16 MiB file from C through B, intact, in 6 s at a 4 MiB/s cap. The plain NAT run still
+connects through an introduction, directly. Peer tests on loopback (direct dials between A
+and C blocked by a test hook) cover connecting and carrying streams both ways, relaying
+turned on later and turned off (circuits and session close), a relay that doesn't know the
+target, a target that doesn't know the requester (no friend request gets in by relay), the
+speed cap, upgrading to direct, and `preferNew`; unit tests and a fuzz target cover the
+packet conn. Daemon tests cover the settings and their persistence; GUI tests the parsing
+and the address text.
+Notes:
+- Relaying UDP datagrams (QUIC DATAGRAM frames) instead of a stream was rejected: an inner
+  Initial packet needs 1200 bytes, which doesn't reliably fit. Over a stream, the inner QUIC
+  sees a lossless path; the sender's bounded queue turns congestion into loss, so the inner
+  congestion control still backs off.
+- A relayed session doesn't wake the friend's dial loop when it registers, so it doesn't try
+  a direct connection at once; it tries every 5 min (`relayUpgrade`) and on a network change.
+- B's refusal looks the same whether C refused, isn't B's friend or is offline. The timing
+  differs (an immediate no vs. C's answer), as for introductions.
+- `go test -race` on Windows (Go 1.26.0) now and then panics inside crypto/tls's TLS 1.3
+  handshake (a nil hash in `deriveSecret`) during ordinary direct dials. It happens on the
+  commit before this phase too, so it isn't caused by relaying; it hasn't been seen on Linux.
+
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
   identity export/import, per-profile window layout.

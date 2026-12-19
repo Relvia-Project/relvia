@@ -157,6 +157,18 @@ networks, so if you can, let friends reach port 47530:
 `relvia net` explains how reachable you are, and why. When a friend outside your network is
 online, `relvia net check` asks them to test your port.
 
+A NAS that is always on and reachable makes a good **relay**: when two of your friends can't
+connect to each other at all (for example both behind carrier-grade NAT), Relvia can pass their
+connection through it. Their traffic stays encrypted between them; the NAS only sees how much
+passes. Relaying is off until you turn it on, and is capped (1 MiB/s by default, for everything
+relayed together):
+
+```sh
+relvia net set --relay on --relay-limit 2MiB/s
+```
+
+`relvia net` then lists the connections it relays now.
+
 ## Backups
 
 Your identity is a key in the config folder. If you lose it, your friends have to add you
