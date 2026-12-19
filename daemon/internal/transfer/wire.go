@@ -40,7 +40,7 @@ var (
 	// ErrBadData means a source sent data that didn't match its hash.
 	ErrBadData = errors.New("received data doesn't match its hash")
 	// ErrTooLarge refuses a file over index.MaxFileSize.
-	ErrTooLarge = errors.New("files over 4 TiB can't be downloaded")
+	ErrTooLarge = errors.New("files over 1 TiB can't be downloaded")
 )
 
 func statusErr(st pb.TransferStatus) error {

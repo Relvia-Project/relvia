@@ -131,7 +131,7 @@ func TestValidation(t *testing.T) {
 		e  *pb.FileEntry
 		ok bool
 	}{
-		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: 1 << 40}, true},
+		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: 1 << 30}, true},
 		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: index.MaxFileSize}, true},
 		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: index.MaxFileSize + 1}, false},
 		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: 1 << 63}, false},

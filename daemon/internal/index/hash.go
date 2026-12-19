@@ -22,12 +22,12 @@ const ChunkSize = 1 << 20
 // HashSize is the size of a chunk hash and of a root hash.
 const HashSize = 32
 
-// MaxFileSize is the largest file that is shared or downloaded: 4 TiB,
-// whose chunk hashes (128 MiB) are held in memory while it's hashed or
+// MaxFileSize is the largest file that is shared or downloaded: 1 TiB,
+// whose chunk hashes (32 MiB) are held in memory while it's hashed or
 // downloaded. Bigger files aren't indexed, are dropped from friends'
 // lists and refused as downloads, so a friend can't make us allocate
 // absurd amounts by listing one.
-const MaxFileSize = 1 << 42
+const MaxFileSize = 1 << 40
 
 // RootHash computes the file root hash: BLAKE3(size as uint64 LE ‖ chunk
 // hashes).
