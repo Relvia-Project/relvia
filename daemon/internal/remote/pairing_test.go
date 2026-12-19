@@ -5,6 +5,7 @@ package remote
 import (
 	"bytes"
 	"encoding/hex"
+	"slices"
 	"testing"
 	"time"
 )
@@ -72,15 +73,15 @@ func TestRedeem(t *testing.T) {
 	norm, _ := NormalizeCode(code)
 
 	// Wrong fingerprint (MITM) fails.
-	if _, ok, _ := c.Redeem(ControllerProof(norm, []byte("other")), fp); ok {
+	if _, ok, _ := c.Redeem(ControllerProof(norm, []byte("other")), fp, "10.0.0.1"); ok {
 		t.Fatal("proof over another fingerprint accepted")
 	}
-	got, ok, _ := c.Redeem(ControllerProof(norm, fp), fp)
+	got, ok, _ := c.Redeem(ControllerProof(norm, fp), fp, "10.0.0.1")
 	if !ok || got != norm {
 		t.Fatalf("valid proof rejected")
 	}
 	// Single use.
-	if _, ok, _ := c.Redeem(ControllerProof(norm, fp), fp); ok {
+	if _, ok, _ := c.Redeem(ControllerProof(norm, fp), fp, "10.0.0.1"); ok {
 		t.Fatal("code reused")
 	}
 
@@ -88,7 +89,7 @@ func TestRedeem(t *testing.T) {
 	code, _ = c.Create()
 	norm, _ = NormalizeCode(code)
 	now = now.Add(CodeTTL)
-	if _, ok, _ := c.Redeem(ControllerProof(norm, fp), fp); ok {
+	if _, ok, _ := c.Redeem(ControllerProof(norm, fp), fp, "10.0.0.1"); ok {
 		t.Fatal("expired code accepted")
 	}
 }
@@ -99,19 +100,38 @@ func TestRedeemFailureLimit(t *testing.T) {
 	code, _ := c.Create()
 	norm, _ := NormalizeCode(code)
 	for i := 1; i <= MaxPairingFailures; i++ {
-		_, ok, invalidated := c.Redeem([]byte("garbage"), fp)
+		from := "10.0.0.9"
+		if i == MaxPairingFailures {
+			from = "10.0.0.2"
+		}
+		_, ok, revokedBy := c.Redeem([]byte("garbage"), fp, from)
 		if ok {
 			t.Fatal("garbage accepted")
 		}
-		if invalidated != (i == MaxPairingFailures) {
-			t.Fatalf("attempt %d: invalidated=%v", i, invalidated)
+		if (revokedBy != nil) != (i == MaxPairingFailures) {
+			t.Fatalf("attempt %d: revokedBy=%v", i, revokedBy)
+		}
+		// The sources of the failures, most first.
+		if want := []FailedSource{{"10.0.0.9", MaxPairingFailures - 1}, {"10.0.0.2", 1}}; revokedBy != nil && !slices.Equal(revokedBy, want) {
+			t.Fatalf("revokedBy %v, want %v", revokedBy, want)
 		}
 	}
 	if c.Active() != 0 {
 		t.Fatal("codes not revoked after too many failures")
 	}
-	if _, ok, _ := c.Redeem(ControllerProof(norm, fp), fp); ok {
+	if _, ok, _ := c.Redeem(ControllerProof(norm, fp), fp, "10.0.0.1"); ok {
 		t.Fatal("revoked code accepted")
+	}
+
+	// A new code starts the count, and the sources, afresh.
+	c.Redeem([]byte("garbage"), fp, "10.0.0.8")
+	c.Create()
+	var revokedBy []FailedSource
+	for range MaxPairingFailures {
+		_, _, revokedBy = c.Redeem([]byte("garbage"), fp, "10.0.0.3")
+	}
+	if want := []FailedSource{{"10.0.0.3", MaxPairingFailures}}; !slices.Equal(revokedBy, want) {
+		t.Fatalf("after a new code: revokedBy %v, want %v", revokedBy, want)
 	}
 }
 

@@ -14,12 +14,14 @@
 package remote
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -103,12 +105,20 @@ type Codes struct {
 	mu       sync.Mutex
 	codes    map[string]time.Time // normalized code → expiry
 	failures int
-	now      func() time.Time
+	// failedFrom counts the failures by source address, for the log.
+	failedFrom map[string]int
+	now        func() time.Time
+}
+
+// FailedSource is an address that sent wrong pairing proofs, and how many.
+type FailedSource struct {
+	Addr     string
+	Attempts int
 }
 
 // NewCodes returns an empty code set.
 func NewCodes() *Codes {
-	return &Codes{codes: make(map[string]time.Time), now: time.Now}
+	return &Codes{codes: make(map[string]time.Time), failedFrom: make(map[string]int), now: time.Now}
 }
 
 // Create adds a new code and returns it (formatted) with its expiry.
@@ -121,6 +131,7 @@ func (c *Codes) Create() (string, time.Time) {
 	exp := c.now().Add(CodeTTL)
 	c.codes[norm] = exp
 	c.failures = 0
+	clear(c.failedFrom)
 	return code, exp
 }
 
@@ -132,27 +143,36 @@ func (c *Codes) Active() int {
 	return len(c.codes)
 }
 
-// Redeem checks a controller proof against every active code. On success
-// the matching code is consumed and returned. On failure the failure count
-// rises; at MaxPairingFailures all codes are revoked (invalidated reports
-// whether that just happened).
-func (c *Codes) Redeem(controllerProof, fingerprint []byte) (code string, ok, invalidated bool) {
+// Redeem checks a controller proof, sent from the address from, against
+// every active code. On success the matching code is consumed and returned.
+// On failure the failure count rises; at MaxPairingFailures all codes are
+// revoked, and revokedBy lists where the counted failures came from, most
+// first (it's nil unless that just happened).
+func (c *Codes) Redeem(controllerProof, fingerprint []byte, from string) (code string, ok bool, revokedBy []FailedSource) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pruneLocked()
 	for norm := range c.codes {
 		if subtle.ConstantTimeCompare(ControllerProof(norm, fingerprint), controllerProof) == 1 {
 			delete(c.codes, norm)
-			return norm, true, false
+			return norm, true, nil
 		}
 	}
 	c.failures++
+	c.failedFrom[from]++
 	if c.failures >= MaxPairingFailures && len(c.codes) > 0 {
+		for addr, n := range c.failedFrom {
+			revokedBy = append(revokedBy, FailedSource{Addr: addr, Attempts: n})
+		}
+		slices.SortFunc(revokedBy, func(a, b FailedSource) int {
+			return cmp.Or(cmp.Compare(b.Attempts, a.Attempts), cmp.Compare(a.Addr, b.Addr))
+		})
 		clear(c.codes)
 		c.failures = 0
-		return "", false, true
+		clear(c.failedFrom)
+		return "", false, revokedBy
 	}
-	return "", false, false
+	return "", false, nil
 }
 
 func (c *Codes) pruneLocked() {

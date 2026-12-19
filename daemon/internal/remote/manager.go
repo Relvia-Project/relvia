@@ -272,11 +272,20 @@ func (m *Manager) pairProve(ctx context.Context, s *control.Session, p json.RawM
 		return nil, control.InvalidParams("proof is not base64")
 	}
 
-	code, ok, invalidated := m.codes.Redeem(proof, m.fingerprint)
+	from := s.RemoteAddr
+	if host, _, err := net.SplitHostPort(from); err == nil {
+		from = host
+	}
+	code, ok, revokedBy := m.codes.Redeem(proof, m.fingerprint, from)
 	if !ok {
 		m.opts.Log.Warn("pairing attempt failed", "remote", s.RemoteAddr)
-		if invalidated {
-			m.opts.Log.Warn("too many failed pairing attempts; all pairing codes revoked")
+		if revokedBy != nil {
+			var sources []string
+			for _, f := range revokedBy {
+				sources = append(sources, fmt.Sprintf("%s (%d)", f.Addr, f.Attempts))
+			}
+			m.opts.Log.Warn("too many failed pairing attempts; all pairing codes revoked",
+				"from", strings.Join(sources, ", "))
 		}
 		time.Sleep(failurePause)
 		// One attempt per connection.
