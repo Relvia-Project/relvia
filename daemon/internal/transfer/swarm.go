@@ -45,6 +45,13 @@ const (
 	recentActive = 3 * time.Second
 	// forever avoids a source for the rest of the download.
 	forever = 100 * 365 * 24 * time.Hour
+	// A rarest-first pick compares at most rarestWindow chunks a source
+	// could fetch, and looks at most at rarestScan missing chunks in all,
+	// starting after the source's last pick and wrapping around: a pick
+	// costs the same for a 200 GiB file as for a small one, and every
+	// chunk still comes round.
+	rarestWindow = 512
+	rarestScan   = 16384
 )
 
 // Source states in SourceInfo.
@@ -101,6 +108,7 @@ type source struct {
 	strikes  int
 	lastAt   time.Time
 	busy     time.Time // don't ask before
+	next     int64     // where its next rarest-first pick starts looking
 	dropped  bool
 	err      string
 }
@@ -145,7 +153,7 @@ type swarm struct {
 	// inflight lists each chunk's outstanding requests.
 	inflight map[int64][]*chunkReq
 	total    int
-	missing  []int64 // chunks not had at the start, ascending
+	missing  []int64 // chunks missing, ascending (had ones go now and then: compact)
 	cursor   int     // missing before this are had (all-complete fast path)
 	left     int64   // chunks still missing
 	results  chan result
@@ -346,6 +354,15 @@ func (s *swarm) active() []*source {
 
 func (s *swarm) had(i int64) bool { return s.j.have.has(i) }
 
+// compact drops the chunks we have from s.missing once they're half of it,
+// so picks don't step over them again and again.
+func (s *swarm) compact() {
+	if had := len(s.missing) - int(s.left); had > 0 && had >= len(s.missing)/2 {
+		s.missing = slices.DeleteFunc(s.missing, s.had)
+		s.cursor = 0
+	}
+}
+
 // pick chooses a chunk for src: a stuck request's chunk if src is faster,
 // otherwise the rarest missing chunk nobody is fetching (lowest first), and
 // in the endgame a chunk being fetched elsewhere. -1 if none.
@@ -388,11 +405,17 @@ func (s *swarm) pick(src *source, srcs []*source, now time.Time) int64 {
 			}
 		}
 	} else {
+		// Rarest first, among the next rarestWindow chunks src could
+		// fetch after its last pick (lowest first among equals).
 		best, bestRarity := int64(-1), math.MaxInt
-		for _, i := range s.missing {
-			if s.had(i) || len(s.inflight[i]) > 0 || !src.has(i) {
+		start, _ := slices.BinarySearch(s.missing, src.next)
+		looked, compared := 0, 0
+		for ; looked < len(s.missing) && looked < rarestScan && compared < rarestWindow; looked++ {
+			i := s.missing[(start+looked)%len(s.missing)]
+			if s.had(i) || !src.has(i) || len(s.inflight[i]) > 0 {
 				continue
 			}
+			compared++
 			r := 0
 			for _, o := range srcs {
 				if o.has(i) {
@@ -402,12 +425,19 @@ func (s *swarm) pick(src *source, srcs []*source, now time.Time) int64 {
 			if r < bestRarity {
 				best, bestRarity = i, r
 				if r <= 1 {
-					break
+					break // only src has it: none rarer
 				}
 			}
 		}
 		if best >= 0 {
+			src.next = best + 1
 			return best
+		}
+		if looked < len(s.missing) {
+			// Nothing in this stretch: carry on from here next time
+			// rather than duplicating requests as if all were taken.
+			src.next = s.missing[(start+looked)%len(s.missing)]
+			return -1
 		}
 	}
 
@@ -465,6 +495,7 @@ func (s *swarm) chunkTime(src *source) time.Duration {
 
 // assign fills the sources' pipelines.
 func (s *swarm) assign(now time.Time) {
+	s.compact()
 	srcs := s.active()
 	for _, src := range srcs {
 		if !src.usable(now) {

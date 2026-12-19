@@ -4,6 +4,7 @@ package transfer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"sync/atomic"
@@ -327,6 +328,118 @@ func TestSequentialPick(t *testing.T) {
 	}
 	if i := s.pick(full, srcs, now); i != n/2 {
 		t.Fatalf("sequential picked %d after the first half", i)
+	}
+}
+
+// pickSwarm is a swarm of n missing chunks, for picking only.
+func pickSwarm(n int64) *swarm {
+	j := newJob(store.Download{})
+	j.have = newBitfield(n)
+	s := &swarm{j: j, n: n, left: n, inflight: map[int64][]*chunkReq{}}
+	for i := range n {
+		s.missing = append(s.missing, i)
+	}
+	return s
+}
+
+// partialSource has the chunks keep picks.
+func partialSource(n int64, keep func(int64) bool) *source {
+	src := &source{bits: newBitfield(n)}
+	for i := range n {
+		if keep(i) {
+			src.bits.set(i)
+		}
+	}
+	return src
+}
+
+// pickAll downloads every chunk through pick, one source after the
+// other, and returns the chunks in the order picked.
+func pickAll(t testing.TB, s *swarm, srcs []*source) []int64 {
+	now := time.Now()
+	var order []int64
+	for s.left > 0 {
+		s.compact()
+		got := false
+		for _, src := range srcs {
+			i := src.pick(s, srcs, now)
+			if i < 0 {
+				continue
+			}
+			if s.had(i) {
+				t.Fatalf("picked chunk %d twice", i)
+			}
+			s.j.have.set(i)
+			s.left--
+			order = append(order, i)
+			got = true
+		}
+		if !got {
+			t.Fatalf("nothing picked with %d chunks left", s.left)
+		}
+	}
+	return order
+}
+
+// pick is s.pick for src (so pickAll reads naturally).
+func (src *source) pick(s *swarm, srcs []*source, now time.Time) int64 {
+	return s.pick(src, srcs, now)
+}
+
+// TestRarestPick: the rarest chunks come first, a source with only a few
+// chunks far down the file still finds them, and every chunk comes once.
+func TestRarestPick(t *testing.T) {
+	const n = 40_000
+	// Two friends with the whole file and one with the even chunks: the
+	// odd ones are rarer.
+	s := pickSwarm(n)
+	a, b := &source{complete: true}, &source{complete: true}
+	even := partialSource(n, func(i int64) bool { return i%2 == 0 })
+	order := pickAll(t, s, []*source{a, b, even})
+	if len(order) != n {
+		t.Fatalf("%d chunks picked, want %d", len(order), n)
+	}
+	// Each round the complete sources pick first, then the even one. The
+	// complete ones take rare chunks while there are any; the even one
+	// only has common ones.
+	for k, i := range order[:n/2] {
+		if k%3 != 2 && i%2 == 0 {
+			t.Fatalf("pick %d by a complete source was the common chunk %d", k, i)
+		}
+	}
+
+	// A friend with only the last chunk, beyond what one pick looks at:
+	// it gets it within a few picks, and an unfinished scan doesn't count
+	// as the endgame (it would duplicate requests).
+	s = pickSwarm(n)
+	last := partialSource(n, func(i int64) bool { return i == n-1 })
+	srcs := []*source{{complete: true}, last}
+	now := time.Now()
+	got := int64(-1)
+	for range n/rarestScan + 1 {
+		if got = s.pick(last, srcs, now); got >= 0 {
+			break
+		}
+	}
+	if got != n-1 {
+		t.Fatalf("the sparse source picked %d", got)
+	}
+}
+
+// BenchmarkRarestPick: picking every chunk of a 20 GiB and a 200 GiB file
+// from two friends with all of it and two with part of it.
+func BenchmarkRarestPick(b *testing.B) {
+	for _, gib := range []int64{20, 200} {
+		n := gib << 10 // 1 MiB chunks
+		b.Run(fmt.Sprintf("%dGiB", gib), func(b *testing.B) {
+			for b.Loop() {
+				s := pickSwarm(n)
+				srcs := []*source{{complete: true}, {complete: true},
+					partialSource(n, func(i int64) bool { return i%2 == 0 }),
+					partialSource(n, func(i int64) bool { return i%3 == 0 })}
+				pickAll(b, s, srcs)
+			}
+		})
 	}
 }
 
