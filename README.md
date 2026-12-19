@@ -5,7 +5,8 @@ fuzzy search across friends' shares, and multi-source chunked downloads. A headl
 does the work, and a native desktop GUI (C++/Qt 6) controls it, locally or remotely (e.g. a
 daemon on a NAS).
 
-See [PLAN.md](PLAN.md) for the architecture and roadmap.
+See [PLAN.md](PLAN.md) for the architecture and roadmap, and [AGENTS.md](AGENTS.md) for how to
+work on the code (build, test, commit and coding rules).
 
 To run the daemon on a NAS or server (Docker, systemd), see [docs/headless.md](docs/headless.md).
 

@@ -1,0 +1,82 @@
+# Working on Relvia
+
+Rules and practical notes for anyone changing this repository, people and coding agents alike.
+[PLAN.md](PLAN.md) explains what Relvia is and why it is built this way: architecture,
+protocols, security model and the phase-by-phase record. This file says how to work on it.
+
+## Repository map
+
+| Path | What it is |
+|---|---|
+| `daemon/` | Go module. |
+| `daemon/cmd/relviad`, `daemon/cmd/relvia` | The daemon, and the CLI that drives it over the control API. |
+| `daemon/internal/` | `control` (JSON-RPC server), `remote` (pairing, controllers), `api` (control API types), `peer` (QUIC, friends, NAT traversal, relaying), `index`, `filelist`, `search`, `transfer`, `store` (SQLite), `identity`, `config`, and smaller helpers. |
+| `daemon/proto/` | Peer wire protocol (`.proto` files and generated Go code). |
+| `daemon/tools/` | Development tools (e.g. a fake STUN server). |
+| `gui/` | Qt 6 Widgets client (CMake). |
+| `gui/src/client/` | `relvia_client`: daemon connection, JSON-RPC, profiles, services. Qt Core and Network only, no widgets, unit-tested. |
+| `gui/src/models/`, `gui/src/views/` | Item models; windows, pages and dialogs. |
+| `gui/tests/` | Qt Test suites. `FakeDaemon.h` scripts daemon replies; `DaemonProcess.h` runs a real `relviad`. |
+| `packaging/`, `scripts/release/` | Installers, AppImage, .deb, Docker image, systemd units. |
+| `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed. |
+| `docs/` | User documentation (headless/NAS setup). |
+| `.forgejo/workflows/ci.yml` | CI (Forgejo Actions). |
+
+## Building and testing
+
+- **Daemon:** Go 1.26.12 or newer (`go.mod` enforces it). `cd daemon && CGO_ENABLED=0 go build
+  -o bin/ ./cmd/...` builds `relviad` and `relvia`.
+- **Daemon checks:** `scripts/ci/daemon.sh` runs `gofmt`, `go vet`, staticcheck,
+  `go test -race` and cross-compiles every release target. All must be clean.
+- **GUI:** Qt 6.8+, CMake 3.21+, Ninja; see [gui/README.md](gui/README.md) for presets. On
+  Windows use the MinGW that ships with Qt.
+- **GUI tests:** `ctest`. The end-to-end parts need `RELVIA_DAEMON` pointing at a freshly built
+  `relviad`; without it they **skip silently**, so check for SKIP lines. On Linux without a
+  display, set `QT_QPA_PLATFORM=offscreen`.
+- **Linux from another OS:** `scripts/ci/gui-linux.sh` and `scripts/ci/daemon.sh` run in a
+  `golang:1.26-trixie` container with `cmake ninja-build g++ qt6-base-dev`. Debian 13 ships
+  Qt 6.8, so this also checks the Qt minimum.
+- **Fuzzing:** `scripts/ci/fuzz.sh` runs every `Fuzz*` target briefly: the parsers that take
+  input from friends, controllers or users. A new parser of such input gets a fuzz target.
+
+## Git
+
+- One commit per logical step, directly on `main`, pushed to `origin`. No feature branches.
+- Commits are attributed solely to the repository owner: no `Co-Authored-By` or
+  "Generated with" trailers.
+- Subject line `area: what changed`, with a lower-case area (`daemon`, `gui`, `peer`,
+  `transfer`, `control`, `index`, `plan`, `ci`, …). The body explains why.
+
+## Rules for all code
+
+- Every source file starts with `SPDX-License-Identifier: GPL-3.0-or-later` (the license is
+  GPL-3.0-or-later, copyright DrakiaXYZ).
+- A bug fix comes with a test that fails without the fix.
+- When behaviour or design changes, update the matching section of PLAN.md in the same commit.
+  New control methods and events go in PLAN.md §10.
+
+## Daemon (Go)
+
+- No cgo: release builds use `CGO_ENABLED=0`, so dependencies must be pure Go.
+- **Protobuf:** regenerate with `go generate ./proto` (buf in pure Go; no protoc). Never reuse
+  or renumber a field number or message tag. New ones come out of the reserved ranges, which
+  then shrink. Friends run mixed versions, so changes are additive; new peer capabilities are
+  announced in `Hello.features`.
+
+## GUI (C++20, Qt 6 Widgets)
+
+- **Qt 6.8 is the minimum.** Development happens on newer Qt, but nothing newer than 6.8 may be
+  used: check "since Qt 6.x" in the docs.
+- `relvia_client` (`gui/src/client/`) must not depend on Qt Widgets or Gui.
+- **User-visible text** goes through `tr()`. Until translations exist, write singular and
+  plural forms out explicitly instead of `%n`, which shows literally without a translator.
+- Title case for window titles, buttons, menu items and actions, with an `&` accelerator and
+  `…` when the action opens a dialog (`&Pair Again…`). Sentence case for messages, with
+  typographic quotes (`“%1”`).
+
+## Control API (daemon ↔ GUI and CLI)
+
+- The API never assumes the GUI and daemon share a filesystem. Every path in it is a
+  daemon-side path; the GUI translates to local paths only through path mappings (PLAN.md §9a).
+- Friends can never use the control API, and controllers are never peers: separate trust
+  lists on separate ports (PLAN.md §2a, §11).

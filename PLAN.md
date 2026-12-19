@@ -149,36 +149,9 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
 
 ## 3. Repository layout
 
-```
-relvia/
-├── PLAN.md
-├── daemon/                      Go module
-│   ├── cmd/
-│   │   ├── relviad/             daemon binary: wiring, config, service integration
-│   │   └── relvia/              CLI: status, pair, controllers, shares, friends, …
-│   ├── proto/                   .proto definitions (peer wire) + generated Go code
-│   ├── internal/
-│   │   ├── identity/            keys, certs, friend codes, fingerprints
-│   │   ├── store/               SQLite schema, migrations, repositories
-│   │   ├── index/               share scanning, hashing, watcher, local index
-│   │   ├── search/              normalization, tokenizer, fuzzy index
-│   │   ├── peer/                QUIC endpoint, peer sessions, NAT traversal, address book
-│   │   ├── transfer/            download scheduler, upload server, rate limiting, part files
-│   │   ├── control/             JSON-RPC server, local + remote transports, pairing, API types
-│   │   └── config/              config file, data dirs, platform specifics
-│   └── test/                    multi-daemon integration tests
-├── gui/                         Qt 6 / CMake project
-│   ├── src/
-│   │   ├── client/              DaemonClient (QLocalSocket / QSslSocket + JSON-RPC),
-│   │   │                        connection profiles, pairing, path mapping
-│   │   ├── models/              QAbstractItemModel subclasses
-│   │   ├── views/               main window, pages, dialogs, delegates
-│   │   └── main.cpp
-│   └── resources/               icons, .qrc, translations
-├── packaging/                   Inno Setup / WiX, AppImage, .deb, Flatpak, systemd unit,
-│                                Dockerfile, NAS notes
-└── .github/workflows/           CI: build + test on windows-latest and ubuntu-latest
-```
+`daemon/` is the Go module (`relviad`, the `relvia` CLI, and the internal packages), `gui/` the
+Qt project, `packaging/` and `scripts/` the installers and CI steps. The current map, build and
+test commands and working rules are in [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -1337,5 +1310,4 @@ Notes:
    root, SPDX headers (`SPDX-License-Identifier: GPL-3.0-or-later`) in source files, Qt's LGPL
    notice and third-party licenses bundled in installers (generated with `go-licenses`).
 6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/slop.git`
-   (self-hosted Forgejo). One commit per logical step, attributed solely to the repo owner (no
-   co-author trailers). All work is committed directly on `main`; no phase branches.
+   (self-hosted Forgejo). How commits are made is in [AGENTS.md](AGENTS.md).
