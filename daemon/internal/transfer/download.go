@@ -132,6 +132,7 @@ type Manager struct {
 	wakeAt    time.Time
 	bufs      sync.Pool
 	moveMu    sync.Mutex // picking final names
+	addMu     sync.Mutex // picking part paths: held for all of Add
 
 	mu        sync.Mutex
 	jobs      map[int64]*job
@@ -344,6 +345,10 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 	if len(reqs) == 0 {
 		return nil, nil
 	}
+	// Two Adds of the same content must not pick the same part path
+	// between reading the taken ones and inserting theirs.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
 	now := time.Now()
 	dls := make([]store.Download, len(reqs))
 	m.mu.Lock()

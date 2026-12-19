@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/hex"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
 )
 
@@ -30,6 +32,37 @@ func TestPartNamesOfDuplicates(t *testing.T) {
 		if dls[i].PartPath != want {
 			t.Errorf("part %d: %s, want %s", i, dls[i].PartPath, want)
 		}
+	}
+}
+
+// TestConcurrentAddsOfSameContent: Adds of the same file at the same time
+// get different part files.
+func TestConcurrentAddsOfSameContent(t *testing.T) {
+	n := newNode(t)
+	// Not empty, and from a friend who isn't online: they stay queued.
+	root := make([]byte, index.HashSize)
+	root[0] = 1
+	req := Request{RootHash: root, Size: 1 << 20, Name: "f", Dir: n.dir, PartDir: n.dir, Source: identity.PeerID{9}}
+	const adds = 16
+	parts := make([]string, adds)
+	var wg sync.WaitGroup
+	for i := range adds {
+		wg.Go(func() {
+			dls, err := n.m.Add(context.Background(), nil, []Request{req})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			parts[i] = dls[0].PartPath
+		})
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, p := range parts {
+		if seen[p] {
+			t.Fatalf("two downloads share the part file %s", p)
+		}
+		seen[p] = true
 	}
 }
 
