@@ -124,8 +124,12 @@ type Manager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	wake   chan struct{}
-	bufs   sync.Pool
-	moveMu sync.Mutex // picking final names
+	// wakeTimer re-runs schedule at wakeAt, when the earliest backoff
+	// ends. Only the loop goroutine (and Stop, after it) uses them.
+	wakeTimer *time.Timer
+	wakeAt    time.Time
+	bufs      sync.Pool
+	moveMu    sync.Mutex // picking final names
 
 	mu        sync.Mutex
 	jobs      map[int64]*job
@@ -245,6 +249,9 @@ func (m *Manager) Stop() {
 	m.mu.Unlock()
 	m.cancel()
 	m.wg.Wait()
+	if m.wakeTimer != nil {
+		m.wakeTimer.Stop()
+	}
 }
 
 // Schedule re-checks the queue soon: call it when friends connect or their
@@ -900,9 +907,25 @@ func (m *Manager) schedule() {
 		m.mu.Unlock()
 	}
 	if nextWake > 0 {
-		time.AfterFunc(nextWake, m.Schedule)
+		m.wakeIn(now, nextWake)
 	}
 	m.changed(changed, false)
+}
+
+// wakeIn makes sure schedule runs again within d of now. It keeps one
+// timer, moved only to bring it earlier (or to rearm it once it fired),
+// so passes made while a download backs off don't each add a timer.
+func (m *Manager) wakeIn(now time.Time, d time.Duration) {
+	at := now.Add(d)
+	switch {
+	case m.wakeTimer == nil:
+		m.wakeTimer = time.AfterFunc(d, m.Schedule)
+	case !m.wakeAt.After(now) || at.Before(m.wakeAt):
+		m.wakeTimer.Reset(d)
+	default:
+		return
+	}
+	m.wakeAt = at
 }
 
 // hasSource reports whether a friend that has (part of) the file is
