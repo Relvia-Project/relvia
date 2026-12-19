@@ -98,10 +98,16 @@ Commands:
                                 the STUN servers asked for your address, and
                                 relaying for friends who can't reach each other
   setup [--name NAME] [--download-dir DIR] [--share-downloads on|off]
-        [--share DIR]... [--yes]
+        [--share DIR]... [--update-check on|off] [--yes]
                                 first-run setup: name, download folder,
-                                shares, network check and friend code
-                                (asks for anything not given, unless --yes)
+                                shares, update check, network check and
+                                friend code (asks for anything not given,
+                                unless --yes)
+  update [status]               show whether a newer Relvia is available
+  update check                  check now
+  update on|off                 check once a day (off by default; it asks
+                                relvia.drakai.xyz, which learns your IP
+                                address and Relvia version, nothing else)
   log [-n N] [-f]               show the daemon's recent log lines (-f: follow)
   log level [debug|info|warn|error]
                                 show or change the daemon's log level
@@ -189,6 +195,8 @@ func run(args []string, out io.Writer) error {
 		return cmdLog(g, rest, out)
 	case "setup":
 		return cmdSetup(g, rest, out)
+	case "update":
+		return cmdUpdate(g, rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil
@@ -318,7 +326,17 @@ func cmdStatus(g globals, args []string, out io.Writer) error {
 	fmt.Fprintf(tw, "PID:\t%d\n", st.PID)
 	fmt.Fprintf(tw, "Uptime:\t%s\n", formatUptime(st.UptimeSeconds))
 	fmt.Fprintf(tw, "Data dir:\t%s\n", st.DataDir)
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if checkAPI(st) == nil && needFeature(st, "update") == nil {
+		var us api.UpdateStatus
+		if err := c.Call(ctx, "update.status", nil, &us); err == nil && us.Available {
+			fmt.Fprintln(out)
+			fmt.Fprintln(out, updateAdvice(us))
+		}
+	}
+	return nil
 }
 
 func cmdShutdown(g globals, out io.Writer) error {

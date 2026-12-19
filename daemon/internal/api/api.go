@@ -1017,3 +1017,41 @@ type NetStatus struct {
 
 	Settings NetSettings `json:"settings"`
 }
+
+// UpdateStatus is the result of update.status and update.checkNow, and the
+// payload of update.changed (PLAN.md Phase 7b).
+type UpdateStatus struct {
+	// Check: the daemon checks once a day whether a newer Relvia exists
+	// (off until the user turns it on).
+	Check bool `json:"check"`
+	// ManifestURL is the manifest the daemon reads.
+	ManifestURL string `json:"manifestUrl"`
+	// Current is the daemon's version, Packaging how it was installed:
+	// windows, appimage, docker, package (.deb/.rpm), archive (tarball or
+	// zip), or "" for a build from source.
+	Current   string `json:"current"`
+	Packaging string `json:"packaging"`
+	// Latest is the newest release the last successful check found ("" if
+	// none yet), released on Released (YYYY-MM-DD, may be ""). URL is its
+	// page, always on the manifest's own site. Security marks a release
+	// that fixes a security problem.
+	Latest   string `json:"latest"`
+	Released string `json:"released,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Security bool   `json:"security"`
+	// Available: Latest is newer than Current. Never true for a build
+	// whose version isn't a release version.
+	Available bool `json:"available"`
+	// CheckedAt is the last successful check. Error is the last attempt's
+	// error ("" if it succeeded), from ErrorAt.
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	ErrorAt   *time.Time `json:"errorAt,omitempty"`
+	// NextCheck is when the next scheduled check is due, while Check is on.
+	NextCheck *time.Time `json:"nextCheck,omitempty"`
+}
+
+// UpdateSettings is the request of update.setSettings.
+type UpdateSettings struct {
+	Check *bool `json:"check,omitempty"`
+}

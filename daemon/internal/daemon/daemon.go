@@ -62,8 +62,16 @@ type Options struct {
 	// (--peer-listen / RELVIA_PEER_LISTEN; tests use 127.0.0.1:0).
 	PeerListen string
 
+	// UpdateURL, if set, replaces the update manifest's URL
+	// (RELVIA_UPDATE_URL, honoured only by builds that aren't releases).
+	UpdateURL string
+
 	// Ready, if set, is called once the control endpoint is listening.
 	Ready func()
+
+	// version, if set, replaces buildinfo.Version for the update check
+	// (tests pretend to be a release).
+	version string
 
 	// beforeChunk, if set, is called before each chunk request from a
 	// friend is served: tests hold uploads with it.
@@ -230,6 +238,16 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	fr.register(srv)
 	(&backups{fr: fr, dataDir: opts.Paths.DataDir, restart: d.restart}).register(srv)
 	nsvc.register(srv)
+	version := buildinfo.Version
+	if opts.version != "" {
+		version = opts.version
+	}
+	upd, err := newUpdates(ctx, db, srv, opts.Log.With("component", "update"), opts.Config.Update, opts.UpdateURL, version)
+	if err != nil {
+		return false, err
+	}
+	upd.register(srv)
+	onStop(upd.stop)
 	rescan, err := time.ParseDuration(opts.Config.Index.RescanInterval)
 	if err != nil {
 		return false, fmt.Errorf("config: index.rescan_interval: %w", err)
@@ -336,6 +354,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	if err := dl.m.Start(); err != nil {
 		return false, fmt.Errorf("downloads: %w", err)
 	}
+	upd.start(ctx)
 	var loops sync.WaitGroup
 	loops.Add(2)
 	go func() {

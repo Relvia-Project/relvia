@@ -14,12 +14,17 @@ import (
 	"os/signal"
 	"syscall"
 
+	// CA roots for the update check where the system has none (the
+	// Docker image is built from scratch). Used only then.
+	_ "golang.org/x/crypto/x509roots/fallback"
+
 	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/daemon"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/instance"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/logging"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/update"
 )
 
 // remoteListenEnv forces remote control on, e.g. in a Docker image.
@@ -31,6 +36,10 @@ const peerListenEnv = "RELVIA_PEER_LISTEN"
 // downloadDirEnv is the download folder used until one is chosen, when the
 // config file doesn't set one (e.g. /downloads in the Docker image).
 const downloadDirEnv = "RELVIA_DOWNLOAD_DIR"
+
+// updateURLEnv replaces the update manifest's URL, for testing. Release
+// builds ignore it, so nothing can point them elsewhere.
+const updateURLEnv = "RELVIA_UPDATE_URL"
 
 func main() {
 	if err := run(); err != nil {
@@ -115,9 +124,17 @@ func run() error {
 	if pl == "" {
 		pl = os.Getenv(peerListenEnv)
 	}
+	var updateURL string
+	if u := os.Getenv(updateURLEnv); u != "" {
+		if update.IsRelease(buildinfo.Version) {
+			log.Warn("ignoring " + updateURLEnv + " in a release build")
+		} else {
+			updateURL = u
+		}
+	}
 	if err := daemon.Run(ctx, daemon.Options{
 		Paths: paths, Config: cfg, Endpoint: ep, Log: log, LogLevel: lg.Level, LogTail: lg.Tail, LogLevelForced: *logLevel != "",
-		RemoteListen: rl, PeerListen: pl,
+		RemoteListen: rl, PeerListen: pl, UpdateURL: updateURL,
 	}); err != nil {
 		log.Error("daemon failed", "err", err)
 		return err

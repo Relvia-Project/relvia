@@ -184,6 +184,19 @@ whole config folder (`/config` in Docker) also works; stop the daemon first.
 
 ## Updates
 
+Relvia can tell you when a new version is out. It's off until you turn it on, because it asks
+relvia.drakai.xyz once a day (that site learns your IP address and Relvia version, nothing
+else; nothing is downloaded):
+
+```sh
+relvia update on      # or answer yes in relvia setup, or set [update] check = true
+relvia update         # what it found
+relvia update check   # check now
+```
+
+In Docker, run them as `docker exec relvia relvia update on`. With the check on, `relvia status`
+mentions a new version and how to get it.
+
 - **Docker:** `docker compose pull && docker compose up -d` (or pull the image again and recreate
   the container). Your data stays in `/config`.
 - **Packages:** install the new package, then `systemctl --user restart relviad` or

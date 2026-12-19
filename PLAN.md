@@ -607,7 +607,7 @@ list names, types and sizes only. They never return file contents.
   replaced controller.
 - The update check (Phase 7b) is off until the user turns it on. It sends only
   `Relvia/<version>` to our own domain over HTTPS, never downloads or runs anything, and
-  opens only links on our domain or the project's GitHub page. Versions that friends announce
+  passes on only links to our own domain. Versions that friends announce
   are shown, never acted on.
 - Out of scope: hiding *that* you use Relvia from network observers, and protecting against a
   trusted friend misusing files you shared with them.
@@ -1304,28 +1304,33 @@ won't go looking.
   ```
   GET https://relvia.drakai.xyz/update/v1.json
   { "version": "1.4.0", "released": "2027-02-01",
-    "url": "https://github.com/…/releases/tag/v1.4.0", "security": false }
+    "url": "/releases/1.4.0", "security": false }
   ```
 
   `v1` is the format version: a later format gets a new path, and the old one stays up. Unknown
   fields are ignored. `version` is `MAJOR.MINOR.PATCH`. `security` marks a release that fixes a
-  security problem. `url` must be `https` on `relvia.drakai.xyz` or the project's GitHub
-  repository; any other value is replaced with `https://relvia.drakai.xyz/download`. The
-  release script writes the manifest, and publishing it is the last step of a release, after
-  every asset is up.
+  security problem. `url` is the release's page, resolved against the manifest's URL; it must
+  end up on the manifest's own scheme and host, or it is replaced with
+  `https://relvia.drakai.xyz/download`. The site's release pages redirect to GitHub, so
+  clients only ever link to our domain, and a redirect after the manifest was fetched doesn't
+  change which host is allowed. The release script writes the manifest, and publishing it is
+  the last step of a release, after every asset is up.
 - **The daemon checks, the GUI shows.** A NAS daemon has no GUI, and a GUI-only install has no
   daemon of its own, so the one side that always exists does the fetch (new package
   `internal/update`).
   - First check 1–5 minutes after start, then every 24 h ± 2 h. A failure retries after 1 h,
     doubling up to 24 h. `If-None-Match` / `If-Modified-Since` with the stored validators.
     The body is read up to 64 KiB, and the parser has a fuzz target.
-  - The result is kept in the store (latest version, URL, security flag, checked-at,
-    validators, last error), so a restart neither forgets it nor checks again early.
+  - The result is kept in the store (setting `update.state`: latest version, URL, security
+    flag, checked-at, validators, last error, when the next check is due), so a restart
+    neither forgets it nor checks again early. A due time further off than 26 h means the
+    clock went back, and is ignored.
+  - A redirect may not go from https to http, and at most 5 are followed.
   - HTTPS with the system's roots. The Docker image is `scratch` and has none, so `relviad`
     imports `golang.org/x/crypto/x509roots/fallback` (pure Go, used only when the system has
     no roots).
   - Builds whose version isn't a plain `MAJOR.MINOR.PATCH` (`0.0.0-dev`, local builds) never
-    report an update.
+    report an update (they still fetch, so `latest` is shown).
   - The request carries the User-Agent `Relvia/<version>` and nothing else: no identifier, no
     OS, no cookies. The server learns an IP address, the time, the version, and that this IP
     runs Relvia. Unlike STUN (Phase 6b) it does reveal Relvia, which is why it is a choice.
@@ -1334,16 +1339,18 @@ won't go looking.
   - The setup wizard asks on its network page: "Check once a day whether a newer Relvia is
     available", with a note that this sends the computer's internet address to
     relvia.drakai.xyz and nothing else. `relvia setup` asks too (`--update-check on|off`).
-- **Packaging kind.** Release builds stamp `buildinfo.Packaging` (`windows`, `appimage`,
-  `deb`, `rpm`, `tarball`, `docker`; empty for local builds) with `-X`, so the hint fits the
-  install: "Download the installer", "Pull the new image (`docker compose pull`)", "Your
-  package manager will offer it" (only once our own repository exists; until then the
-  release page).
+- **Packaging kind.** Release builds stamp `buildinfo.Packaging` with `-X`: `windows` (the
+  installer), `appimage`, `docker`, `package` (.deb and .rpm share one build), `archive`
+  (tarball or zip); empty for a build from source. The hint then fits the install: "download
+  and run the new installer", "pull the new image (docker compose pull…)". Once we run a
+  package repository, `package` can say that the package manager will offer it.
 - **Control API.** Feature name `update`:
-  - `update.status` → `{check, current, packaging, latest, url, security, available,
-    checkedAt, error}`.
+  - `update.status` → `{check, manifestUrl, current, packaging, latest, released, url,
+    security, available, checkedAt, error, errorAt, nextCheck}`.
   - `update.setSettings({check})`.
-  - `update.checkNow` (at most once a minute; returns the new status).
+  - `update.checkNow`: fetches at once, even with the daily check off (the user asked).
+    Within a minute of the last attempt it returns that result instead. Returns the new
+    status.
   - Event `update.changed` (topic `update`).
 - **GUI.** It compares the daemon's `latest` with both the daemon's version and its own.
   - A newer release than this GUI or its daemon: a bar at the top of the main window ("Relvia
@@ -1361,7 +1368,7 @@ won't go looking.
   tooltip. A friend's claim isn't authenticated, so it never links anywhere and never raises
   a notification.
 - **CLI.** `relvia update` (status), `relvia update check`, `relvia update on|off`.
-  `relvia status` adds a line when an update is available.
+  `relvia status` adds a line when an update is available. `relvia setup` asks (default no).
 - **Not now:** downloading or installing updates. That needs signed builds and a signed
   manifest (see the signed installer in REVIEW.md), and is a separate phase. A prerelease
   channel can be added later as `update.channel`, with a new feature name.
@@ -1370,6 +1377,12 @@ won't go looking.
   precedence; version comparison table (dev builds, prerelease tags); GUI banner and dismissal
   against `FakeDaemon`; the end-to-end test points the daemon at a local server through a
   test-only override (`RELVIA_UPDATE_URL`, honoured only in builds without a release version).
+- **Status: daemon side done (2026-12-19).** `internal/update` (manifest parser with a fuzz
+  target, version comparison, the checker and its schedule), the `update.*` methods and event,
+  `[update] check`, `buildinfo.Packaging` stamped by every release build, the CA roots
+  fallback, and the CLI (`relvia update`, the `relvia status` line, `relvia setup
+  --update-check`). Left: the GUI (setup wizard, banner, Settings ▸ General, friends' versions)
+  and the release script that writes and publishes the manifest.
 
 ---
 

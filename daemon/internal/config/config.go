@@ -23,6 +23,15 @@ type Config struct {
 	Peer      PeerConfig      `toml:"peer"`
 	Index     IndexConfig     `toml:"index"`
 	Transfers TransfersConfig `toml:"transfers"`
+	Update    UpdateConfig    `toml:"update"`
+}
+
+// UpdateConfig controls the update check. The GUI's setting, once
+// changed, takes precedence.
+type UpdateConfig struct {
+	// Check fetches a small file from relvia.drakai.xyz once a day to learn
+	// whether a newer Relvia exists (default false).
+	Check *bool `toml:"check"`
 }
 
 // TransfersConfig controls downloads. The GUI's settings, once changed,
@@ -162,6 +171,13 @@ rescan_interval = "6h"
 # download_dir = "/srv/relvia/downloads"
 # Let all friends see the download folder (true) or nobody (false).
 # share_downloads = true
+
+[update]
+# Check once a day whether a newer Relvia is available, by fetching a small
+# file from relvia.drakai.xyz. That site learns your IP address and Relvia
+# version, nothing else. Nothing is downloaded or installed. Once changed in
+# the GUI or with "relvia update on|off", this is ignored.
+# check = false
 `
 
 // Load reads the config file at path. If it does not exist, a commented

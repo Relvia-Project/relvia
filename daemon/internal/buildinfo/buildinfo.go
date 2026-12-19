@@ -7,6 +7,12 @@ package buildinfo
 // -ldflags "-X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Version=1.2.3".
 var Version = "0.0.0-dev"
 
+// Packaging says how this build is installed, so an update notice can say
+// how to update: windows (the installer), appimage, docker, package (.deb
+// or .rpm), archive (tarball or zip). Release builds set it with -X like
+// Version; it is empty for a build from source.
+var Packaging = ""
+
 // APIVersion is the version of the JSON-RPC control API. It is bumped only
 // for a breaking change: a method, parameter, field or event removed or
 // changed in meaning. Clients refuse a daemon whose version they don't
@@ -20,4 +26,5 @@ const APIVersion = 1
 // it's absent. Names are never removed or reused within an APIVersion.
 var APIFeatures = []string{
 	"friends.rejectAll", // friends.rejectAll
+	"update",            // update.status, update.setSettings, update.checkNow, update.changed
 }

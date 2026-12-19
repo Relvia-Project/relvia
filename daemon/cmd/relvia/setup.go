@@ -27,12 +27,17 @@ func cmdSetup(g globals, args []string, out io.Writer) error {
 	shareDl := fs.String("share-downloads", "", "on|off: friends can see what you download (default on)")
 	var shares multiFlag
 	fs.Var(&shares, "share", "a folder to share with all friends (repeatable)")
+	updateCheck := fs.String("update-check", "", "on|off: check once a day whether a newer Relvia is available (default off)")
 	yes := fs.Bool("yes", false, "don't ask; use the defaults for anything not given")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: relvia setup [--name NAME] [--download-dir DIR] [--share-downloads on|off] [--share DIR]... [--yes]")
+		return errors.New("usage: relvia setup [--name NAME] [--download-dir DIR] [--share-downloads on|off] [--share DIR]... [--update-check on|off] [--yes]")
+	}
+	check, err := parseOnOff("update-check", *updateCheck)
+	if err != nil {
+		return err
 	}
 	ask := !*yes && term.IsTerminal(int(os.Stdin.Fd()))
 	in := bufio.NewReader(os.Stdin)
@@ -122,14 +127,40 @@ func cmdSetup(g globals, args []string, out io.Writer) error {
 		}
 	}
 
-	// 4. The network, and 5. the friend code.
+	// 4. The update check (off unless the user says yes).
 	var st api.Status
+	if err := call(g, "daemon.status", nil, &st); err != nil {
+		return err
+	}
+	if err := needFeature(st, "update"); err != nil {
+		if check != nil {
+			return err
+		}
+	} else {
+		if check == nil && ask {
+			fmt.Fprintln(out, "Relvia can check once a day whether a newer version is available. It asks")
+			fmt.Fprintln(out, "relvia.drakai.xyz, which learns your IP address and Relvia version, nothing else.")
+			a := prompt("Check for updates? [y/N]", "")
+			on := strings.HasPrefix(strings.ToLower(a), "y")
+			check = &on
+		}
+		if check != nil {
+			if err := call(g, "update.setSettings", api.UpdateSettings{Check: check}, nil); err != nil {
+				return err
+			}
+		}
+	}
+
+	// 5. The network, and 6. the friend code.
 	if err := call(g, "daemon.setupComplete", nil, &st); err != nil {
 		return err
 	}
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Name:            %s\n", id.Name)
 	fmt.Fprintf(out, "Download folder: %s (%s)\n", dl.Dir, map[bool]string{true: "shared with friends", false: "not shared"}[dl.ShareDownloads])
+	if check != nil {
+		fmt.Fprintf(out, "Update check:    %s\n", map[bool]string{true: "once a day", false: "off"}[*check])
+	}
 	var ns api.NetStatus
 	if err := call(g, "net.status", nil, &ns); err == nil && ns.Summary != "" {
 		fmt.Fprintf(out, "Network:         %s\n", ns.Summary)
