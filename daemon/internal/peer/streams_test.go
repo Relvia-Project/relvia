@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,5 +159,35 @@ func TestHandlerPanics(t *testing.T) {
 	// Bob closes that session but keeps running: the friends reconnect.
 	waitFor(t, "a new session", 30*time.Second, func() bool {
 		return online() && a.state(b).ConnectedAt.After(first)
+	})
+}
+
+// TestHelloFirst: a message sent to a session the friend dialed, between
+// registering it and our Hello reply, waits for the Hello: the dialer
+// must read Hello first, or it drops the connection.
+func TestHelloFirst(t *testing.T) {
+	a, b := newNode(t, "Alice", false), newNode(t, "Bob", false)
+	var injected atomic.Int32
+	for _, n := range []*node{a, b} {
+		m := n.m
+		hook := func(p identity.PeerID) {
+			injected.Add(1)
+			go m.Send(p, &pb.Envelope{Msg: &pb.Envelope_ProfileUpdate{ProfileUpdate: &pb.ProfileUpdate{
+				DisplayName: "Renamed"}}})
+			time.Sleep(100 * time.Millisecond) // let it try to go first
+		}
+		m.beforeHello.Store(&hook)
+	}
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+	if injected.Load() == 0 {
+		t.Fatal("no incoming connection went through the hook")
+	}
+	// The early message arrived, after the Hello.
+	waitFor(t, "renamed", 10*time.Second, func() bool {
+		return a.state(b).Name == "Renamed" || b.state(a).Name == "Renamed"
 	})
 }

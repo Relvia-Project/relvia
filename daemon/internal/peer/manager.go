@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -203,6 +204,10 @@ type friend struct {
 
 // Manager owns the peer endpoint and the in-memory trust state.
 type Manager struct {
+	// beforeHello, in tests, runs just before the Hello reply on a
+	// connection a friend dialed, with the session already registered.
+	beforeHello atomic.Pointer[func(identity.PeerID)]
+
 	opts      Options
 	log       *slog.Logger
 	cert      tls.Certificate
@@ -1224,9 +1229,13 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 		old.close(codeDuplicate, "duplicate connection")
 	}
 	if !outgoing {
-		// Reply before the session starts, so Hello is the first message
-		// the dialer reads.
-		if err := s.send(m.hello(conn)); err != nil {
+		// Other goroutines can already reach the session (through
+		// m.friends), but their messages wait until this is sent: Hello
+		// must be the first message the dialer reads.
+		if h := m.beforeHello.Load(); h != nil {
+			(*h)(s.peer)
+		}
+		if err := s.sendHello(m.hello(conn)); err != nil {
 			s.close(codeProtocol, "")
 		}
 	}

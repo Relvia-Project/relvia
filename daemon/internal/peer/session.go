@@ -3,6 +3,7 @@
 package peer
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -50,6 +51,10 @@ type session struct {
 
 	done      chan struct{}
 	closeOnce sync.Once
+	// ready is closed once others may send: for a connection the friend
+	// dialed, after our Hello reply, which must be the first message they
+	// read. The session is visible to other goroutines before that.
+	ready chan struct{}
 
 	wmu       sync.Mutex
 	rtt       atomic.Int64 // nanoseconds; 0 until the first pong
@@ -70,6 +75,10 @@ func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.St
 		connectedAt: time.Now(),
 		remoteAddr:  addrString(conn.RemoteAddr()),
 		done:        make(chan struct{}),
+		ready:       make(chan struct{}),
+	}
+	if outgoing {
+		close(s.ready) // they've sent their Hello, and wait for nothing more
 	}
 	s.log = m.log.With("peer", peer.Fingerprint(), "addr", s.remoteAddr)
 	return s
@@ -96,10 +105,26 @@ func (s *session) RTT() time.Duration { return time.Duration(s.rtt.Load()) }
 func (s *session) pathRTT() time.Duration { return s.conn.ConnectionStats().SmoothedRTT }
 
 func (s *session) send(env *pb.Envelope) error {
+	select {
+	case <-s.ready:
+	case <-s.conn.Context().Done():
+		return context.Cause(s.conn.Context())
+	}
+	return s.write(env)
+}
+
+func (s *session) write(env *pb.Envelope) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	s.ctrl.SetWriteDeadline(time.Now().Add(writeTimeout))
 	return writeFrame(s.ctrl, env)
+}
+
+// sendHello sends our Hello reply on a connection the friend dialed, then
+// lets other messages through.
+func (s *session) sendHello(hello *pb.Envelope) error {
+	defer close(s.ready)
+	return s.write(hello)
 }
 
 // close ends the session with an application error code.
