@@ -346,6 +346,9 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 		if len(r.RootHash) != index.HashSize || r.Size < 0 {
 			return nil, errors.New("invalid file hash or size")
 		}
+		if r.Size > index.MaxFileSize {
+			return nil, ErrTooLarge
+		}
 		// Part files are named by content, so a download cancelled with
 		// its part file kept picks up where it left off when added again.
 		base := hex.EncodeToString(r.RootHash)
@@ -1016,6 +1019,10 @@ func (m *Manager) run(ctx context.Context, j *job) error {
 		}
 		return m.complete(j, nil)
 	}
+	if rec.Size > index.MaxFileSize {
+		// Added before the limit existed.
+		return m.fail(j, ErrTooLarge.Error())
+	}
 
 	hashes := j.hashes
 	if hashes == nil && rec.HasHashes {
@@ -1028,6 +1035,16 @@ func (m *Manager) run(ctx context.Context, j *job) error {
 	sw := newSwarm(ctx, m, j)
 	sw.refresh(time.Now())
 	if hashes == nil {
+		// Check for space before fetching the hashes: no point getting
+		// them for a file that won't fit. Checked again below once we know
+		// what the part file already holds.
+		have := rec.DoneBytes
+		if info, err := os.Stat(rec.PartPath); err == nil {
+			have = max(have, info.Size()) // a part file left from before
+		}
+		if err := checkSpace(rec.PartPath, rec.Size-have); err != nil {
+			return err
+		}
 		var err error
 		if hashes, err = sw.fetchHashes(); err != nil {
 			return err
@@ -1084,10 +1101,8 @@ func (m *Manager) run(ctx context.Context, j *job) error {
 	j.have, j.rec.DoneBytes, j.sampled = have, done, done
 	m.mu.Unlock()
 
-	if need := rec.Size - done; need > 0 {
-		if free, err := freeSpace(filepath.Dir(rec.PartPath)); err == nil && free < need+diskMargin {
-			return localf("not enough disk space: %s needed, %s free", formatBytes(need), formatBytes(free))
-		}
+	if err := checkSpace(rec.PartPath, rec.Size-done); err != nil {
+		return err
 	}
 	if info.Size() != rec.Size {
 		makeSparse(f)
@@ -1287,6 +1302,30 @@ func formatBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// checkSpace fails if the part file's volume has less than need bytes
+// free, plus a margin. The part file's folder may not exist yet: then its
+// nearest existing parent is checked.
+func checkSpace(partPath string, need int64) error {
+	if need <= 0 {
+		return nil
+	}
+	dir := filepath.Dir(partPath)
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
+	if free, err := freeSpace(dir); err == nil && free < need+diskMargin {
+		return localf("not enough disk space: %s needed, %s free", formatBytes(need), formatBytes(free))
+	}
+	return nil
 }
 
 // --- Bitfield --------------------------------------------------------------

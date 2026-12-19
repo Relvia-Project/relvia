@@ -23,6 +23,7 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/filelist"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/transfer"
 )
@@ -494,6 +495,9 @@ func (d *downloads) add(ctx context.Context, _ *control.Session, p json.RawMessa
 	if req.Size < 0 || strings.TrimSpace(req.Name) == "" {
 		return nil, control.InvalidParams("size and name are required")
 	}
+	if req.Size > index.MaxFileSize {
+		return nil, control.InvalidParams("files over %d TiB can't be downloaded", index.MaxFileSize>>40)
+	}
 	dir, partDir, err := d.targetDirs(ctx, req.Dir)
 	if err != nil {
 		return nil, err
@@ -532,6 +536,8 @@ func (d *downloads) addFolder(ctx context.Context, _ *control.Session, p json.Ra
 	case err != nil:
 		return nil, err
 	}
+	// Lists fetched before the size limit may still hold bigger files.
+	files = slices.DeleteFunc(files, func(f filelist.TreeFile) bool { return f.Size > index.MaxFileSize })
 	if len(files) == 0 {
 		return nil, control.InvalidParams("that folder has no files")
 	}

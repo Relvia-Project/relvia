@@ -193,7 +193,7 @@ func (u *Uploader) Has(p identity.PeerID, root []byte, size int64) bool {
 // A download of the content in progress is used if there's no indexed
 // copy.
 func (u *Uploader) lookup(p identity.PeerID, root []byte, size int64) (found, pb.TransferStatus) {
-	if len(root) != index.HashSize || size < 0 || !slices.Contains(u.opts.Friends(), p) {
+	if len(root) != index.HashSize || size < 0 || size > index.MaxFileSize || !slices.Contains(u.opts.Friends(), p) {
 		return found{}, pb.TransferStatus_TRANSFER_NOT_FOUND
 	}
 	f, status := u.lookupIndexed(p, root, size)

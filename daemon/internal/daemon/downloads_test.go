@@ -12,6 +12,7 @@ import (
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/transfer"
 )
 
@@ -115,6 +116,10 @@ func TestDownloadsEndToEnd(t *testing.T) {
 	// One file.
 	sid := browse(t, bob, aID.ID, 0, "").Folders[0].ShareID
 	f := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin")
+	huge := api.DownloadAddParams{Friend: aID.ID, Hash: f.Hash, Size: index.MaxFileSize + 1, Name: "huge.bin"}
+	if err := bob.Call(ctxT(t), "downloads.add", huge, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("oversized download: %v", err)
+	}
 	d := call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.Fingerprint, Hash: f.Hash,
 		Size: f.Size, Name: f.Name})
 	if d.Friend != aID.ID || d.Dir != dlDir || d.Chunks != 4 {

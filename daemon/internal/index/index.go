@@ -399,7 +399,7 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 			subdirs = append(subdirs, name)
 			continue
 		}
-		if !info.Mode().IsRegular() {
+		if !info.Mode().IsRegular() || info.Size() > MaxFileSize {
 			continue
 		}
 		st := statOf(info)
@@ -637,6 +637,10 @@ func (ix *Indexer) hashOne(ctx context.Context, h *hasher, sem chan struct{}, sh
 
 	st := w.stat
 	for attempt := 0; attempt < maxRetries; attempt++ {
+		if st.Size > MaxFileSize {
+			ix.opts.Log.Info("file too large to share, skipped", "path", w.abs, "size", st.Size)
+			return store.IndexedFile{}, false
+		}
 		root, chunks, err := h.hashFile(ctx, w.abs, st.Size)
 		if ctx.Err() != nil {
 			return store.IndexedFile{}, false
@@ -677,7 +681,7 @@ func (ix *Indexer) AddFile(ctx context.Context, sh store.Share, relPath string, 
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || systemHidden(info) {
+	if !info.Mode().IsRegular() || systemHidden(info) || info.Size() > MaxFileSize {
 		return false, nil
 	}
 	if chunks == nil {

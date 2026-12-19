@@ -16,6 +16,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/proto"
@@ -291,7 +292,7 @@ func (s *Service) fetch(l *list) error {
 				continue
 			}
 			for _, f := range d.Files {
-				if !validName(f.Name) || len(f.RootHash) != 32 || f.Size > 1<<62 {
+				if !validFile(f) {
 					continue
 				}
 				batch = append(batch, store.RemoteChange{RemoteFile: store.RemoteFile{
@@ -321,6 +322,12 @@ func (s *Service) fetch(l *list) error {
 			return errors.New("unexpected message in file list")
 		}
 	}
+}
+
+// validFile reports whether a friend's file list entry can be kept: a
+// valid name, a whole hash and a size we'd download.
+func validFile(f *pb.FileEntry) bool {
+	return validName(f.Name) && len(f.RootHash) == index.HashSize && f.Size <= index.MaxFileSize
 }
 
 // finish records a completed transfer.

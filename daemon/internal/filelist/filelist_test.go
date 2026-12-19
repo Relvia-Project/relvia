@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/search"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 	"git.drakia.xyz/Relvia/slop/daemon/proto"
@@ -124,6 +125,22 @@ func TestValidation(t *testing.T) {
 	}
 	if !validDir("") || !validDir("a/b c/d") || validDir("a//b") || validDir("../x") || validDir("/a") {
 		t.Error("validDir")
+	}
+	hash := make([]byte, 32)
+	for _, f := range []struct {
+		e  *pb.FileEntry
+		ok bool
+	}{
+		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: 1 << 40}, true},
+		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: index.MaxFileSize}, true},
+		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: index.MaxFileSize + 1}, false},
+		{&pb.FileEntry{Name: "a.bin", RootHash: hash, Size: 1 << 63}, false},
+		{&pb.FileEntry{Name: "a.bin", RootHash: hash[:31]}, false},
+		{&pb.FileEntry{Name: "..", RootHash: hash}, false},
+	} {
+		if validFile(f.e) != f.ok {
+			t.Errorf("validFile(%v) = %v", f.e, !f.ok)
+		}
 	}
 	if got := cleanShareName(" Films/2024 "); got != "Films_2024" {
 		t.Errorf("cleanShareName %q", got)

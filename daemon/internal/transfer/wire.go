@@ -39,6 +39,8 @@ var (
 	ErrMissingChunk = errors.New("the friend doesn't have that part of the file yet")
 	// ErrBadData means a source sent data that didn't match its hash.
 	ErrBadData = errors.New("received data doesn't match its hash")
+	// ErrTooLarge refuses a file over index.MaxFileSize.
+	ErrTooLarge = errors.New("files over 4 TiB can't be downloaded")
 )
 
 func statusErr(st pb.TransferStatus) error {
@@ -122,6 +124,9 @@ func fetchHashes(ctx context.Context, peers Peers, p identity.PeerID, root []byt
 	}
 	if r.ChunkSize != index.ChunkSize {
 		return nil, fmt.Errorf("unsupported chunk size %d", r.ChunkSize)
+	}
+	if size < 0 || size > index.MaxFileSize {
+		return nil, ErrTooLarge
 	}
 	hashes := make([]byte, index.ChunkCount(size)*index.HashSize)
 	if err := readFull(ctx, st, hashes, nil); err != nil {

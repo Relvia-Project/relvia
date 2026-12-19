@@ -109,6 +109,21 @@ func TestHaveUpdateOutOfRange(t *testing.T) {
 	}
 }
 
+// TestTooLarge: files over MaxFileSize are refused as downloads and as
+// uploads.
+func TestTooLarge(t *testing.T) {
+	n := newNode(t)
+	root := make([]byte, index.HashSize)
+	_, err := n.m.Add(context.Background(), nil, []Request{{RootHash: root, Size: index.MaxFileSize + 1,
+		Name: "huge.bin", Dir: n.dir, PartDir: n.dir, Source: n.id.ID}})
+	if err != ErrTooLarge {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, status := n.up.lookup(n.id.ID, root, index.MaxFileSize+1); status != pb.TransferStatus_TRANSFER_NOT_FOUND {
+		t.Fatalf("lookup: %v", status)
+	}
+}
+
 func TestBitfieldOutOfRange(t *testing.T) {
 	b := newBitfield(16)
 	for _, i := range []int64{-1, -9, math.MinInt64, 16, 1 << 40, math.MaxInt64} {
