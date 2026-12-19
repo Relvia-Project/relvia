@@ -11,12 +11,16 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 dist="$root/packaging/out"
 mkdir -p "$dist"
 NFPM="go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.1"
-ldflags="-s -w -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Version=$VERSION"
+buildinfo=git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo
 
-build() { # GOOS GOARCH GOARM OUT
-    echo "== $1/$2${3:+v$3}"
+# PACKAGING says how the build is installed (buildinfo.Packaging), so its
+# update notice can say how to update.
+build() { # GOOS GOARCH GOARM OUT PACKAGING
+    echo "== $1/$2${3:+v$3} ($5)"
     (cd "$root/daemon" && GOOS=$1 GOARCH=$2 GOARM=$3 CGO_ENABLED=0 \
-        go build -trimpath -tags timetzdata -ldflags "$ldflags" -o "$4/" ./cmd/relviad ./cmd/relvia)
+        go build -trimpath -tags timetzdata \
+            -ldflags "-s -w -X $buildinfo.Version=$VERSION -X $buildinfo.Packaging=$5" \
+            -o "$4/" ./cmd/relviad ./cmd/relvia)
 }
 
 for t in amd64: arm64: arm:7; do
@@ -26,15 +30,19 @@ for t in amd64: arm64: arm:7; do
     stage="$dist/stage/$name"
     rm -rf "$stage"
     mkdir -p "$stage/systemd"
-    build linux "$arch" "$arm" "$stage"
+    build linux "$arch" "$arm" "$stage" archive
     cp "$root/LICENSE" "$root/docs/headless.md" "$stage/"
     cp "$root/packaging/systemd/user/relviad.service" "$stage/systemd/relviad.user.service"
     cp "$root/packaging/systemd/system/relviad.service" "$stage/systemd/relviad.system.service"
     cp "$root/packaging/systemd/relvia.sysusers" "$stage/systemd/"
     tar -C "$dist/stage" -czf "$dist/$name.tar.gz" "$name"
 
+    # The packages get a build of their own, which says it's a package.
+    pkgbin="$dist/stage/pkg-$arch$arm"
+    rm -rf "$pkgbin"
+    build linux "$arch" "$arm" "$pkgbin" package
     # nfpm expands variables in some fields only: fill in the paths here.
-    sed "s#\${BIN}#$stage#g" "$root/packaging/linux/relvia-daemon.nfpm.yaml" >"$dist/stage/nfpm.yaml"
+    sed "s#\${BIN}#$pkgbin#g" "$root/packaging/linux/relvia-daemon.nfpm.yaml" >"$dist/stage/nfpm.yaml"
     for fmt in deb rpm; do
         # arm7 makes nfpm say armhf (.deb) and armv7hl (.rpm).
         (cd "$root" && VERSION=$VERSION ARCH=$arch$arm \
@@ -46,7 +54,7 @@ name=relvia-daemon_${VERSION}_windows_amd64
 stage="$dist/stage/$name"
 rm -rf "$stage"
 mkdir -p "$stage"
-build windows amd64 "" "$stage"
+build windows amd64 "" "$stage" archive
 cp "$root/LICENSE" "$root/docs/headless.md" "$stage/"
 (cd "$dist/stage" && rm -f "$dist/$name.zip" && \
     if command -v zip >/dev/null; then zip -qr "$dist/$name.zip" "$name"; \
