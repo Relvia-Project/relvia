@@ -41,26 +41,20 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 		if err != nil {
 			return nil, err
 		}
-		l, err := fl.Browse(id, req.ShareID, req.Path)
+		l, err := fl.Browse(id, req.ShareID, req.Path, offset, limit)
 		if errors.Is(err, filelist.ErrNotFound) {
 			return nil, &control.Error{Code: control.CodeNotFound, Message: "no such folder in their shares"}
 		}
 		if err != nil {
 			return nil, err
 		}
-		// The page: folders first, then files.
-		total := len(l.Folders) + len(l.Files)
-		start := min(offset, total)
-		end := start + min(limit, total-start)
-		nf := len(l.Folders)
-		l.Folders, l.Files = l.Folders[min(start, nf):min(end, nf)], l.Files[max(start, nf)-nf:max(end, nf)-nf]
 		st, _ := fr.pm.Friend(id)
 		out := api.BrowseListing{
 			Friend: id.String(), ShareID: l.ShareID, ShareName: l.ShareName, Path: l.Path,
 			Online:  st.State == "online",
 			Folders: make([]api.BrowseFolder, len(l.Folders)),
 			Files:   make([]api.BrowseFile, len(l.Files)),
-			Total:   total,
+			Total:   l.Total,
 		}
 		for i, f := range l.Folders {
 			out.Folders[i] = api.BrowseFolder{ShareID: f.ShareID, Name: f.Name, Files: f.Files, Bytes: f.Bytes,

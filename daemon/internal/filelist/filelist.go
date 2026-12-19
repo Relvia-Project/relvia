@@ -139,6 +139,48 @@ type dirNode struct {
 	subdirs map[string]struct{}
 	nfiles  int64 // in this folder and below
 	nbytes  int64
+	// The names of subdirs and files in browsing order, built when first
+	// needed and dropped (nil) when either changes, so paging through a
+	// large folder doesn't sort it again for every page.
+	sortedDirs, sortedFiles []string
+}
+
+func (d *dirNode) setFile(name string, id search.DocID) {
+	if _, ok := d.files[name]; !ok {
+		d.sortedFiles = nil
+	}
+	d.files[name] = id
+}
+
+func (d *dirNode) removeFile(name string) {
+	delete(d.files, name)
+	d.sortedFiles = nil
+}
+
+func (d *dirNode) addSubdir(name string) {
+	d.subdirs[name] = struct{}{}
+	d.sortedDirs = nil
+}
+
+func (d *dirNode) removeSubdir(name string) {
+	delete(d.subdirs, name)
+	d.sortedDirs = nil
+}
+
+// dirNames returns the subfolder names in browsing order.
+func (d *dirNode) dirNames() []string {
+	if d.sortedDirs == nil {
+		d.sortedDirs = sortedNames(d.subdirs)
+	}
+	return d.sortedDirs
+}
+
+// fileNames returns the file names in browsing order.
+func (d *dirNode) fileNames() []string {
+	if d.sortedFiles == nil {
+		d.sortedFiles = sortedNames(d.files)
+	}
+	return d.sortedFiles
 }
 
 // New creates the service; call Start to load stored lists and run it.
@@ -311,7 +353,7 @@ func (sh *rshare) dir(p string) *dirNode {
 	d := newDir()
 	sh.dirs[p] = d
 	parent, name := splitDir(p)
-	sh.dir(parent).subdirs[name] = struct{}{}
+	sh.dir(parent).addSubdir(name)
 	return d
 }
 
@@ -347,7 +389,7 @@ func (sh *rshare) prune(p string) {
 		}
 		delete(sh.dirs, p)
 		parent, name := splitDir(p)
-		delete(sh.dirs[parent].subdirs, name)
+		sh.dirs[parent].removeSubdir(name)
 		p = parent
 	}
 }
@@ -383,7 +425,7 @@ func (s *Service) applyLocked(l *list, changes []store.RemoteChange) {
 			size = doc.Size
 			remove = append(remove, id)
 		}
-		delete(d.files, k.name)
+		d.removeFile(k.name)
 		sh.addTotals(k.dir, -1, -size)
 		l.files--
 		l.bytes -= size
@@ -406,7 +448,7 @@ func (s *Service) applyLocked(l *list, changes []store.RemoteChange) {
 		pending[k] = len(add)
 		add = append(add, doc)
 		keys = append(keys, k)
-		d.files[c.Name] = pendingID
+		d.setFile(c.Name, pendingID)
 		sh.addTotals(c.Dir, 1, c.Size)
 		l.files++
 		l.bytes += c.Size
@@ -423,7 +465,7 @@ func (s *Service) applyLocked(l *list, changes []store.RemoteChange) {
 	}
 	ids := s.ix.AddBatch(live)
 	for i, k := range liveKeys {
-		l.shares[k.share].dirs[k.dir].files[k.name] = ids[i]
+		l.shares[k.share].dirs[k.dir].setFile(k.name, ids[i])
 	}
 }
 

@@ -30,7 +30,7 @@ func removal(dir, name string) store.RemoteChange {
 
 func listing(t *testing.T, s *Service, p identity.PeerID, path string) (folders, files []string) {
 	t.Helper()
-	l, err := s.Browse(p, 1, path)
+	l, err := s.Browse(p, 1, path, 0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestApply(t *testing.T) {
 	if s.ix.Len() != 3 {
 		t.Fatalf("index has %d docs", s.ix.Len())
 	}
-	top, _ := s.Browse(p, 0, "")
+	top, _ := s.Browse(p, 0, "", 0, 1000)
 	if len(top.Folders) != 1 || top.Folders[0].Name != "Share" || top.Folders[0].Files != 3 || top.Folders[0].Bytes != 24 {
 		t.Fatalf("top %+v", top)
 	}
@@ -76,7 +76,7 @@ func TestApply(t *testing.T) {
 	if folders, files := listing(t, s, p, "a"); !slices.Equal(folders, []string{"b"}) || files != nil {
 		t.Fatalf("a %q %q", folders, files)
 	}
-	l2, _ := s.Browse(p, 1, "a/b")
+	l2, _ := s.Browse(p, 1, "a/b", 0, 1000)
 	if len(l2.Files) != 1 || l2.Files[0].Size != 20 {
 		t.Fatalf("a/b %+v", l2)
 	}
@@ -89,7 +89,7 @@ func TestApply(t *testing.T) {
 	if folders, _ := listing(t, s, p, ""); !slices.Equal(folders, []string{"c"}) {
 		t.Fatalf("after removal %q", folders)
 	}
-	if _, err := s.Browse(p, 1, "a"); err != ErrNotFound {
+	if _, err := s.Browse(p, 1, "a", 0, 1000); err != ErrNotFound {
 		t.Fatalf("pruned folder: %v", err)
 	}
 	if l.files != 2 || l.bytes != 8 || s.ix.Len() != 2 {
@@ -219,5 +219,79 @@ func TestPruneLoop(t *testing.T) {
 	<-done
 	if runs.Load() < 3 {
 		t.Fatalf("pruned %d times", runs.Load())
+	}
+}
+
+// TestBrowsePages checks paging through a folder, folders before files in
+// case-insensitive order, and that the order follows each kind of change
+// to the folder.
+func TestBrowsePages(t *testing.T) {
+	s := New(context.Background(), Options{})
+	p := identity.PeerID{1}
+	s.mu.Lock()
+	l := s.listLocked(p)
+	s.applyLocked(l, []store.RemoteChange{
+		change("", "b.txt", 1), change("", "A.txt", 1), change("", "a.txt", 1), change("", "C.txt", 1),
+		change("Zed", "x", 1), change("alpha", "x", 1),
+	})
+	s.dropSharesLocked(l, []*pb.SharedFolder{{Id: 1, Name: "Share"}})
+	s.mu.Unlock()
+
+	all := func() []string {
+		t.Helper()
+		var names []string
+		total := -1
+		for offset := 0; ; offset += 2 {
+			pg, err := s.Browse(p, 1, "", offset, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if total >= 0 && pg.Total != total {
+				t.Fatalf("total %d, then %d", total, pg.Total)
+			}
+			total = pg.Total
+			if len(pg.Folders)+len(pg.Files) == 0 {
+				if total != len(names) {
+					t.Fatalf("total %d, listed %d", total, len(names))
+				}
+				return names
+			}
+			for _, f := range pg.Folders {
+				names = append(names, f.Name+"/")
+			}
+			for _, f := range pg.Files {
+				names = append(names, f.Name)
+			}
+		}
+	}
+	if got, want := all(), []string{"alpha/", "Zed/", "A.txt", "a.txt", "b.txt", "C.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("pages %q, want %q", got, want)
+	}
+
+	// One change at a time, each listed first, so a cached order that a
+	// change fails to drop shows.
+	for _, step := range []struct {
+		c    store.RemoteChange
+		want []string
+	}{
+		{removal("", "a.txt"), []string{"alpha/", "Zed/", "A.txt", "b.txt", "C.txt"}},
+		{change("", "B2.txt", 1), []string{"alpha/", "Zed/", "A.txt", "b.txt", "B2.txt", "C.txt"}},
+		{change("beta", "x", 1), []string{"alpha/", "beta/", "Zed/", "A.txt", "b.txt", "B2.txt", "C.txt"}},
+		{removal("Zed", "x"), []string{"alpha/", "beta/", "A.txt", "b.txt", "B2.txt", "C.txt"}},
+		{change("", "C.txt", 2), []string{"alpha/", "beta/", "A.txt", "b.txt", "B2.txt", "C.txt"}},
+	} {
+		s.mu.Lock()
+		s.applyLocked(l, []store.RemoteChange{step.c})
+		s.mu.Unlock()
+		if got := all(); !slices.Equal(got, step.want) {
+			t.Fatalf("after %s/%s: %q, want %q", step.c.Dir, step.c.Name, got, step.want)
+		}
+	}
+	pg, _ := s.Browse(p, 1, "", 5, 10)
+	if len(pg.Files) != 1 || pg.Files[0].Name != "C.txt" || pg.Files[0].Size != 2 {
+		t.Fatalf("replaced file %+v", pg.Files)
+	}
+	if pg, _ := s.Browse(p, 0, "", 1, 10); pg.Total != 1 || len(pg.Folders) != 0 {
+		t.Fatalf("past the shares %+v", pg)
 	}
 }

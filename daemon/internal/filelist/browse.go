@@ -55,18 +55,20 @@ type File struct {
 	Hash  [32]byte
 }
 
-// Listing is the content of one folder of a friend's share.
+// Listing is one page of the content of a folder of a friend's share.
 type Listing struct {
 	ShareID   int64 // 0 at the top, which lists the shares as folders
 	ShareName string
 	Path      string
 	Folders   []Folder
 	Files     []File
+	Total     int // folders and files in the whole folder
 }
 
 // Browse lists a folder of a friend's share; shareID 0 lists their shares.
-// Names are sorted case-insensitively.
-func (s *Service) Browse(p identity.PeerID, shareID int64, path string) (Listing, error) {
+// Names are sorted case-insensitively, folders before files, and the
+// listing holds limit of them (no more than there are) from offset on.
+func (s *Service) Browse(p identity.PeerID, shareID int64, path string, offset, limit int) (Listing, error) {
 	path = strings.Trim(path, "/")
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,6 +83,9 @@ func (s *Service) Browse(p identity.PeerID, shareID int64, path string) (Listing
 			}
 		}
 		sortFolders(out.Folders)
+		out.Total = len(out.Folders)
+		start := min(offset, out.Total)
+		out.Folders = out.Folders[start : start+min(limit, out.Total-start)]
 		return out, nil
 	}
 	if l == nil {
@@ -95,23 +100,26 @@ func (s *Service) Browse(p identity.PeerID, shareID int64, path string) (Listing
 		return out, ErrNotFound
 	}
 	out.ShareName = sh.name
-	for name := range d.subdirs {
+	dirs, files := d.dirNames(), d.fileNames()
+	out.Total = len(dirs) + len(files)
+	start := min(offset, out.Total)
+	end := start + min(limit, out.Total-start)
+	nd := len(dirs)
+	for _, name := range dirs[min(start, nd):min(end, nd)] {
 		sub := name
 		if path != "" {
 			sub = path + "/" + name
 		}
-		if n := sh.dirs[sub]; n != nil {
-			out.Folders = append(out.Folders, Folder{ShareID: shareID, Name: name, Files: n.nfiles, Bytes: n.nbytes,
-				HasFolders: len(n.subdirs) > 0})
-		}
+		n := sh.dirs[sub] // never nil: dir and prune keep them in step
+		out.Folders = append(out.Folders, Folder{ShareID: shareID, Name: name, Files: n.nfiles, Bytes: n.nbytes,
+			HasFolders: len(n.subdirs) > 0})
 	}
-	sortFolders(out.Folders)
-	for name, id := range d.files {
-		if doc, ok := s.ix.Doc(id); ok {
-			out.Files = append(out.Files, File{Name: name, Size: doc.Size, Mtime: doc.Mtime, Hash: doc.Hash})
-		}
+	for _, name := range files[max(start, nd)-nd : max(end, nd)-nd] {
+		// Every name has its document: applyLocked replaces pendingID
+		// before it lets go of the lock.
+		doc, _ := s.ix.Doc(d.files[name])
+		out.Files = append(out.Files, File{Name: name, Size: doc.Size, Mtime: doc.Mtime, Hash: doc.Hash})
 	}
-	slices.SortFunc(out.Files, func(a, b File) int { return compareNames(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -120,6 +128,27 @@ func compareNames(a, b string) int {
 		return c
 	}
 	return strings.Compare(a, b)
+}
+
+// sortedNames returns the keys of m in browsing order (compareNames), with
+// each name lowered once rather than in every comparison.
+func sortedNames[V any](m map[string]V) []string {
+	type key struct{ lower, name string }
+	keys := make([]key, 0, len(m))
+	for name := range m {
+		keys = append(keys, key{strings.ToLower(name), name})
+	}
+	slices.SortFunc(keys, func(a, b key) int {
+		if c := strings.Compare(a.lower, b.lower); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = k.name
+	}
+	return out
 }
 
 func sortFolders(f []Folder) {
@@ -244,12 +273,7 @@ func (s *Service) Tree(p identity.PeerID, shareID int64, path string, limit int)
 	var walk func(dir, rel string) error
 	walk = func(dir, rel string) error {
 		d := sh.dirs[dir]
-		names := make([]string, 0, len(d.files))
-		for name := range d.files {
-			names = append(names, name)
-		}
-		slices.SortFunc(names, compareNames)
-		for _, name := range names {
+		for _, name := range d.fileNames() {
 			doc, ok := s.ix.Doc(d.files[name])
 			if !ok {
 				continue
@@ -260,12 +284,7 @@ func (s *Service) Tree(p identity.PeerID, shareID int64, path string, limit int)
 			out = append(out, TreeFile{RelDir: rel, File: File{Name: name, Size: doc.Size, Mtime: doc.Mtime,
 				Hash: doc.Hash}})
 		}
-		subs := make([]string, 0, len(d.subdirs))
-		for name := range d.subdirs {
-			subs = append(subs, name)
-		}
-		slices.SortFunc(subs, compareNames)
-		for _, name := range subs {
+		for _, name := range d.dirNames() {
 			sub, subRel := name, name
 			if dir != "" {
 				sub = dir + "/" + name
