@@ -572,7 +572,9 @@ log.tail
 Events: friend.status, friend.listChanged, friend.requestsChanged, friend.blockedChanged,
         friend.settingsChanged, identity.changed, index.progress, download.progress, download.state,
         upload.progress, settings.changed, net.reachability, net.settingsChanged,
-        remote.statusChanged, remote.controllersChanged
+        remote.statusChanged, remote.controllersChanged,
+        daemon.eventsDropped (to one session, whatever it subscribed to: events on these topics
+        didn't fit in its queue, so reload what they describe)
 ```
 
 `fs.*` methods are available only to the local user or paired controllers, are read-only, and

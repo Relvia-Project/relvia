@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,17 @@ var errUnauthenticatedLine = errors.New("line too long for an unauthenticated se
 
 // CodeUnauthorized is returned for methods that need an authorized session.
 const CodeUnauthorized = -32010
+
+// EventsDroppedMethod is the notification a session gets once its queue has
+// drained after notifications were dropped for it (see Broadcast). It's sent
+// whatever the session subscribed to, with EventsDropped as its params, so
+// the client can reload what those topics describe.
+const EventsDroppedMethod = "daemon.eventsDropped"
+
+// EventsDropped is the params of daemon.eventsDropped.
+type EventsDropped struct {
+	Topics []string `json:"topics"` // sorted
+}
 
 type method struct {
 	h      Handler
@@ -176,7 +188,8 @@ func (s *Server) Wait() { s.wg.Wait() }
 
 // Broadcast sends a notification to every session subscribed to the event's
 // topic (the part of method before the first '.'). Delivery is best effort:
-// a session whose queue is full misses the event.
+// a session whose queue is full misses the event, and gets a
+// daemon.eventsDropped naming the topic once its queue has drained.
 func (s *Server) Broadcast(method string, params any) {
 	topic, _, _ := strings.Cut(method, ".")
 	s.mu.RLock()
@@ -201,8 +214,8 @@ func (s *Server) Broadcast(method string, params any) {
 		return
 	}
 	for _, sess := range targets {
-		if !sess.enqueue(line, false) {
-			s.log.Debug("dropped notification for slow client", "session", sess.ID, "method", method)
+		if !sess.enqueue(line, false) && sess.markDropped(topic) {
+			s.log.Debug("dropping notifications for slow client", "session", sess.ID, "topic", topic)
 		}
 	}
 }
@@ -217,6 +230,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
 		RemoteAddr: conn.RemoteAddr().String(),
 		conn:       conn,
 		out:        make(chan []byte, sessionQueueSize),
+		kick:       make(chan struct{}, 1),
 		done:       make(chan struct{}),
 		topics:     make(map[string]bool),
 		authorized: !remote,
@@ -378,11 +392,13 @@ type Session struct {
 
 	conn      net.Conn
 	out       chan []byte
+	kick      chan struct{} // wakes the writer to report dropped notifications
 	done      chan struct{}
 	closeOnce sync.Once
 
 	mu           sync.Mutex
 	topics       map[string]bool
+	dropped      map[string]bool // topics of notifications dropped since the last report
 	authorized   bool
 	controllerID string
 	onAuthorize  func() // run once, when a remote session authorizes
@@ -505,6 +521,39 @@ func (s *Session) enqueue(line []byte, block bool) bool {
 	}
 }
 
+// markDropped records that a notification on topic didn't fit in the queue.
+// It reports whether that's the first topic dropped since the last report.
+func (s *Session) markDropped(topic string) bool {
+	s.mu.Lock()
+	first := len(s.dropped) == 0
+	if s.dropped == nil {
+		s.dropped = make(map[string]bool)
+	}
+	s.dropped[topic] = true
+	s.mu.Unlock()
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+	return first
+}
+
+// takeDropped returns and forgets the topics of dropped notifications.
+func (s *Session) takeDropped() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.dropped) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.dropped))
+	for t := range s.dropped {
+		out = append(out, t)
+	}
+	clear(s.dropped)
+	slices.Sort(out)
+	return out
+}
+
 func (s *Session) writeLoop(log *slog.Logger) {
 	write := func(b []byte) bool {
 		_ = s.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
@@ -514,11 +563,31 @@ func (s *Session) writeLoop(log *slog.Logger) {
 		}
 		return true
 	}
+	// reportDropped sends daemon.eventsDropped once everything queued
+	// before it is written, so the client's reload sees the changes those
+	// lines (and the dropped ones) were about.
+	reportDropped := func() bool {
+		if len(s.out) > 0 {
+			return true
+		}
+		topics := s.takeDropped()
+		if topics == nil {
+			return true
+		}
+		line, err := encodeLine(outNotification{JSONRPC: "2.0", Method: EventsDroppedMethod,
+			Params: EventsDropped{Topics: topics}})
+		return err != nil || write(line)
+	}
 	defer s.conn.Close()
 	for {
 		select {
 		case b := <-s.out:
-			if !write(b) {
+			if !write(b) || !reportDropped() {
+				s.close()
+				return
+			}
+		case <-s.kick:
+			if !reportDropped() {
 				s.close()
 				return
 			}

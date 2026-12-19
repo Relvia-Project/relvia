@@ -55,7 +55,8 @@ type LogLevelParams struct {
 
 // SubscribeParams is the request of daemon.subscribe / daemon.unsubscribe.
 // Topics are event name prefixes such as "download" or "friend"; "*" means
-// every topic.
+// every topic. Events a session can't take in time are dropped; it then
+// gets daemon.eventsDropped (control.EventsDropped) naming their topics.
 type SubscribeParams struct {
 	Topics []string `json:"topics"`
 }

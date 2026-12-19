@@ -250,6 +250,68 @@ func TestNotifications(t *testing.T) {
 	}
 }
 
+// TestDroppedNotifications: a client that stops reading misses
+// notifications once its queue is full, and gets daemon.eventsDropped
+// naming their topics after it has read the rest.
+func TestDroppedNotifications(t *testing.T) {
+	srv, c, _ := startServer(t)
+	if err := c.Call(ctx5(t), "subscribe", map[string]any{"topics": []string{"download", "friend"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	type note struct {
+		method string
+		params json.RawMessage
+	}
+	got := make(chan note, 100_000)
+	c.OnNotification(func(m string, p json.RawMessage) {
+		<-release // stops reading until released
+		got <- note{m, p}
+	})
+	// Far more than the queue and the OS buffers hold.
+	const sent = 5000
+	pad := strings.Repeat("x", 1000)
+	for i := range sent {
+		srv.Broadcast("download.state", map[string]any{"i": i, "pad": pad})
+	}
+	srv.Broadcast("friend.status", map[string]any{})
+	close(release)
+
+	n := 0
+	for {
+		select {
+		case x := <-got:
+			if x.method != EventsDroppedMethod {
+				n++
+				continue
+			}
+			var ev EventsDropped
+			if err := json.Unmarshal(x.params, &ev); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(ev.Topics, ",") != "download,friend" {
+				t.Fatalf("dropped topics %v", ev.Topics)
+			}
+			if n == 0 || n >= sent {
+				t.Fatalf("%d of %d notifications before the report", n, sent)
+			}
+			// Then it's back to normal, without another report.
+			srv.Broadcast("download.progress", map[string]any{})
+			select {
+			case x := <-got:
+				if x.method != "download.progress" {
+					t.Fatalf("got %s", x.method)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no notification after the report")
+			}
+			return
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no %s after %d notifications", EventsDroppedMethod, n)
+		}
+	}
+}
+
 func TestServerShutdownClosesClients(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := NewServer(log)
