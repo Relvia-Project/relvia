@@ -461,6 +461,9 @@ type BrowseParams struct {
 	Friend  string `json:"friend"`
 	ShareID int64  `json:"shareId,omitempty"`
 	Path    string `json:"path,omitempty"`
+	// A page of the entries, folders first then files.
+	Offset int `json:"offset,omitempty"`
+	Limit  int `json:"limit,omitempty"` // default and at most MaxListPage
 }
 
 // BrowseFolder is a subfolder in a listing (a share at the top).
@@ -508,8 +511,10 @@ type BrowseListing struct {
 	ShareName string         `json:"shareName,omitempty"`
 	Path      string         `json:"path"`
 	Online    bool           `json:"online"`
-	Folders   []BrowseFolder `json:"folders"`
-	Files     []BrowseFile   `json:"files"`
+	Folders   []BrowseFolder `json:"folders"` // of the page asked for
+	Files     []BrowseFile   `json:"files"`   // of the page asked for
+	// Total is the entries in the folder, folders and files.
+	Total int `json:"total"`
 }
 
 // SearchParams is the request of search.query.
@@ -618,10 +623,36 @@ type DownloadGroup struct {
 	AddedAt time.Time `json:"addedAt"`
 }
 
+// MaxListPage is the most entries downloads.list and browse.list return
+// at once, and their default page size: a page stays well under
+// control.MaxMessageSize. Clients fetch the rest with Offset.
+const MaxListPage = 5000
+
+// DownloadListParams is the request of downloads.list: a page of the
+// downloads, in queue order.
+type DownloadListParams struct {
+	Offset int `json:"offset,omitempty"`
+	Limit  int `json:"limit,omitempty"` // default and at most MaxListPage
+}
+
 // DownloadList is the result of downloads.list.
 type DownloadList struct {
-	Downloads []Download      `json:"downloads"`
-	Groups    []DownloadGroup `json:"groups"`
+	Downloads []Download      `json:"downloads"` // the page asked for
+	Groups    []DownloadGroup `json:"groups"`    // all of them
+	Total     int             `json:"total"`     // downloads in all
+	// Revision changes with every download.listChanged: pages of different
+	// revisions don't fit together, so start over.
+	Revision int64 `json:"revision"`
+	// Seq is the download.state sequence number this page is current to:
+	// events with a higher Seq are newer than it.
+	Seq int64 `json:"seq"`
+}
+
+// DownloadStateEvent is the download.state event: a download changed.
+type DownloadStateEvent struct {
+	Download
+	// Seq numbers these events, in the order sent (see DownloadList.Seq).
+	Seq int64 `json:"seq"`
 }
 
 // DownloadAddParams is the request of downloads.add: a file from a

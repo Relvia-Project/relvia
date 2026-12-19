@@ -559,9 +559,9 @@ friends.block(id) / friends.unblock(id) / friends.blocked / friends.getSettings 
 friends.requests / friends.acceptRequest / friends.rejectRequest / friends.setLimits
 shares.list / shares.add(path, permissions) / shares.remove / shares.setPermissions / shares.rescan
 index.status / index.pause / index.resume
-browse.list(friendId, path)
+browse.list(friendId, path, offset, limit)   (pages of at most 5000 entries)
 search.query(text, filters, limit) → grouped results
-downloads.list / downloads.add(rootHash, size, name, targetDir) / downloads.addFolder(...)
+downloads.list(offset, limit) / downloads.add(rootHash, size, name, targetDir) / downloads.addFolder(...)
 downloads.pause / resume / cancel / setPriority / detail(id)
 uploads.list
 settings.get / settings.set

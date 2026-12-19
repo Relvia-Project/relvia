@@ -70,7 +70,7 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 		return err
 	}
 	var top api.BrowseListing
-	if err := call(g, "browse.list", api.BrowseParams{Friend: friend}, &top); err != nil {
+	if top, err = browseAll(g, api.BrowseParams{Friend: friend}); err != nil {
 		return err
 	}
 	if len(args) == 1 {
@@ -85,7 +85,7 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 		return err
 	}
 	var l api.BrowseListing
-	if err := call(g, "browse.list", api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: path}, &l); err != nil {
+	if l, err = browseAll(g, api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: path}); err != nil {
 		return err
 	}
 	return printListing(out, l)

@@ -45,7 +45,7 @@ func cmdGet(g globals, args []string, out io.Writer) error {
 		return err
 	}
 	var top api.BrowseListing
-	if err := call(g, "browse.list", api.BrowseParams{Friend: friend}, &top); err != nil {
+	if top, err = browseAll(g, api.BrowseParams{Friend: friend}); err != nil {
 		return err
 	}
 	share, path, err := resolveSharePath(top, fs.Arg(1))
@@ -70,7 +70,7 @@ func cmdGet(g globals, args []string, out io.Writer) error {
 		parent, name = path[:i], path[i+1:]
 	}
 	var l api.BrowseListing
-	if err := call(g, "browse.list", api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: parent}, &l); err != nil {
+	if l, err = browseAll(g, api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: parent}); err != nil {
 		return err
 	}
 	for _, f := range l.Files {
@@ -154,8 +154,8 @@ func cmdDownloads(g globals, args []string, out io.Writer) error {
 	}
 	switch sub {
 	case "list":
-		var l api.DownloadList
-		if err := call(g, "downloads.list", nil, &l); err != nil {
+		l, err := downloadsAll(g)
+		if err != nil {
 			return err
 		}
 		if len(l.Downloads) == 0 {

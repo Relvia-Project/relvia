@@ -67,6 +67,12 @@ type downloads struct {
 	transferSettings
 	shareError string
 	altActive  bool // the alternate limits apply now
+
+	// evMu orders download.state events against downloads.list pages, so
+	// a client loading pages knows which events are newer (see seq).
+	evMu     sync.Mutex
+	seq      int64 // of the last download.state event
+	revision int64 // bumped with each download.listChanged
 }
 
 // transferSettings are the settings kept in the database.
@@ -458,9 +464,24 @@ func toAPIGroup(g store.DownloadGroup) api.DownloadGroup {
 	return api.DownloadGroup{ID: g.ID, Name: g.Name, Dir: g.Dir, AddedAt: g.AddedAt.UTC()}
 }
 
-func (d *downloads) list(context.Context, *control.Session, json.RawMessage) (any, error) {
+func (d *downloads) list(_ context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	var req api.DownloadListParams
+	if len(p) > 0 && string(p) != "null" {
+		if err := control.DecodeParams(p, &req); err != nil {
+			return nil, err
+		}
+	}
+	offset, limit, err := page(req.Offset, req.Limit)
+	if err != nil {
+		return nil, err
+	}
+	d.evMu.Lock()
 	all := d.m.List()
-	out := api.DownloadList{Downloads: make([]api.Download, len(all)), Groups: []api.DownloadGroup{}}
+	out := api.DownloadList{Total: len(all), Revision: d.revision, Seq: d.seq, Groups: []api.DownloadGroup{}}
+	d.evMu.Unlock()
+	start := min(offset, len(all))
+	all = all[start : start+min(limit, len(all)-start)]
+	out.Downloads = make([]api.Download, len(all))
 	for i, in := range all {
 		out.Downloads[i] = toAPIDownload(in)
 	}
@@ -655,14 +676,29 @@ func (d *downloads) setSequential(_ context.Context, _ *control.Session, p json.
 
 // changed turns manager changes into events (topic "download").
 func (d *downloads) changed(ids []int64, list bool) {
+	d.evMu.Lock()
+	defer d.evMu.Unlock()
 	if list {
+		d.revision++
 		d.srv.Broadcast("download.listChanged", struct{}{})
 	}
 	for _, id := range ids {
 		if in, ok := d.m.Get(id); ok {
-			d.srv.Broadcast("download.state", toAPIDownload(in))
+			d.seq++
+			d.srv.Broadcast("download.state", api.DownloadStateEvent{Download: toAPIDownload(in), Seq: d.seq})
 		}
 	}
+}
+
+// page checks a list request's offset and limit, defaulting the limit.
+func page(offset, limit int) (int, int, error) {
+	if offset < 0 || limit < 0 || limit > api.MaxListPage {
+		return 0, 0, control.InvalidParams("offset can't be negative; limit is 0 to %d", api.MaxListPage)
+	}
+	if limit == 0 {
+		limit = api.MaxListPage
+	}
+	return offset, limit, nil
 }
 
 // unfinished marks contents we're downloading, for browse and search.
