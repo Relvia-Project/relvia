@@ -1315,8 +1315,9 @@ won't go looking.
   clients only ever link to our domain, and a redirect after the manifest was fetched doesn't
   change which host is allowed. `scripts/release/manifest.sh` writes the manifest, and the
   release workflow (`.github/workflows/release.yml`) uploads it as its very last step, after
-  the GitHub release and every file in it are public. The upload is `rsync` over SSH with a
-  key that the server confines to the manifest's folder (`rrsync -wo`); details in
+  the GitHub release and every file in it are public. The upload is SFTP with a key used
+  for nothing else, so it works with a jailed hosting-panel account; it goes to a temporary
+  name and is renamed over the old manifest, so readers never see half a file. Details in
   `packaging/README.md`.
 - **The daemon checks, the GUI shows.** A NAS daemon has no GUI, and a GUI-only install has no
   daemon of its own, so the one side that always exists does the fetch (new package

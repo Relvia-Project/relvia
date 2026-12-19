@@ -40,6 +40,7 @@ security problem: the notice says so and can't be dismissed for good. A tag like
 | Variable | `DEPLOY_HOST` | the SSH host that serves relvia.drakai.xyz |
 | Variable | `DEPLOY_USER` | the account the manifest is uploaded as |
 | Variable | `DEPLOY_PORT` | optional, default 22 |
+| Variable | `DEPLOY_PATH` | optional: the folder `v1.json` goes in, as the account sees it over SFTP (default `/web/update`) |
 | Variable | `QT_VERSION_WINDOWS` | optional: the Qt the Windows CI and installer use (default 6.8.3) |
 | Secret (environment `release`) | `DEPLOY_SSH_KEY` | that account's private key, used for nothing else |
 | Secret (environment `release`) | `DEPLOY_KNOWN_HOSTS` | the server's host key, as `ssh-keyscan -t ed25519 HOST` prints it (check it against the server) |
@@ -51,25 +52,38 @@ own token. After the first release, make the `relvia` package public under the a
 
 ### The site
 
-The manifest is uploaded with `rsync` over SSH by a key that can only write one folder. On the
-web server:
+The manifest is uploaded over SFTP, which a jailed hosting-panel account has even when rsync
+isn't installed in its jail. The workflow uploads `v1.json.tmp` and renames it over `v1.json`
+(OpenSSH's atomic rename), so a daemon never reads half a manifest.
+
+Make a key for nothing else:
 
 ```sh
-sudo useradd --system --create-home --shell /bin/sh relvia-deploy
-sudo install -d -o relvia-deploy -m 755 /var/www/relvia/update
-ssh-keygen -t ed25519 -N '' -C relvia-release -f relvia-deploy   # on your computer
+ssh-keygen -t ed25519 -N '' -C relvia-release -f relvia-deploy
 ```
 
-Then in `~relvia-deploy/.ssh/authorized_keys`, one line (`rrsync` comes with rsync; Debian
-has it in `/usr/bin`):
+**ISPConfig:** under the relvia.drakai.xyz website, add a shell user with **Chroot Shell** set
+to Jailkit, and paste `relvia-deploy.pub` into its SSH key field. Inside the jail the website's
+document root is `/web`, so the default `DEPLOY_PATH` of `/web/update` is the site's
+`/update/` folder; create that folder first. The key can change anything in that website, so
+give relvia.drakai.xyz a website of its own rather than sharing one.
+
+**A server you manage yourself:** a user of its own, with the key confined to SFTP inside the
+folder, is tighter. In `sshd_config`:
 
 ```
-command="/usr/bin/rrsync -wo /var/www/relvia/update",restrict ssh-ed25519 AAAA… relvia-release
+Match User relvia-deploy
+    ChrootDirectory /var/www/relvia
+    ForceCommand internal-sftp
+    AllowTcpForwarding no
+    X11Forwarding no
 ```
 
-`-wo` allows writing only, inside that folder. Put the private key (`relvia-deploy`) in the
-`DEPLOY_SSH_KEY` secret, then delete it locally. rsync writes a temporary file and renames
-it, so a daemon never reads half a manifest.
+`/var/www/relvia` must belong to root; `update/` inside it belongs to `relvia-deploy`. Set
+`DEPLOY_PATH` to `/update`.
+
+Either way, put the private key (`relvia-deploy`) in the `DEPLOY_SSH_KEY` secret, then delete
+it locally.
 
 The site serves `/update/v1.json` from that folder as `application/json`, with `ETag` or
 `Last-Modified` (most servers send them for static files), and redirects

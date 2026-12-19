@@ -15,6 +15,8 @@
 #   Variables  DEPLOY_HOST   SSH host serving relvia.drakai.xyz
 #              DEPLOY_USER   the account the manifest is uploaded as
 #              DEPLOY_PORT   optional, default 22
+#              DEPLOY_PATH   optional, the manifest's folder as the account sees
+#                            it over SFTP (default /web/update)
 #              QT_VERSION_WINDOWS  optional, the Qt for the installer (default 6.8.3)
 #   Secrets    DEPLOY_SSH_KEY      private key (ed25519) for DEPLOY_USER
 #              DEPLOY_KNOWN_HOSTS  the server's host key line(s), as in known_hosts
@@ -209,17 +211,29 @@ jobs:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/web/update' }}
         run: |
           for v in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER; do
             eval "[ -n \"\${$v}\" ]" || { echo "::error::$v isn't set (see the top of release.yml)"; exit 1; }
           done
+          case "$DEPLOY_PATH" in *'"'*|*'\'*) false ;; esac &&
+            [ "$(printf '%s' "$DEPLOY_PATH" | wc -l)" -eq 0 ] ||
+            { echo "::error::DEPLOY_PATH can't contain quotes, backslashes or line breaks"; exit 1; }
+          dir="${DEPLOY_PATH%/}"
           umask 077
           mkdir -p ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" >~/.ssh/deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >~/.ssh/known_hosts
-          # The server's key restricts it to writing this one folder
-          # (rrsync -wo, see packaging/README.md), so the path is relative.
-          rsync --checksum --chmod=F644 \
-            -e "ssh -i ~/.ssh/deploy -p $DEPLOY_PORT -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes" \
-            packaging/out/v1.json "$DEPLOY_USER@$DEPLOY_HOST:v1.json"
+          # SFTP works with a jailed hosting-panel account (ISPConfig), which
+          # usually has no rsync. Upload beside the old manifest, then rename
+          # over it: OpenSSH's posix-rename replaces it atomically, so a daemon
+          # never reads half a manifest. Any command failing fails the step.
+          cat >"$RUNNER_TEMP/sftp-batch" <<EOF
+          put packaging/out/v1.json "$dir/v1.json.tmp"
+          chmod 644 "$dir/v1.json.tmp"
+          rename "$dir/v1.json.tmp" "$dir/v1.json"
+          EOF
+          sftp -b "$RUNNER_TEMP/sftp-batch" -i ~/.ssh/deploy -P "$DEPLOY_PORT" \
+            -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST"
           rm -f ~/.ssh/deploy
