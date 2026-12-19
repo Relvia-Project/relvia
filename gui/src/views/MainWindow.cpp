@@ -40,9 +40,14 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPushButton>
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeView>
+
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -426,9 +431,10 @@ void MainWindow::onStateChanged()
     for (QAction *a : std::as_const(m_connectedActions))
         a->setEnabled(connected);
     updateFriendsSummary();
-    if (connected)
+    if (connected) {
         maybeOfferSetup();
-    else if (state == State::Disconnected)
+        offerRevokeOldPairing();
+    } else if (state == State::Disconnected)
         m_setupOffered.clear();
 }
 
@@ -500,6 +506,8 @@ void MainWindow::connectToProfile(const QString &id)
     const ConnectionProfile *p = m_profiles->find(id);
     if (!p)
         return;
+    if (m_oldPairing.profileId != id)
+        m_oldPairing = {};
     m_profiles->setLastUsedId(id);
     m_profiles->save();
     saveLayout();
@@ -562,6 +570,9 @@ void MainWindow::pairAgain()
     const ConnectionProfile p = dlg.profile();
     m_profiles->upsert(p);
     m_profiles->save();
+    // The daemon still has the old pairing, and its key still works.
+    if (!current.controllerId.isEmpty() && current.controllerId != p.controllerId)
+        m_oldPairing = {p.id, current.controllerId};
     connectToProfile(p.id);
 }
 
@@ -572,6 +583,52 @@ void MainWindow::readToken()
         return; // the page says why
     m_client->setProfile(*m_profiles->find(id));
     m_client->start();
+}
+
+void MainWindow::offerRevokeOldPairing()
+{
+    const QString profileId = m_client->profile().id;
+    if (m_oldPairing.profileId.isEmpty() || m_oldPairing.profileId != profileId)
+        return;
+    const QString oldId = std::exchange(m_oldPairing, {}).controllerId;
+    m_client->rpc()->call(
+        u"controllers.list"_s, QJsonValue(), this,
+        [this, profileId, oldId](const QJsonValue &result) {
+            QString name;
+            bool listed = false;
+            for (const QJsonValue &v : result.toArray()) {
+                const QJsonObject c = v.toObject();
+                if (c.value(u"id"_s).toString() == oldId) {
+                    listed = true;
+                    name = c.value(u"name"_s).toString();
+                }
+            }
+            if (!listed)
+                return; // revoked already
+            QMessageBox box(QMessageBox::Question, tr("Remove the Old Pairing?"),
+                            tr("%1 still has this computer's previous pairing (“%2”), and its "
+                               "key still works. Relvia doesn't use it any more.")
+                                .arg(m_client->profile().name, name),
+                            QMessageBox::NoButton, this);
+            box.setInformativeText(tr("Remove it from %1?").arg(m_client->profile().name));
+            QPushButton *remove = box.addButton(tr("&Remove"), QMessageBox::AcceptRole);
+            box.addButton(tr("&Keep"), QMessageBox::RejectRole);
+            box.setDefaultButton(remove);
+            box.exec();
+            if (box.clickedButton() != remove || m_client->profile().id != profileId
+                || m_client->state() != DaemonClient::State::Connected)
+                return;
+            m_client->rpc()->call(
+                u"controllers.revoke"_s, QJsonObject{{u"id"_s, oldId}}, this,
+                [this](const QJsonValue &) {
+                    statusBar()->showMessage(tr("Removed the old pairing."), 5000);
+                },
+                [this](const RpcError &e) {
+                    statusBar()->showMessage(tr("Couldn't remove the old pairing: %1").arg(e.message),
+                                             10000);
+                });
+        },
+        [](const RpcError &) {});
 }
 
 void MainWindow::showSettings()

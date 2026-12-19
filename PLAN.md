@@ -611,7 +611,8 @@ list names, types and sizes only. They never return file contents.
   owner-only file on Linux), and tokens found in the settings are moved to the keychain.
   A keychain that is locked, refuses, or isn't running yet is not the same as a missing
   token: the GUI says so and offers *Try Again*, and never logs in with an empty token (the
-  daemon would count it as a failed login).
+  daemon would count it as a failed login). After pairing again, the GUI offers to revoke the
+  replaced controller.
 - Out of scope: hiding *that* you use Relvia from network observers, and protecting against a
   trusted friend misusing files you shared with them.
 

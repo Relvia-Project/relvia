@@ -64,6 +64,9 @@ private:
     void pairAgain();
     // Try Again for a connection whose key the keychain didn't give.
     void readToken();
+    // Once connected after pairing again: offers to revoke the pairing
+    // that was replaced, if the daemon still has it.
+    void offerRevokeOldPairing();
     void showSettings();
     void showFriendsPage();
     void showPage(QWidget *page);
@@ -116,4 +119,10 @@ private:
     TrayIcon *m_tray;
     bool m_quitting = false;
     QString m_setupOffered; // profile the wizard was last offered for
+    // The controller a profile had before pairing again.
+    struct
+    {
+        QString profileId;
+        QString controllerId;
+    } m_oldPairing;
 };
