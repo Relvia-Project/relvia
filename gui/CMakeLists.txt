@@ -62,6 +62,8 @@ add_library(relvia_client STATIC
     src/client/Shares.h
     src/client/SharesService.cpp
     src/client/SharesService.h
+    src/client/SingleInstance.cpp
+    src/client/SingleInstance.h
     src/client/Transfers.cpp
     src/client/Transfers.h
     src/client/TransfersService.cpp

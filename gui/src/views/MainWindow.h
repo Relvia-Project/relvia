@@ -40,6 +40,8 @@ public:
     // Quits the GUI, first stopping a daemon on this computer if the user
     // asked for that.
     void quit();
+    // Shows the window, restored, in front of the others.
+    void bringToFront();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -77,7 +79,6 @@ private:
     // positions.
     void restoreLayout();
     void saveLayout() const;
-    void bringToFront();
 
     DaemonClient *m_client;
     ProfileStore *m_profiles;
