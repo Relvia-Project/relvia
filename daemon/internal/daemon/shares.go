@@ -425,6 +425,12 @@ func (s *shares) resolveFriends(ids []string) ([]identity.PeerID, error) {
 	out := make([]identity.PeerID, 0, len(ids))
 	known := s.fr.friendIDs()
 	for _, id := range ids {
+		// Any valid full ID is kept, friend or not (yet): visibility can
+		// be set up before someone is added.
+		if pid, err := identity.ParsePeerID(id); err == nil {
+			out = append(out, pid)
+			continue
+		}
 		pid, err := resolve(id, known)
 		if err != nil {
 			return nil, err

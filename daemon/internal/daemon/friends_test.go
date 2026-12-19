@@ -12,6 +12,7 @@ import (
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 )
 
 func call[T any](t *testing.T, c *control.Client, method string, params any) T {
@@ -232,4 +233,25 @@ func TestRejectAllRequests(t *testing.T) {
 			return m == "friend.requestsChanged" && json.Unmarshal(p, &c) == nil && c.Count == 0
 		})
 	})
+}
+
+// A full ID resolves only among the candidates, like a prefix; shares
+// still accept anyone's.
+func TestResolveFullID(t *testing.T) {
+	id, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolve(id.ID.String(), nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("stranger's full ID: %v", err)
+	}
+	if got, err := resolve(id.ID.String(), []identity.PeerID{id.ID}); err != nil || got != id.ID {
+		t.Fatalf("friend's full ID: %v, %v", got, err)
+	}
+	c := startDaemon(t, "")
+	sh := call[api.Share](t, c, "shares.add", api.ShareAddParams{Path: t.TempDir(), Name: "S"})
+	got := call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, Friends: &[]string{id.ID.String()}})
+	if len(got.Friends) != 1 || got.Friends[0] != id.ID.String() {
+		t.Fatalf("share %+v", got)
+	}
 }

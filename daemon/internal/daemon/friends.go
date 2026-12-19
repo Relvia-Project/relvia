@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/user"
+	"slices"
 	"strings"
 	"time"
 
@@ -293,9 +294,12 @@ func peerError(err error) error {
 }
 
 // resolve turns a full ID, fingerprint or unambiguous prefix into a peer ID
-// among the given candidates.
+// among the given candidates. A full ID must be one of them too.
 func resolve(s string, candidates []identity.PeerID) (identity.PeerID, error) {
 	if id, err := identity.ParsePeerID(s); err == nil {
+		if !slices.Contains(candidates, id) {
+			return identity.PeerID{}, &control.Error{Code: control.CodeNotFound, Message: "no friend or request matches " + s}
+		}
 		return id, nil
 	}
 	prefix := identity.NormalizeFingerprint(s)
