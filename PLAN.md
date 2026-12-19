@@ -1196,9 +1196,11 @@ Notes:
   a direct connection at once; it tries every 5 min (`relayUpgrade`) and on a network change.
 - B's refusal looks the same whether C refused, isn't B's friend or is offline. The timing
   differs (an immediate no vs. C's answer), as for introductions.
-- `go test -race` on Windows (Go 1.26.0) now and then panics inside crypto/tls's TLS 1.3
-  handshake (a nil hash in `deriveSecret`) during ordinary direct dials. It happens on the
-  commit before this phase too, so it isn't caused by relaying; it hasn't been seen on Linux.
+- `go test -race` on Windows with Go 1.26.0 now and then panicked inside crypto/tls's TLS 1.3
+  handshake (a nil hash in `deriveSecret`) during ordinary direct dials, on the commit before
+  this phase too, so not caused by relaying. Go 1.26.12 fixes it: no panic in 40 rounds of
+  the peer tests before this phase, or in 5 rounds of the relay tests, where 1.26.0 crashed
+  within 3. Use Go 1.26.12 or later on Windows.
 
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
