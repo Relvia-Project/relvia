@@ -563,10 +563,11 @@ settings.get / settings.set
 net.status / net.check / net.getSettings / net.setSettings(listenPort | listenAddress, addresses, portMapping, lanDiscovery, introductions, stun, stunServers, relay, relayLimit)
 fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
 log.tail
+update.status / update.setSettings(check) / update.checkNow   (Phase 7b)
 Events: friend.status, friend.listChanged, friend.requestsChanged, friend.blockedChanged,
         friend.settingsChanged, identity.changed, index.progress, download.progress, download.state,
         upload.progress, settings.changed, net.reachability, net.settingsChanged,
-        remote.statusChanged, remote.controllersChanged,
+        remote.statusChanged, remote.controllersChanged, update.changed,
         daemon.eventsDropped (to one session, whatever it subscribed to: events on these topics
         didn't fit in its queue, so reload what they describe)
 ```
@@ -604,6 +605,10 @@ list names, types and sizes only. They never return file contents.
   token: the GUI says so and offers *Try Again*, and never logs in with an empty token (the
   daemon would count it as a failed login). After pairing again, the GUI offers to revoke the
   replaced controller.
+- The update check (Phase 7b) is off until the user turns it on. It sends only
+  `Relvia/<version>` to our own domain over HTTPS, never downloads or runs anything, and
+  opens only links on our domain or the project's GitHub page. Versions that friends announce
+  are shown, never acted on.
 - Out of scope: hiding *that* you use Relvia from network observers, and protecting against a
   trusted friend misusing files you shared with them.
 
@@ -1283,6 +1288,89 @@ Notes:
     no Qt; the installer, run silently under Wine, installs each choice, writes the Run and
     PATH entries, and removes them again on uninstall.
 
+### Phase 7b — Update awareness
+Nothing tells a user that a newer Relvia exists, or that the NAS they control runs an old one.
+GUIs and daemons are updated separately (§2a), and the Phase 7 exit test is about people who
+won't go looking.
+
+- **Where releases live.** Public releases are published on GitHub, a mirror of the Forgejo
+  repository (§16). Release assets (installer, AppImage, .debs, tarballs) are attached to a
+  GitHub release; the Docker image goes to GHCR. Prereleases and drafts are never offered.
+- **The manifest.** Clients never call the GitHub API. They fetch a small file from a domain
+  we control, so hosting can move without stranding old installs (only DNS changes), there is
+  no per-IP API rate limit (60 an hour unauthenticated, shared behind CGNAT), and the format is
+  ours:
+
+  ```
+  GET https://relvia.drakai.xyz/update/v1.json
+  { "version": "1.4.0", "released": "2027-02-01",
+    "url": "https://github.com/…/releases/tag/v1.4.0", "security": false }
+  ```
+
+  `v1` is the format version: a later format gets a new path, and the old one stays up. Unknown
+  fields are ignored. `version` is `MAJOR.MINOR.PATCH`. `security` marks a release that fixes a
+  security problem. `url` must be `https` on `relvia.drakai.xyz` or the project's GitHub
+  repository; any other value is replaced with `https://relvia.drakai.xyz/download`. The
+  release script writes the manifest, and publishing it is the last step of a release, after
+  every asset is up.
+- **The daemon checks, the GUI shows.** A NAS daemon has no GUI, and a GUI-only install has no
+  daemon of its own, so the one side that always exists does the fetch (new package
+  `internal/update`).
+  - First check 1–5 minutes after start, then every 24 h ± 2 h. A failure retries after 1 h,
+    doubling up to 24 h. `If-None-Match` / `If-Modified-Since` with the stored validators.
+    The body is read up to 64 KiB, and the parser has a fuzz target.
+  - The result is kept in the store (latest version, URL, security flag, checked-at,
+    validators, last error), so a restart neither forgets it nor checks again early.
+  - HTTPS with the system's roots. The Docker image is `scratch` and has none, so `relviad`
+    imports `golang.org/x/crypto/x509roots/fallback` (pure Go, used only when the system has
+    no roots).
+  - Builds whose version isn't a plain `MAJOR.MINOR.PATCH` (`0.0.0-dev`, local builds) never
+    report an update.
+  - The request carries the User-Agent `Relvia/<version>` and nothing else: no identifier, no
+    OS, no cookies. The server learns an IP address, the time, the version, and that this IP
+    runs Relvia. Unlike STUN (Phase 6b) it does reveal Relvia, which is why it is a choice.
+- **Opt-in, asked at setup.** Config `[update] check = true|false`, settings key `update.check`,
+  with the same precedence as the other settings. **The default is off.**
+  - The setup wizard asks on its network page: "Check once a day whether a newer Relvia is
+    available", with a note that this sends the computer's internet address to
+    relvia.drakai.xyz and nothing else. `relvia setup` asks too (`--update-check on|off`).
+- **Packaging kind.** Release builds stamp `buildinfo.Packaging` (`windows`, `appimage`,
+  `deb`, `rpm`, `tarball`, `docker`; empty for local builds) with `-X`, so the hint fits the
+  install: "Download the installer", "Pull the new image (`docker compose pull`)", "Your
+  package manager will offer it" (only once our own repository exists; until then the
+  release page).
+- **Control API.** Feature name `update`:
+  - `update.status` → `{check, current, packaging, latest, url, security, available,
+    checkedAt, error}`.
+  - `update.setSettings({check})`.
+  - `update.checkNow` (at most once a minute; returns the new status).
+  - Event `update.changed` (topic `update`).
+- **GUI.** It compares the daemon's `latest` with both the daemon's version and its own.
+  - A newer release than this GUI or its daemon: a bar at the top of the main window ("Relvia
+    1.4.0 is available." **&Download…** opens `url`, **&Dismiss**) and one tray notification
+    per version. Dismissing is per version and per profile. A `security` release can't be
+    dismissed for good: the bar comes back at every start.
+  - A remote daemon older than the latest: "The daemon on “NAS” runs Relvia 1.3.2; 1.4.0 is
+    available", with the packaging hint.
+  - Without a network check: a daemon newer than the GUI gets a quiet hint in Settings ▸
+    General ("This app is older than the daemon it controls").
+  - Settings ▸ General: the checkbox, **Check &Now**, and "Last checked … / Couldn't check: …".
+- **Friends' versions.** Hello carries `client_version` (Phase 7 hardening), so this needs no
+  network request and works with the check off. In the Friends list, a friend running a newer
+  release than ours gets a small mark, with "Alice runs Relvia 1.4.0; you have 1.3.2" in the
+  tooltip. A friend's claim isn't authenticated, so it never links anywhere and never raises
+  a notification.
+- **CLI.** `relvia update` (status), `relvia update check`, `relvia update on|off`.
+  `relvia status` adds a line when an update is available.
+- **Not now:** downloading or installing updates. That needs signed builds and a signed
+  manifest (see the signed installer in REVIEW.md), and is a separate phase. A prerelease
+  channel can be added later as `update.channel`, with a new feature name.
+- **Tests:** an `httptest` manifest server (new version, same version, 304, 500, oversized
+  body, bad JSON, foreign `url`); scheduling and backoff on a fake clock; the setting's
+  precedence; version comparison table (dev builds, prerelease tags); GUI banner and dismissal
+  against `FakeDaemon`; the end-to-end test points the daemon at a local server through a
+  test-only override (`RELVIA_UPDATE_URL`, honoured only in builds without a release version).
+
 ---
 
 ## 14. Testing strategy
@@ -1339,3 +1427,7 @@ Notes:
    notice and third-party licenses bundled in installers (generated with `go-licenses`).
 6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/slop.git`
    (self-hosted Forgejo). How commits are made is in [AGENTS.md](AGENTS.md).
+7. ~~Public distribution~~ **Decided (2026-12-19):** releases on GitHub (a mirror of the
+   Forgejo repository; Docker image on GHCR), which covers hosting and downloads for free.
+   Development stays on Forgejo. Clients learn about releases from a manifest on
+   `relvia.drakai.xyz`, never from the GitHub API, so hosting can move (Phase 7b).
