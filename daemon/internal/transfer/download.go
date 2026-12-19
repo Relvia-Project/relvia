@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/zeebo/blake3"
+	"golang.org/x/time/rate"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
@@ -144,6 +145,8 @@ type Manager struct {
 	subs     map[ContentKey]map[identity.PeerID]bool
 	subCount map[identity.PeerID]int
 	pending  map[ContentKey][]uint64
+	// haveLimits rate-limits each friend's HaveQuerys.
+	haveLimits map[identity.PeerID]*rate.Limiter
 }
 
 type job struct {
@@ -201,7 +204,7 @@ func NewManager(ctx context.Context, opts ManagerOptions) *Manager {
 	m := &Manager{opts: opts, log: opts.Log, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1),
 		jobs: map[int64]*job{}, running: map[int64]*job{}, groups: map[int64]store.DownloadGroup{}, maxActive: opts.MaxActive,
 		subs: map[ContentKey]map[identity.PeerID]bool{}, subCount: map[identity.PeerID]int{},
-		pending: map[ContentKey][]uint64{}}
+		pending: map[ContentKey][]uint64{}, haveLimits: map[identity.PeerID]*rate.Limiter{}}
 	m.bufs.New = func() any { b := make([]byte, index.ChunkSize); return &b }
 	return m
 }

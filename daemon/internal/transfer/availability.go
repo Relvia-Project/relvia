@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 
+	"golang.org/x/time/rate"
+
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
@@ -14,6 +16,13 @@ import (
 
 // maxSubscriptions bounds the files one friend may follow with HaveQuery.
 const maxSubscriptions = 4096
+
+// HaveQuerys a friend may send: each reads the database (and stats files),
+// so more are dropped. We send one per friend per big running download.
+const (
+	haveQueryRate  = 20 // per second
+	haveQueryBurst = 64
+)
 
 // peerHave is what a friend told us they have of a file.
 type peerHave struct {
@@ -57,7 +66,7 @@ func (m *Manager) HandleMessage(p identity.PeerID, env *pb.Envelope) bool {
 	switch msg := env.Msg.(type) {
 	case *pb.Envelope_HaveQuery:
 		q := msg.HaveQuery
-		if k, ok := contentKey(q.RootHash, int64(q.Size)); ok {
+		if k, ok := contentKey(q.RootHash, int64(q.Size)); ok && m.allowHaveQuery(p) {
 			// Looking it up reads the database: not on the reader.
 			go m.haveQuery(p, k)
 		}
@@ -126,6 +135,19 @@ func (m *Manager) haveReceived(p identity.PeerID, k ContentKey, update func(old 
 	}
 }
 
+// allowHaveQuery reports whether a friend's HaveQuery is within their
+// rate limit.
+func (m *Manager) allowHaveQuery(p identity.PeerID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.haveLimits[p]
+	if l == nil {
+		l = rate.NewLimiter(haveQueryRate, haveQueryBurst)
+		m.haveLimits[p] = l
+	}
+	return l.Allow()
+}
+
 // haveQuery answers a friend's HaveQuery and subscribes them to updates.
 func (m *Manager) haveQuery(p identity.PeerID, k ContentKey) {
 	m.mu.Lock()
@@ -159,6 +181,7 @@ func (m *Manager) PeerGone(p identity.PeerID) {
 		m.unsubscribeLocked(p, k)
 	}
 	delete(m.subCount, p)
+	delete(m.haveLimits, p)
 	for _, j := range m.jobs {
 		delete(j.avail, p)
 	}
@@ -170,6 +193,11 @@ func (m *Manager) Prune(friends []identity.PeerID) {
 	var gone []identity.PeerID
 	for p := range m.subCount {
 		if !slices.Contains(friends, p) {
+			gone = append(gone, p)
+		}
+	}
+	for p := range m.haveLimits {
+		if !slices.Contains(friends, p) && !slices.Contains(gone, p) {
 			gone = append(gone, p)
 		}
 	}
