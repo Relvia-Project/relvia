@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -222,6 +223,77 @@ func TestDownloadsEndToEnd(t *testing.T) {
 	}
 	if err := bob.Call(ctxT(t), "downloads.addFolder", api.DownloadAddFolderParams{Friend: aID.ID, ShareID: sid, Path: "nope"}, nil); rpcCode(err) != control.CodeNotFound {
 		t.Fatalf("missing folder: %v", err)
+	}
+}
+
+// TestBigChangeOneEvent: pausing more downloads at once than
+// maxStateEvents sends one download.listChanged instead of a download.state
+// per download (thousands of those would overflow a session's queue); a
+// change to a few still sends their states.
+func TestBigChangeOneEvent(t *testing.T) {
+	alice, stopAlice := startDaemonIn(t, t.TempDir(), "")
+	bob := startDaemon(t, "")
+	const n = maxStateEvents * 3
+	files := map[string]string{}
+	for i := range n {
+		files[fmt.Sprintf("Album/%03d.txt", i)] = fmt.Sprintf("track %d", i)
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, files)
+	sh := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: dir, Name: "Music"})
+	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == n })
+	aID, _ := befriend(t, alice, bob)
+	eventually(t, "Bob has Alice's list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == n
+	})
+	sid := browse(t, bob, aID.ID, 0, "").Folders[0].ShareID
+	// Alice goes offline, so the downloads wait.
+	stopAlice()
+	eventually(t, "Alice offline", func() bool { f, _ := friendState(t, bob, aID.ID); return f.State == "offline" })
+	res := call[api.DownloadAddFolderResult](t, bob, "downloads.addFolder", api.DownloadAddFolderParams{
+		Friend: aID.ID, ShareID: sid, Path: "Album"})
+	if res.Files != n {
+		t.Fatalf("folder %+v", res)
+	}
+
+	var events notifications
+	events.attach(bob)
+	call[api.SubscribeResult](t, bob, "daemon.subscribe", api.SubscribeParams{Topics: []string{"download"}})
+	stateEvent := func(state string) func(string, json.RawMessage) bool {
+		return func(m string, p json.RawMessage) bool {
+			var ev api.DownloadStateEvent
+			return m == "download.state" && json.Unmarshal(p, &ev) == nil && ev.State == state
+		}
+	}
+	call[bool](t, bob, "downloads.pause", api.DownloadIDsParams{Groups: []int64{res.Group.ID}})
+	// Sent before the call returns.
+	if !events.has(func(m string, _ json.RawMessage) bool { return m == "download.listChanged" }) {
+		t.Fatal("no download.listChanged for pausing the folder")
+	}
+	if events.has(stateEvent(api.DownloadPaused)) {
+		t.Fatal("download.state events for pausing the folder")
+	}
+	list := call[api.DownloadList](t, bob, "downloads.list", nil)
+	if len(list.Downloads) != n {
+		t.Fatalf("%d downloads", len(list.Downloads))
+	}
+	for _, d := range list.Downloads {
+		if d.State != api.DownloadPaused {
+			t.Fatalf("not paused: %+v", d)
+		}
+	}
+
+	// Two: their own events.
+	two := []int64{list.Downloads[0].ID, list.Downloads[1].ID}
+	call[bool](t, bob, "downloads.resume", api.DownloadIDsParams{IDs: two})
+	for _, id := range two {
+		if !events.has(func(m string, p json.RawMessage) bool {
+			var ev api.DownloadStateEvent
+			return stateEvent(api.DownloadQueued)(m, p) && json.Unmarshal(p, &ev) == nil && ev.ID == id
+		}) {
+			t.Fatalf("no download.state for resuming %d", id)
+		}
 	}
 }
 

@@ -48,6 +48,12 @@ const (
 	// events.
 	downloadProgressEvery = 500 * time.Millisecond
 	uploadProgressEvery   = time.Second
+	// maxStateEvents: a change to more downloads at once (pausing a big
+	// folder, say) sends one download.listChanged instead of a
+	// download.state per download. Thousands of those would overflow a
+	// session's queue, and a client reloads the list faster than it
+	// applies them one by one.
+	maxStateEvents = 32
 )
 
 // downloads serves downloads.* and uploads.list, and keeps the download
@@ -678,9 +684,10 @@ func (d *downloads) setSequential(_ context.Context, _ *control.Session, p json.
 func (d *downloads) changed(ids []int64, list bool) {
 	d.evMu.Lock()
 	defer d.evMu.Unlock()
-	if list {
+	if list || len(ids) > maxStateEvents {
 		d.revision++
 		d.srv.Broadcast("download.listChanged", struct{}{})
+		return
 	}
 	for _, id := range ids {
 		if in, ok := d.m.Get(id); ok {
