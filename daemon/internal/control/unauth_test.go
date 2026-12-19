@@ -16,10 +16,13 @@ import (
 
 // startRemoteServer serves remote sessions over plain TCP (no TLS) with a
 // public "auth" method that authorizes the session and an "echo" method
-// that needs authorization.
-func startRemoteServer(t *testing.T) string {
+// that needs authorization. setup, if not nil, can change the limits.
+func startRemoteServer(t *testing.T, setup func(*Server)) string {
 	t.Helper()
 	srv := NewServer(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if setup != nil {
+		setup(srv)
+	}
 	srv.RegisterPublic("auth", func(_ context.Context, s *Session, _ json.RawMessage) (any, error) {
 		s.Authorize("c")
 		return true, nil
@@ -83,7 +86,7 @@ func (r *rawConn) call(method, params string) string {
 // sessions at once, a session that authorizes frees its slot, and lines
 // are short until the session authorizes.
 func TestUnauthenticatedLimits(t *testing.T) {
-	addr := startRemoteServer(t)
+	addr := startRemoteServer(t, nil)
 	var conns []*rawConn
 	for range maxUnauthenticatedPerIP {
 		c := dialRaw(t, addr)
@@ -111,5 +114,50 @@ func TestUnauthenticatedLimits(t *testing.T) {
 	}
 	if r := conns[1].call("echo", long); r != "" {
 		t.Fatalf("unauthenticated long line was answered: %.100q", r)
+	}
+}
+
+// TestUnauthenticatedTotal: the limit on unauthenticated sessions in all
+// holds even when each address is under its own limit.
+func TestUnauthenticatedTotal(t *testing.T) {
+	addr := startRemoteServer(t, func(s *Server) { s.unauthMax, s.unauthMaxPerIP = 2, 100 })
+	for range 2 {
+		if dialRaw(t, addr).call("echo", "1") == "" {
+			t.Fatal("a session within the limit was closed")
+		}
+	}
+	if dialRaw(t, addr).call("echo", "1") != "" {
+		t.Fatal("a session over the total limit was served")
+	}
+}
+
+// TestUnauthenticatedTimeout: a session that doesn't authenticate in time
+// is closed and its slot freed; one that does is kept.
+func TestUnauthenticatedTimeout(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	addr := startRemoteServer(t, func(s *Server) { s.unauthMaxPerIP, s.unauthTimeout = 1, timeout })
+	idle := dialRaw(t, addr)
+	if idle.call("echo", "1") == "" {
+		t.Fatal("a new session was closed")
+	}
+	if dialRaw(t, addr).call("echo", "1") != "" {
+		t.Fatal("a session over the limit was served")
+	}
+	_ = idle.c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := idle.rd.ReadString('\n'); err == nil {
+		t.Fatal("got a message instead of the session closing")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("the unauthenticated session wasn't closed")
+	}
+
+	// Its slot is free again; a session that authorizes outlives the
+	// timeout.
+	authed := dialRaw(t, addr)
+	if r := authed.call("auth", "null"); !strings.Contains(r, `"result":true`) {
+		t.Fatalf("auth: %q", r)
+	}
+	time.Sleep(3 * timeout)
+	if r := authed.call("echo", "1"); !strings.Contains(r, `"result":1`) {
+		t.Fatalf("the authorized session after the timeout: %q", r)
 	}
 }

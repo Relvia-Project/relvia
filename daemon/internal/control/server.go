@@ -58,10 +58,14 @@ type Server struct {
 	sessions map[*Session]struct{}
 	nextID   atomic.Uint64
 
-	// Remote sessions not yet authenticated, in all and by IP address.
-	unauthMu    sync.Mutex
-	unauthTotal int
-	unauthByIP  map[string]int
+	// Remote sessions not yet authenticated, in all and by IP address, and
+	// their limits (the constants above; tests lower them).
+	unauthMu       sync.Mutex
+	unauthTotal    int
+	unauthByIP     map[string]int
+	unauthMax      int
+	unauthMaxPerIP int
+	unauthTimeout  time.Duration
 
 	wg sync.WaitGroup
 }
@@ -69,10 +73,13 @@ type Server struct {
 // NewServer creates a server with no methods.
 func NewServer(log *slog.Logger) *Server {
 	return &Server{
-		log:        log,
-		methods:    make(map[string]method),
-		sessions:   make(map[*Session]struct{}),
-		unauthByIP: make(map[string]int),
+		log:            log,
+		methods:        make(map[string]method),
+		sessions:       make(map[*Session]struct{}),
+		unauthByIP:     make(map[string]int),
+		unauthMax:      maxUnauthenticated,
+		unauthMaxPerIP: maxUnauthenticatedPerIP,
+		unauthTimeout:  unauthenticatedTimeout,
 	}
 }
 
@@ -86,7 +93,7 @@ func (s *Server) admitUnauthenticated(addr string) (release func(), ok bool) {
 	}
 	s.unauthMu.Lock()
 	defer s.unauthMu.Unlock()
-	if s.unauthTotal >= maxUnauthenticated || s.unauthByIP[ip] >= maxUnauthenticatedPerIP {
+	if s.unauthTotal >= s.unauthMax || s.unauthByIP[ip] >= s.unauthMaxPerIP {
 		return nil, false
 	}
 	s.unauthTotal++
@@ -236,7 +243,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
 			}
 		}
 		// Unauthenticated sessions don't get to linger.
-		t := time.AfterFunc(unauthenticatedTimeout, func() {
+		t := time.AfterFunc(s.unauthTimeout, func() {
 			if !sess.Authorized() {
 				log.Debug("closing unauthenticated session")
 				sess.close()
