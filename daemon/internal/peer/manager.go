@@ -1555,10 +1555,12 @@ func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) 
 	if err != nil {
 		return nil, err
 	}
-	if len(ips) == 0 {
-		return nil, errors.New("host not found")
+	local := m.listenAddr().Addr()
+	ip, ok := pickDialAddr(ips, local)
+	if !ok {
+		return nil, fmt.Errorf("%s has no address of the same IP version as our socket (%s)", host, local)
 	}
-	ap, err := netip.ParseAddrPort(net.JoinHostPort(ips[0].Unmap().String(), port))
+	ap, err := netip.ParseAddrPort(net.JoinHostPort(ip.String(), port))
 	if err != nil {
 		return nil, err
 	}
@@ -1567,6 +1569,22 @@ func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) 
 		return nil, errors.New("not listening")
 	}
 	return tr.Dial(ctx, net.UDPAddrFromAddrPort(ap), m.clientTLS(pub), m.quicConf)
+}
+
+// pickDialAddr picks the first of a host's addresses that a socket bound
+// to local can send to: any if it's bound to :: (dual-stack), else one of
+// the same IP version. A DNS answer listing IPv6 first mustn't fail on an
+// IPv4 socket.
+func pickDialAddr(ips []netip.Addr, local netip.Addr) (netip.Addr, bool) {
+	local = local.Unmap()
+	dualStack := !local.IsValid() || (local.IsUnspecified() && local.Is6())
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if dualStack || ip.Is4() == local.Is4() {
+			return ip, true
+		}
+	}
+	return netip.Addr{}, false
 }
 
 // summarizeDialErrors prefers a meaningful refusal over timeouts on other
