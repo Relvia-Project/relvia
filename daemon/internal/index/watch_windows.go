@@ -29,6 +29,17 @@ type winShare struct {
 	stop   windows.Handle // manual-reset event, set to stop watching
 	done   chan struct{}
 	failed atomic.Bool // the last attempt to watch failed
+	read   *winRead
+}
+
+// winRead is what an overlapped ReadDirectoryChangesW writes into. It
+// must stay put until the read completes or is cancelled, so it lives on
+// the heap (which doesn't move), held by its share: on a goroutine's stack
+// it moves when the stack grows, and the kernel then writes the change
+// records over whatever took its old place.
+type winRead struct {
+	ov  windows.Overlapped
+	buf [winBufSize / 8]uint64 // DWORD-aligned, as the call requires
 }
 
 const (
@@ -55,7 +66,7 @@ func (b *winBackend) addShare(id int64, root string) {
 		b.log.Warn("can't watch share", "path", root, "err", err)
 		return
 	}
-	s := &winShare{stop: stop, done: make(chan struct{})}
+	s := &winShare{stop: stop, done: make(chan struct{}), read: new(winRead)}
 	b.shares[id] = s
 	go b.run(id, root, s)
 }
@@ -152,26 +163,27 @@ func (b *winBackend) watch(id int64, root string, s *winShare, rescan bool) erro
 		return errStopped
 	}
 
-	// The buffer must be DWORD-aligned: back it with uint64s.
-	words := make([]uint64, winBufSize/8)
-	buf := unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), winBufSize)
+	rd := s.read
+	buf := unsafe.Slice((*byte)(unsafe.Pointer(&rd.buf[0])), winBufSize)
+	ov := &rd.ov
 	for {
-		ov := windows.Overlapped{HEvent: done}
+		*ov = windows.Overlapped{HEvent: done}
 		windows.ResetEvent(done)
-		if err := windows.ReadDirectoryChanges(h, &buf[0], winBufSize, true, winFilter, nil, &ov, 0); err != nil {
+		if err := windows.ReadDirectoryChanges(h, &buf[0], winBufSize, true, winFilter, nil, ov, 0); err != nil {
 			return err
 		}
 		r, err := windows.WaitForMultipleObjects([]windows.Handle{done, s.stop}, false, windows.INFINITE)
-		if err != nil {
-			return err
-		}
 		var n uint32
-		if r == windows.WAIT_OBJECT_0+1 {
-			windows.CancelIoEx(h, &ov)
-			windows.GetOverlappedResult(h, &ov, &n, true)
+		if err != nil || r == windows.WAIT_OBJECT_0+1 {
+			// Don't leave the read pending: the next one reuses its buffer.
+			windows.CancelIoEx(h, ov)
+			windows.GetOverlappedResult(h, ov, &n, true)
+			if err != nil {
+				return err
+			}
 			return errStopped
 		}
-		if err := windows.GetOverlappedResult(h, &ov, &n, false); err != nil {
+		if err := windows.GetOverlappedResult(h, ov, &n, false); err != nil {
 			if errors.Is(err, windows.ERROR_NOTIFY_ENUM_DIR) {
 				n = 0 // too many changes: treat as an overflow
 			} else {
