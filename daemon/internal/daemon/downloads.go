@@ -533,8 +533,10 @@ func (d *downloads) add(ctx context.Context, _ *control.Session, p json.RawMessa
 	var k store.ContentKey
 	copy(k.Hash[:], hash)
 	k.Size = req.Size
-	if in, ok := d.m.Unfinished([]store.ContentKey{k})[k]; ok && samePath(in.Dir, dir) {
-		return toAPIDownload(in), nil
+	for _, in := range d.m.UnfinishedOf(k) {
+		if samePath(in.Dir, dir) {
+			return toAPIDownload(in), nil
+		}
 	}
 	dls, err := d.m.Add(ctx, nil, []transfer.Request{{RootHash: hash, Size: req.Size, Name: req.Name, Dir: dir,
 		PartDir: partDir, Source: src, Sequential: req.Sequential}})

@@ -621,6 +621,20 @@ func (m *Manager) Unfinished(keys []ContentKey) map[ContentKey]Info {
 	return out
 }
 
+// UnfinishedOf lists every unfinished download of some content, in queue
+// order.
+func (m *Manager) UnfinishedOf(k ContentKey) []Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Info
+	for _, j := range m.withKeyLocked(k) {
+		if j.rec.State != StateCompleted {
+			out = append(out, m.infoLocked(j))
+		}
+	}
+	return out
+}
+
 // --- Control ---------------------------------------------------------------
 
 // ErrUnknown is returned for an ID that isn't a download.

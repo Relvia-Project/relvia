@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -411,5 +412,29 @@ func TestAltLimits(t *testing.T) {
 	none := api.LimitSchedule{Enabled: true, From: 0, To: 0, Days: []int{}}
 	if st = call[api.DownloadSettings](t, c, "downloads.setSettings", api.DownloadSettingsParams{Schedule: &none}); st.AltActive {
 		t.Fatalf("no days %+v", st)
+	}
+}
+
+// Adding a file that's already on its way to the same folder returns that
+// download, whichever of the content's downloads it is.
+func TestDownloadAddTwice(t *testing.T) {
+	alice := startDaemon(t, "")
+	bob := startDaemon(t, "")
+	aID, _ := befriend(t, alice, bob)
+	// Content Alice doesn't have: the downloads wait.
+	add := func(dir string) api.Download {
+		return call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.ID,
+			Hash: strings.Repeat("ab", 32), Size: 1000, Name: "x.bin", Dir: dir})
+	}
+	a, b := t.TempDir(), t.TempDir()
+	first, second := add(a), add(b)
+	if first.ID == second.ID {
+		t.Fatal("another folder got the same download")
+	}
+	if again := add(b); again.ID != second.ID {
+		t.Fatalf("queued again for %s: %d, not %d", b, again.ID, second.ID)
+	}
+	if again := add(a); again.ID != first.ID {
+		t.Fatalf("queued again for %s: %d, not %d", a, again.ID, first.ID)
 	}
 }
