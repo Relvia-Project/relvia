@@ -21,3 +21,13 @@ func TestCheckAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedFeature(t *testing.T) {
+	st := api.Status{Version: "1.0", Features: []string{"friends.rejectAll"}}
+	if err := needFeature(st, "friends.rejectAll"); err != nil {
+		t.Fatal(err)
+	}
+	if err := needFeature(st, "something.newer"); err == nil || !strings.Contains(err.Error(), "update the daemon") {
+		t.Fatalf("missing feature: %v", err)
+	}
+}

@@ -50,9 +50,8 @@ const (
 	// request, and the receiver rate-limits them.
 	requestRetry = time.Minute
 
-	maxPendingRequests = 100
-	requestBurst       = 10
-	requestInterval    = 6 * time.Second
+	requestBurst    = 10
+	requestInterval = 6 * time.Second
 )
 
 // Close codes sent with CONNECTION_CLOSE.
@@ -232,6 +231,12 @@ type Manager struct {
 	tr        *quic.Transport
 	ln        *quic.Listener
 	listenErr error
+
+	// reqMu orders changes to the friend-request list (requests.go).
+	reqMu sync.Mutex
+	// floodLogged is when noteRequestFlood last logged (UnixNano).
+	floodLogged atomic.Int64
+
 	// listenOn is the address to listen on: opts.Listen until Rebind
 	// changes it. Under mu.
 	listenOn string
@@ -368,8 +373,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
-	m.wg.Add(1)
+	m.wg.Add(2)
 	go m.watchNetwork()
+	go m.sweepRequests()
 	if err := m.listen(); err != nil {
 		m.mu.Lock()
 		m.listenErr = err
@@ -1046,6 +1052,7 @@ func (m *Manager) serverTLS() *tls.Config {
 				return errNotFriends
 			}
 			if !isFriend && !m.reqLimit.allow() {
+				m.noteRequestFlood()
 				return errors.New("too many friend requests")
 			}
 			return nil
@@ -1221,16 +1228,6 @@ func (m *Manager) recordRequest(conn *quic.Conn, pub ed25519.PublicKey, h *pb.He
 		conn.CloseWithError(codeNotFriends, "")
 		return
 	}
-	ctx := m.ctx
-	_, err := m.opts.Store.FriendRequest(ctx, id)
-	isNew := errors.Is(err, store.ErrNotFound)
-	if isNew {
-		if n, err := m.opts.Store.CountFriendRequests(ctx); err != nil || n >= maxPendingRequests {
-			m.log.Warn("dropping friend request: too many pending", "peer", id.Fingerprint())
-			conn.CloseWithError(codeNotFriends, "")
-			return
-		}
-	}
 	r := store.FriendRequest{
 		ID:         id,
 		PublicKey:  pub,
@@ -1239,8 +1236,11 @@ func (m *Manager) recordRequest(conn *quic.Conn, pub ed25519.PublicKey, h *pb.He
 		ReceivedAt: time.Now().UTC(),
 		LastAddr:   addrString(conn.RemoteAddr()),
 	}
-	if err := m.opts.Store.PutFriendRequest(ctx, r); err != nil {
+	saved, isNew, err := m.saveRequest(m.ctx, r)
+	if err != nil {
 		m.log.Error("store friend request", "err", err)
+	}
+	if !saved || err != nil {
 		conn.CloseWithError(codeNotFriends, "")
 		return
 	}

@@ -42,6 +42,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     , m_accept(new QPushButton(tr("&Accept"), this))
     , m_reject(new QPushButton(tr("Re&ject"), this))
     , m_blockRequest(new QPushButton(tr("B&lock"), this))
+    , m_rejectAll(new QPushButton(tr("Rejec&t All…"), this))
     , m_listStack(new QStackedWidget(this))
     , m_view(new QTreeView(this))
     , m_empty(new QWidget(this))
@@ -70,6 +71,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     connect(m_accept, &QPushButton::clicked, this, &FriendsPage::acceptRequest);
     connect(m_reject, &QPushButton::clicked, this, &FriendsPage::rejectRequest);
     connect(m_blockRequest, &QPushButton::clicked, this, &FriendsPage::blockRequest);
+    connect(m_rejectAll, &QPushButton::clicked, this, &FriendsPage::rejectAllRequests);
     m_accept->setToolTip(tr("Add them as a friend and connect"));
     m_reject->setToolTip(tr("Discard the request. They can ask again later."));
     m_blockRequest->setToolTip(tr("Discard the request and ignore any future ones from them"));
@@ -79,6 +81,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     requestButtons->addWidget(m_reject);
     requestButtons->addWidget(m_blockRequest);
     requestButtons->addStretch();
+    requestButtons->addWidget(m_rejectAll);
     auto *requestsRow = new QHBoxLayout;
     requestsRow->addWidget(m_requests, 1);
     requestsRow->addLayout(requestButtons);
@@ -288,6 +291,11 @@ void FriendsPage::updateActions()
     m_accept->setEnabled(hasRequest);
     m_reject->setEnabled(hasRequest);
     m_blockRequest->setEnabled(hasRequest);
+
+    const bool canRejectAll = m_service->canRejectAll();
+    m_rejectAll->setEnabled(canRejectAll && !m_service->requests().isEmpty());
+    m_rejectAll->setToolTip(canRejectAll ? tr("Discard every request in the list")
+                                         : tr("Needs a newer version of the Relvia daemon"));
 }
 
 QString FriendsPage::currentId() const
@@ -439,6 +447,28 @@ void FriendsPage::rejectRequest()
     m_service->rejectRequest(id, this, [this](const RpcError *e) {
         if (e)
             showError(tr("Couldn't reject the request."), e->message);
+    });
+}
+
+void FriendsPage::rejectAllRequests()
+{
+    const qsizetype n = m_service->requests().size();
+    if (n == 0)
+        return;
+    QMessageBox box(QMessageBox::Question, tr("Reject All Requests"),
+                    n == 1 ? tr("Reject the friend request?")
+                           : tr("Reject all %1 friend requests?").arg(n),
+                    QMessageBox::Cancel, this);
+    box.setInformativeText(tr("Someone who really added you keeps trying, so their request comes "
+                              "back. Block a person to stop their requests for good."));
+    QPushButton *reject = box.addButton(tr("Rejec&t All"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != reject)
+        return;
+    m_service->rejectAllRequests(this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't reject the requests."), e->message);
     });
 }
 

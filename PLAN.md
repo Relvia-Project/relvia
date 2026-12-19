@@ -195,6 +195,13 @@ FriendCode {
   sees a pending request showing A's name and fingerprint and can accept with one click. Then the
   code only has to travel one way. Default on, with rate limiting. B can turn it off or block a
   key so its requests are silently dropped.
+  **(added)** New keys cost nothing, so the pending list is bounded and cleans itself up: at
+  most 100 requests, and at most 3 from one network (/24 for IPv4, /64 for IPv6; loopback,
+  private and link-local addresses are exempt, so a household isn't limited). When the list is
+  full, the request that has waited longest since its last refresh makes room. A request that
+  hasn't been refreshed for 4 weeks expires. Someone who really added B retries every minute,
+  which keeps their request fresh. Dropped requests are logged at Info, and Reject All clears
+  the list.
 - **Remove friend:** delete the key from the trust store, close any live connection immediately,
   cancel queued uploads to them, drop them as a source from active downloads, and purge their
   cached file list. Their future handshakes fail. **(added)** "Block" also keeps the key on a
@@ -536,7 +543,7 @@ pair.prove / auth.login          (the only methods allowed before a remote sessi
 identity.get / identity.setName / identity.friendCode / identity.export / identity.import
 friends.list / friends.parseCode(code) / friends.add(code) / friends.remove(id) / friends.rename(id)
 friends.block(id) / friends.unblock(id) / friends.blocked / friends.getSettings / friends.setSettings
-friends.requests / friends.acceptRequest / friends.rejectRequest / friends.setLimits
+friends.requests / friends.acceptRequest / friends.rejectRequest / friends.rejectAll / friends.setLimits
 shares.list / shares.add(path, permissions) / shares.remove / shares.setPermissions / shares.rescan
 index.status / index.pause / index.resume
 browse.list(friendId, path, offset, limit)   (pages of at most 5000 entries)
@@ -565,7 +572,7 @@ list names, types and sizes only. They never return file contents.
 
 - Every peer connection uses TLS 1.3 with mutual key pinning. No CAs, no plaintext mode.
 - Only trusted keys can connect. Friend requests (if enabled) get a restricted pre-trust
-  handshake and are rate-limited.
+  handshake and are rate-limited. The pending list is bounded per network and expires (§4).
 - Content is integrity-checked per chunk against a root hash. Bad data can't be written to disk
   and sources that send it are penalised.
 - No path-based requests. Uploads resolve only through our own permission-filtered hash index.
@@ -1301,6 +1308,8 @@ Notes:
 1. ~~Stack~~ **Decided:** Go daemon + C++/Qt 6 Widgets GUI.
 2. ~~Friend requests~~ **Decided:** build it, **on by default**, with rate limiting and Block.
    Revisit (e.g. a time-limited "accepting requests" window) if spam becomes a problem.
+   **Update (2026-12-19):** the pending list now has a per-network limit, eviction when full,
+   expiry and Reject All (§4), so a stranger can no longer fill it for good.
 3. ~~Auto-share completed downloads~~ **Decided:** the download folder is always a regular,
    indexed share; a pre-ticked first-run checkbox chooses whether all friends or nobody can
    see it (§8).

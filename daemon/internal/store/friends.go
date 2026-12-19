@@ -253,6 +253,26 @@ func (s *Store) DeleteFriendRequest(ctx context.Context, id identity.PeerID) err
 	return s.expectOne(s.db.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, id[:]))
 }
 
+// DeleteFriendRequestsBefore drops the requests last refreshed before t
+// and returns how many there were.
+func (s *Store) DeleteFriendRequestsBefore(ctx context.Context, t time.Time) (int, error) {
+	return s.deleted(s.db.ExecContext(ctx, `DELETE FROM friend_requests WHERE received_at < ?`, unix(t)))
+}
+
+// DeleteFriendRequests drops every pending request and returns how many
+// there were.
+func (s *Store) DeleteFriendRequests(ctx context.Context) (int, error) {
+	return s.deleted(s.db.ExecContext(ctx, `DELETE FROM friend_requests`))
+}
+
+func (s *Store) deleted(res sql.Result, err error) (int, error) {
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // Block adds a key to the deny list and removes it as a friend and as a
 // pending request.
 func (s *Store) Block(ctx context.Context, b BlockedPeer) error {

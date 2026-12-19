@@ -84,6 +84,7 @@ func (f *friends) register(srv *control.Server) {
 	srv.Register("friends.requests", f.requests)
 	srv.Register("friends.acceptRequest", f.acceptRequest)
 	srv.Register("friends.rejectRequest", f.rejectRequest)
+	srv.Register("friends.rejectAll", f.rejectAll)
 	srv.Register("friends.getSettings", f.getSettings)
 	srv.Register("friends.setSettings", f.setSettings)
 }
@@ -440,6 +441,14 @@ func (f *friends) rejectRequest(ctx context.Context, _ *control.Session, p json.
 		return nil, err
 	}
 	return true, peerError(f.pm.RejectRequest(ctx, id))
+}
+
+func (f *friends) rejectAll(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+	n, err := f.pm.RejectAllRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.RejectAllResult{Rejected: n}, nil
 }
 
 func (f *friends) getSettings(context.Context, *control.Session, json.RawMessage) (any, error) {

@@ -319,7 +319,15 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 		return nil
 
 	case "reject":
-		if err := need(1, "reject ID"); err != nil {
+		if len(args) == 2 && args[1] == "--all" {
+			var r api.RejectAllResult
+			if err := callNeeding(g, "friends.rejectAll", "friends.rejectAll", nil, &r); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Rejected %d friend request(s).\n", r.Rejected)
+			return nil
+		}
+		if err := need(1, "reject ID|--all"); err != nil {
 			return err
 		}
 		return call(g, "friends.rejectRequest", api.FriendIDParams{ID: args[1]}, nil)

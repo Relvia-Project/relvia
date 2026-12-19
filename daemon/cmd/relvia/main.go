@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -47,6 +48,7 @@ Commands:
   friends rename ID [NICKNAME]  set (or clear) your own name for a friend
   friends requests              list pending friend requests
   friends accept|reject ID      answer a friend request
+  friends reject --all          reject every pending friend request
   friends limit ID [--up RATE] [--down RATE]  set speed limits for one friend
                                 (e.g. 1M or 500K per second; 0 for none)
   friends block|unblock ID      block a friend or requester / lift a block
@@ -201,22 +203,52 @@ func run(args []string, out io.Writer) error {
 // connect dials the daemon and checks that it speaks this CLI's version of
 // the control API.
 func connect(g globals) (*control.Client, context.Context, context.CancelFunc, error) {
+	c, ctx, cancel, _, err := connectStatus(g)
+	return c, ctx, cancel, err
+}
+
+// connectStatus is connect that also returns the daemon's status.
+func connectStatus(g globals) (*control.Client, context.Context, context.CancelFunc, api.Status, error) {
+	var st api.Status
 	c, ctx, cancel, err := connectUnchecked(g)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, st, err
 	}
-	var st api.Status
 	if err := c.Call(ctx, "daemon.status", nil, &st); err != nil {
 		c.Close()
 		cancel()
-		return nil, nil, nil, err
+		return nil, nil, nil, st, err
 	}
 	if err := checkAPI(st); err != nil {
 		c.Close()
 		cancel()
-		return nil, nil, nil, err
+		return nil, nil, nil, st, err
 	}
-	return c, ctx, cancel, nil
+	return c, ctx, cancel, st, nil
+}
+
+// callNeeding is call for a method that needs an API feature
+// (buildinfo.APIFeatures): an older daemon gets a clear error instead of
+// "method not found".
+func callNeeding(g globals, feature, method string, params, result any) error {
+	c, ctx, cancel, st, err := connectStatus(g)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	defer c.Close()
+	if err := needFeature(st, feature); err != nil {
+		return err
+	}
+	return c.Call(ctx, method, params, result)
+}
+
+// needFeature reports an error if the daemon lacks an API feature.
+func needFeature(st api.Status, feature string) error {
+	if slices.Contains(st.Features, feature) {
+		return nil
+	}
+	return fmt.Errorf("relviad %s is too old for this (it lacks %q): update the daemon", st.Version, feature)
 }
 
 // checkAPI refuses a daemon with another control API version: a breaking

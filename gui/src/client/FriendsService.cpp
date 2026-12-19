@@ -256,6 +256,16 @@ void FriendsService::rejectRequest(const QString &id, QObject *context, Done don
     simpleCall(u"friends.rejectRequest"_s, QJsonObject{{u"id"_s, id}}, context, std::move(done));
 }
 
+bool FriendsService::canRejectAll() const
+{
+    return m_client->status().has("friends.rejectAll"_L1);
+}
+
+void FriendsService::rejectAllRequests(QObject *context, Done done)
+{
+    simpleCall(u"friends.rejectAll"_s, QJsonObject(), context, std::move(done));
+}
+
 void FriendsService::setName(const QString &name, QObject *context, Done done)
 {
     simpleCall(u"identity.setName"_s, QJsonObject{{u"name"_s, name}}, context, std::move(done));

@@ -45,6 +45,9 @@ public:
     void unblock(const QString &id, QObject *context, Done done);
     void acceptRequest(const QString &id, QObject *context, Done done);
     void rejectRequest(const QString &id, QObject *context, Done done);
+    // Whether the daemon has friends.rejectAll (added after API version 1).
+    bool canRejectAll() const;
+    void rejectAllRequests(QObject *context, Done done);
     void setName(const QString &name, QObject *context, Done done);
     void setAcceptRequests(bool on, QObject *context, Done done);
     void fetchBlocked(QObject *context, std::function<void(const QList<BlockedPeer> &)> onResult);

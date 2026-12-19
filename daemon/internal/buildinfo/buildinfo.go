@@ -18,4 +18,6 @@ const APIVersion = 1
 // client must not use with a daemon that lacks it (daemon.status reports
 // them). A field added to a result needs no entry: clients default it when
 // it's absent. Names are never removed or reused within an APIVersion.
-var APIFeatures = []string{}
+var APIFeatures = []string{
+	"friends.rejectAll", // friends.rejectAll
+}

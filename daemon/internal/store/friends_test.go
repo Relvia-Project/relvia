@@ -143,3 +143,33 @@ func TestRequestsAndBlocking(t *testing.T) {
 		t.Fatalf("second unblock: %v", err)
 	}
 }
+
+func TestDeleteFriendRequests(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	put := func(age time.Duration) identity.PeerID {
+		p := newPeer(t)
+		if err := s.PutFriendRequest(ctx, FriendRequest{ID: p.ID, PublicKey: p.Public, ReceivedAt: now.Add(-age)}); err != nil {
+			t.Fatal(err)
+		}
+		return p.ID
+	}
+	put(48 * time.Hour)
+	put(25 * time.Hour)
+	fresh := put(time.Hour)
+
+	if n, err := s.DeleteFriendRequestsBefore(ctx, now.Add(-24*time.Hour)); err != nil || n != 2 {
+		t.Fatalf("expired: %d, %v", n, err)
+	}
+	if reqs, _ := s.FriendRequests(ctx); len(reqs) != 1 || reqs[0].ID != fresh {
+		t.Fatalf("left %+v", reqs)
+	}
+	put(time.Minute)
+	if n, err := s.DeleteFriendRequests(ctx); err != nil || n != 2 {
+		t.Fatalf("all: %d, %v", n, err)
+	}
+	if n, _ := s.CountFriendRequests(ctx); n != 0 {
+		t.Fatalf("%d left", n)
+	}
+}

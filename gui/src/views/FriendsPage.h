@@ -44,6 +44,7 @@ private:
     QString selectedRequestId() const;
     void acceptRequest();
     void rejectRequest();
+    void rejectAllRequests();
     void blockRequest();
     void showError(const QString &what, const QString &message);
 
@@ -57,6 +58,7 @@ private:
     QPushButton *m_accept;
     QPushButton *m_reject;
     QPushButton *m_blockRequest;
+    QPushButton *m_rejectAll;
 
     QStackedWidget *m_listStack;
     QTreeView *m_view;

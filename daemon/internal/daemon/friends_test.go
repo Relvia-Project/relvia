@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -202,4 +203,33 @@ func TestResolveAmbiguity(t *testing.T) {
 	if err := c.Call(ctxT(t), "friends.remove", api.FriendIDParams{ID: "RLV-0000-0000"}, nil); rpcCode(err) != control.CodeNotFound {
 		t.Fatalf("unknown ID: %v", err)
 	}
+}
+
+func TestRejectAllRequests(t *testing.T) {
+	alice := startDaemon(t, "")
+	if st := call[api.Status](t, alice, "daemon.status", nil); !slices.Contains(st.Features, "friends.rejectAll") {
+		t.Fatalf("features %v", st.Features)
+	}
+	var events notifications
+	events.attach(alice)
+	call[api.SubscribeResult](t, alice, "daemon.subscribe", api.SubscribeParams{Topics: []string{"friend"}})
+	aID := call[api.Identity](t, alice, "identity.get", nil)
+	for range 2 {
+		call[api.Friend](t, startDaemon(t, ""), "friends.add", api.FriendCodeParams{Code: aID.FriendCode})
+	}
+	eventually(t, "two requests", func() bool {
+		return len(call[[]api.FriendRequest](t, alice, "friends.requests", nil)) == 2
+	})
+	if r := call[api.RejectAllResult](t, alice, "friends.rejectAll", nil); r.Rejected != 2 {
+		t.Fatalf("rejected %d", r.Rejected)
+	}
+	if n := len(call[[]api.FriendRequest](t, alice, "friends.requests", nil)); n != 0 {
+		t.Fatalf("%d requests left", n)
+	}
+	eventually(t, "count event", func() bool {
+		return events.has(func(m string, p json.RawMessage) bool {
+			var c api.RequestsChanged
+			return m == "friend.requestsChanged" && json.Unmarshal(p, &c) == nil && c.Count == 0
+		})
+	})
 }

@@ -356,6 +356,11 @@ type FriendSettings struct {
 	AcceptRequests bool `json:"acceptRequests"`
 }
 
+// RejectAllResult is the result of friends.rejectAll.
+type RejectAllResult struct {
+	Rejected int `json:"rejected"`
+}
+
 // RequestsChanged is the friend.requestsChanged event.
 type RequestsChanged struct {
 	Count int `json:"count"`

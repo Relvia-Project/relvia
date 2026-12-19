@@ -185,6 +185,26 @@ private Q_SLOTS:
         QVERIFY(QTest::qWaitFor([&] { return !a.acceptRequests(); }, 5000));
     }
 
+    void rejectAll()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob, carol;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        QVERIFY(carol.start());
+        FriendsService a(alice.local.get()), b(bob.local.get()), c(carol.local.get());
+        QVERIFY(QTest::qWaitFor([&] { return a.isLoaded() && b.isLoaded() && c.isLoaded(); }, 10000));
+        QVERIFY(a.canRejectAll());
+
+        const QString aliceCode = a.identity().friendCode;
+        QVERIFY(wait([&](auto done) { b.addFriend(aliceCode, QString(), nullptr, done); }));
+        QVERIFY(wait([&](auto done) { c.addFriend(aliceCode, QString(), nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return a.requests().size() == 2; }, 10000));
+        QVERIFY(wait([&](auto done) { a.rejectAllRequests(nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return a.requests().isEmpty(); }, 5000));
+    }
+
     // Alice's identity moves to Bob's daemon, which restarts with it; the
     // client reconnects by itself.
     void identityBackup()
