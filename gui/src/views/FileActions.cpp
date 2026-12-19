@@ -3,6 +3,7 @@
 
 #include "client/DaemonClient.h"
 #include "client/MappingHealth.h"
+#include "client/RunnableFile.h"
 #include "views/RemoteFolderDialog.h"
 
 #include <QApplication>
@@ -90,6 +91,26 @@ void FileActions::withLocalPath(const QString &daemonPath, QWidget *parent, cons
 void FileActions::open(const QString &daemonPath, QWidget *parent)
 {
     withLocalPath(daemonPath, parent, tr("Open"), [parent = QPointer<QWidget>(parent)](const QString &local) {
+        // Downloads come from friends and carry no protection of their own
+        // here: ask before running a program, script or installer.
+        if (RunnableFile::isRunnable(local)) {
+            QMessageBox box(QMessageBox::Warning, tr("Open"),
+                            tr("%1 can run programs on your computer.").arg(QFileInfo(local).fileName()),
+                            QMessageBox::NoButton, parent);
+            box.setInformativeText(tr("Only open it if you trust where it came from."));
+            QPushButton *open = box.addButton(tr("&Open"), QMessageBox::AcceptRole);
+            QPushButton *show = box.addButton(tr("&Show in Folder"), QMessageBox::ActionRole);
+            QPushButton *cancel = box.addButton(QMessageBox::Cancel);
+            box.setDefaultButton(cancel);
+            box.setEscapeButton(cancel);
+            box.exec();
+            if (box.clickedButton() == show) {
+                revealLocal(local);
+                return;
+            }
+            if (box.clickedButton() != open)
+                return;
+        }
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(local))) {
             QMessageBox::warning(parent, tr("Open"),
                                  tr("Couldn't open %1.").arg(QDir::toNativeSeparators(local)));

@@ -52,6 +52,8 @@ add_library(relvia_client STATIC
     src/client/PathMapping.cpp
     src/client/PathMapping.h
     src/client/RpcError.h
+    src/client/RunnableFile.cpp
+    src/client/RunnableFile.h
     src/client/SecretStore.cpp
     src/client/SecretStore.h
     src/client/Shares.cpp

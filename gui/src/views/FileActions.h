@@ -29,7 +29,8 @@ public:
     // Tooltip for a disabled Open/Show action.
     QString unmappedReason(const QString &daemonPath) const;
 
-    // Opens a file or folder with its default application.
+    // Opens a file or folder with its default application, after a warning
+    // if it could run code (a program, script, installer or shortcut).
     void open(const QString &daemonPath, QWidget *parent);
     // Opens the file manager with the file selected.
     void showInFolder(const QString &daemonPath, QWidget *parent);
