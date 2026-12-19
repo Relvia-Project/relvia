@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"unicode"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // friendNames maps friend IDs to display names, for output.

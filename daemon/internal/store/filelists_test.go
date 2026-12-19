@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 func export(t *testing.T, s *Store, shares []int64, since int64) (files, removed []string) {

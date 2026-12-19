@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // addStrangers makes n friends who never come online.

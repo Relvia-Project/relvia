@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
 )
 
 // TestRestartDuringScan: importing an identity restarts the daemon in

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
 )
 
 func TestIndexSettings(t *testing.T) {

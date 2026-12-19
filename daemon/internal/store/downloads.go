@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // Download states as stored. A running download is stored as queued, so

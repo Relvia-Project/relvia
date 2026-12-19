@@ -11,7 +11,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 dist="$root/packaging/out"
 mkdir -p "$dist"
 NFPM="go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.1"
-buildinfo=git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo
+buildinfo=git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo
 
 # PACKAGING says how the build is installed (buildinfo.Packaging), so its
 # update notice can say how to update.

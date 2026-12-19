@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/stun"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/stun"
 )
 
 func stunObs(server, addr string) Observation {

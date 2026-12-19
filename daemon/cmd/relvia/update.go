@@ -9,7 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // checkNowTimeout is the least time relvia update check waits: the daemon

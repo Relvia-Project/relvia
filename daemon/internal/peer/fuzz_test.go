@@ -11,7 +11,7 @@ import (
 	"github.com/quic-go/quic-go"
 	"google.golang.org/protobuf/proto"
 
-	pb "git.drakia.xyz/Relvia/slop/daemon/proto"
+	pb "git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 // FuzzReadFrame feeds a friend's stream of framed messages to readFrame:

@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // piece is how many bytes are sent or received per limiter wait.

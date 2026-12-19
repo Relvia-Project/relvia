@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/update"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/update"
 )
 
 const (

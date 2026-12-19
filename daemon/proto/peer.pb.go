@@ -2689,7 +2689,7 @@ const file_peer_proto_rawDesc = "" +
 	"\x12TRANSFER_NOT_FOUND\x10\x01\x12\x11\n" +
 	"\rTRANSFER_BUSY\x10\x02\x12\x18\n" +
 	"\x14TRANSFER_UNAVAILABLE\x10\x03\x12\x1a\n" +
-	"\x16TRANSFER_MISSING_CHUNK\x10\x04B,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
+	"\x16TRANSFER_MISSING_CHUNK\x10\x04B.Z,git.drakia.xyz/Relvia/relvia/daemon/proto;pbb\x06proto3"
 
 var (
 	file_peer_proto_rawDescOnce sync.Once

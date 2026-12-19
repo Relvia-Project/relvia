@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"slices"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // advertisedAddresses lists the addresses friends can try to reach us at:

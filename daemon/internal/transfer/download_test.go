@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/index"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 // TestPartNamesOfDuplicates: identical files in one Add get numbered part

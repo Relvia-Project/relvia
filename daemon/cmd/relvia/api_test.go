@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo"
 )
 
 func TestCheckAPI(t *testing.T) {

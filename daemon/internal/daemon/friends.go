@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/filelist"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/filelist"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 const (

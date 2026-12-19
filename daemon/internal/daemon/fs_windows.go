@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // fsRoots lists the drive letters. GetLogicalDrives doesn't touch the

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
 )
 
 // TestIdentityMove: Alice backs up her identity, a fresh daemon imports

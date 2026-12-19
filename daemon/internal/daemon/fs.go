@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
 )
 
 // maxListing caps fs.listDirectory so a huge directory can't produce an

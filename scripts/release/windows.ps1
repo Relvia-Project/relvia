@@ -32,7 +32,7 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Write-Host '== daemon'
 Push-Location "$root\daemon"
 $env:CGO_ENABLED = '0'
-$ld = "-s -w -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Version=$Version -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Packaging=windows"
+$ld = "-s -w -X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Version=$Version -X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Packaging=windows"
 # The daemon has no console window: it runs in the background at sign-in,
 # or started by the app. Its log is in the log folder (relvia log).
 Invoke-Checked { go build -trimpath -tags timetzdata -ldflags "$ld -H windowsgui" -o "$stage\relviad.exe" ./cmd/relviad }

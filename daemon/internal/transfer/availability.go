@@ -8,10 +8,10 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/index"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 // maxSubscriptions bounds the files one friend may follow with HaveQuery.

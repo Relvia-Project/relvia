@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/term"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // cmdSetup is first-run setup without the GUI: name, download folder,

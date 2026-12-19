@@ -12,7 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // classNames are the reachability classes as shown to people.

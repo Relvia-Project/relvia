@@ -18,10 +18,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/tlsutil"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/tlsutil"
 )
 
 // DefaultListen is the default remote control address (all interfaces).

@@ -16,7 +16,7 @@ import (
 	"net/netip"
 	"os"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/stun"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/stun"
 )
 
 func main() {

@@ -8,7 +8,7 @@ import (
 	"io/fs"
 	"os"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 func fsRoots() []api.FSRoot {

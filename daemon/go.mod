@@ -1,4 +1,4 @@
-module git.drakia.xyz/Relvia/slop/daemon
+module git.drakia.xyz/Relvia/relvia/daemon
 
 // 1.26.12 at least: under -race on Windows, older 1.26 releases now and then
 // panicked inside crypto/tls's TLS 1.3 handshake.

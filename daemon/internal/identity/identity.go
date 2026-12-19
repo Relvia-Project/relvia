@@ -26,7 +26,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/secretfile"
 )
 
 // encoding is lowercase Crockford base32 (no I, L, O, U), used for peer IDs,

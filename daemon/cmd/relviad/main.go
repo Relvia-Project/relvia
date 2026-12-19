@@ -18,13 +18,13 @@ import (
 	// Docker image is built from scratch). Used only then.
 	_ "golang.org/x/crypto/x509roots/fallback"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/daemon"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/instance"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/logging"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/update"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/daemon"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/instance"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/logging"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/update"
 )
 
 // remoteListenEnv forces remote control on, e.g. in a Docker image.

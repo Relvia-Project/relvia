@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // lockDB takes the database's write lock from another connection, as a

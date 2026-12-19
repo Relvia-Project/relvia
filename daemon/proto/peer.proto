@@ -6,7 +6,7 @@ package relvia.v1;
 
 import "friendcode.proto";
 
-option go_package = "git.drakia.xyz/Relvia/slop/daemon/proto;pb";
+option go_package = "git.drakia.xyz/Relvia/relvia/daemon/proto;pb";
 
 // Envelope frames every message on a peer connection's control stream.
 // Frames are a 4-byte big-endian length followed by the serialized Envelope.

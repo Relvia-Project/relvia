@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/update"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/update"
 )
 
 func TestUpdateCheck(t *testing.T) {

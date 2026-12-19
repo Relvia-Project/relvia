@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/peer"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 // Settings kept in the database once changed from the GUI or CLI; until

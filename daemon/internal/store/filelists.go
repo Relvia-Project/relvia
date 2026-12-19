@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // --- Our own list, as served to friends -------------------------------------

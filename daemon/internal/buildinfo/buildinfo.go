@@ -4,7 +4,7 @@
 package buildinfo
 
 // Version is the daemon version. Release builds override it with
-// -ldflags "-X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Version=1.2.3".
+// -ldflags "-X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Version=1.2.3".
 var Version = "0.0.0-dev"
 
 // Packaging says how this build is installed, so an update notice can say

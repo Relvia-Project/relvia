@@ -17,7 +17,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 func TestHashFile(t *testing.T) {

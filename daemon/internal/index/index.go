@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 // DefaultIgnore lists name patterns (path.Match syntax, case-insensitive)

@@ -13,7 +13,7 @@ import (
 
 	"github.com/quic-go/quic-go"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/stun"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/stun"
 )
 
 // DefaultSTUNServers are asked for our external address unless the user

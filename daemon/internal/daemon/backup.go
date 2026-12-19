@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/secretfile"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 // backups serves identity.export and identity.import.

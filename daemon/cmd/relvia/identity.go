@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/term"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/secretfile"
 )
 
 // passphraseEnv supplies the backup passphrase without a prompt (scripts).

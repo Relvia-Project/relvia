@@ -5,7 +5,7 @@ package daemon
 import (
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 func TestLogLevel(t *testing.T) {

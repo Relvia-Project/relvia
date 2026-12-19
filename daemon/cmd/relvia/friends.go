@@ -11,7 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 func cmdID(g globals, out io.Writer) error {

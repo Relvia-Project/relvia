@@ -21,7 +21,7 @@ COPY daemon/ ./
 # timetzdata: the speed limit schedule follows local time (set TZ).
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} CGO_ENABLED=0 \
     go build -trimpath -tags timetzdata \
-        -ldflags "-s -w -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Version=$VERSION -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Packaging=docker" \
+        -ldflags "-s -w -X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Version=$VERSION -X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Packaging=docker" \
         -o /out/usr/bin/ ./cmd/relviad ./cmd/relvia \
  && mkdir -p /out/config /out/downloads \
  && chown 1000:1000 /out/config /out/downloads

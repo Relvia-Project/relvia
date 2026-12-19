@@ -1453,7 +1453,7 @@ won't go looking.
 5. ~~License~~ **Decided:** **GPL-3.0-or-later**, copyright "DrakiaXYZ". `LICENSE` file at the repo
    root, SPDX headers (`SPDX-License-Identifier: GPL-3.0-or-later`) in source files, Qt's LGPL
    notice and third-party licenses bundled in installers (generated with `go-licenses`).
-6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/slop.git`
+6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/relvia.git`
    (self-hosted Forgejo). How commits are made is in [AGENTS.md](AGENTS.md).
 7. ~~Public distribution~~ **Decided (2026-12-19):** releases on GitHub (a mirror of the
    Forgejo repository; Docker image on GHCR), which covers hosting and downloads for free.

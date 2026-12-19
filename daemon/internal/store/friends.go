@@ -9,7 +9,7 @@ import (
 	"errors"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // ErrExists is returned when adding a row that's already there.

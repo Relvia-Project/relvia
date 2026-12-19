@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 // Class is how reachable a node is from the internet.

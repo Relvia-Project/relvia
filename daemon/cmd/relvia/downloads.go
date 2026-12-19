@@ -15,7 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // cmdGet downloads a file or folder from a friend's share.

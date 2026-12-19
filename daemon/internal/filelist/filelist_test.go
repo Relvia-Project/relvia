@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/search"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/index"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/search"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 func change(dir, name string, size int64) store.RemoteChange {

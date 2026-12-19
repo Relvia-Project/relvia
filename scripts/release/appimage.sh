@@ -43,7 +43,7 @@ export PATH="$work/go/bin:$PATH"
 app="$work/AppDir"
 mkdir -p "$app/usr/bin"
 (cd "$root/daemon" && CGO_ENABLED=0 go build -trimpath -tags timetzdata \
-    -ldflags "-s -w -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Version=$VERSION -X git.drakia.xyz/Relvia/slop/daemon/internal/buildinfo.Packaging=appimage" \
+    -ldflags "-s -w -X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Version=$VERSION -X git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo.Packaging=appimage" \
     -o "$app/usr/bin/" ./cmd/relviad ./cmd/relvia)
 cmake -S "$root/gui" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_INSTALL_PREFIX=/usr -DRELVIA_BUILD_TESTS=OFF \

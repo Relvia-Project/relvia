@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/index"
 )
 
 // TestMarkOfTheWeb: a finished download carries the Mark of the Web, so

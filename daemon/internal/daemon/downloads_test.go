@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/transfer"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/index"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/transfer"
 )
 
 func randomBytes(n int, seed byte) []byte {

@@ -13,7 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 func formatBytes(n int64) string {

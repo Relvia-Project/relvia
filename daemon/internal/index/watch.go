@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 const (

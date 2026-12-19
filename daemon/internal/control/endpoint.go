@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
 )
 
 // DefaultEndpoint returns the local control endpoint for the given paths.

@@ -237,7 +237,7 @@ const file_friendcode_proto_rawDesc = "" +
 	"\n" +
 	"FriendCode\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignatureB,Z*git.drakia.xyz/Relvia/slop/daemon/proto;pbb\x06proto3"
+	"\tsignature\x18\x02 \x01(\fR\tsignatureB.Z,git.drakia.xyz/Relvia/relvia/daemon/proto;pbb\x06proto3"
 
 var (
 	file_friendcode_proto_rawDescOnce sync.Once

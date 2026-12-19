@@ -10,9 +10,9 @@ import (
 
 	"github.com/quic-go/quic-go"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/index"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 // sendCounter is a Peers that counts the messages sent to each friend.

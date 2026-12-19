@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 // settingSetupDone records that first-run setup was finished (or skipped),

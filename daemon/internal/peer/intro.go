@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 // Introductions (see peer.proto): A can't reach its friend C, so it asks

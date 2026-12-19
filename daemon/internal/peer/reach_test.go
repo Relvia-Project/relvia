@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/portmap"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/portmap"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 func ap(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }

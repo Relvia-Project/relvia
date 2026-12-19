@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
 // Share is a shared folder.

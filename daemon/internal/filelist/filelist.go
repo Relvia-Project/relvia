@@ -21,10 +21,10 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/zeebo/blake3"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/search"
-	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
-	"git.drakia.xyz/Relvia/slop/daemon/proto"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/search"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
+	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
 // Feature is announced in Hello by peers that serve file lists.

@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/secretfile"
 )
 
 // LoadOrCreate loads the certificate and key from certPath/keyPath, creating

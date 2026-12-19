@@ -4,7 +4,7 @@
 #   systemctl --user enable --now relviad
 [Unit]
 Description=Relvia daemon (friend-to-friend file sharing)
-Documentation=https://git.drakia.xyz/Relvia/slop/src/branch/main/docs/headless.md
+Documentation=https://git.drakia.xyz/Relvia/relvia/src/branch/main/docs/headless.md
 
 [Service]
 ExecStart=/usr/bin/relviad

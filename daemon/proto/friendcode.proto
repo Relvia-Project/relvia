@@ -4,7 +4,7 @@ syntax = "proto3";
 
 package relvia.v1;
 
-option go_package = "git.drakia.xyz/Relvia/slop/daemon/proto;pb";
+option go_package = "git.drakia.xyz/Relvia/relvia/daemon/proto;pb";
 
 // Address says how to reach a node: an IP literal or a DNS name, plus a UDP
 // port. Exactly one of ip and host is set.

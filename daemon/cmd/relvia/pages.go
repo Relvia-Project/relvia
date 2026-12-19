@@ -5,7 +5,7 @@ package main
 import (
 	"errors"
 
-	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 )
 
 // browseAll gets a whole folder listing, page by page.
