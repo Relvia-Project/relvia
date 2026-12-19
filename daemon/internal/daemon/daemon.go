@@ -71,6 +71,10 @@ type Options struct {
 	// listServe, if set, is called when a friend asks for our file list:
 	// before it's served (holding its slot), or once refused as busy.
 	listServe func(busy bool)
+	// listBatch, if set, is called before each batch of a friend's file
+	// list is stored (full: part of a snapshot); an error fails the
+	// transfer.
+	listBatch func(full bool) error
 }
 
 type daemon struct {
@@ -249,6 +253,12 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 			if opts.listServe != nil {
 				opts.listServe(busy)
 			}
+		},
+		OnBatch: func(_ identity.PeerID, full bool) error {
+			if opts.listBatch != nil {
+				return opts.listBatch(full)
+			}
+			return nil
 		},
 	})
 	onStop(fl.Stop)

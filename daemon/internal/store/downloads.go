@@ -225,10 +225,11 @@ func (s *Store) DeleteDownloads(ctx context.Context, ids []int64) error {
 }
 
 // RemoteHolders lists the friends whose file lists have a file with this
-// content.
+// content (in the generation in use: not a snapshot still arriving).
 func (s *Store) RemoteHolders(ctx context.Context, hash []byte, size int64) ([]identity.PeerID, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT DISTINCT peer_id FROM remote_files WHERE root_hash = ? AND size = ?`, hash, size)
+		`SELECT DISTINCT peer_id FROM remote_files f WHERE root_hash = ? AND size = ? AND gen = `+liveGen,
+		hash, size)
 	if err != nil {
 		return nil, err
 	}

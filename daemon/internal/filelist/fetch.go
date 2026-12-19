@@ -283,17 +283,30 @@ func (s *Service) fetch(l *list) error {
 		shares[int64(sh.Id)] = true
 		shareList = append(shareList, store.RemoteShare{ID: int64(sh.Id), Name: sh.Name})
 	}
+	// A full snapshot is staged (target) and replaces our copy only once
+	// it's complete, so Browse and Search keep the old one meanwhile, and
+	// keep it if the transfer fails.
+	target := l
 	if hdr.Full {
 		s.mu.Lock()
 		ok := s.alive(l)
+		var live int64
 		if ok {
-			s.clearLocked(l)
+			target, live = s.stageLocked(l), l.gen
 		}
 		s.mu.Unlock()
 		if !ok {
 			return errForgotten
 		}
-		if err := s.opts.Store.ClearRemoteList(ctx, p); err != nil {
+		defer func() {
+			s.mu.Lock()
+			if l.staged == target { // not swapped in
+				s.discardStagedLocked(l)
+			}
+			s.mu.Unlock()
+		}()
+		// What an earlier snapshot that never finished left behind.
+		if err := s.opts.Store.DropRemoteGens(ctx, p, live); err != nil {
 			return err
 		}
 	}
@@ -305,7 +318,7 @@ func (s *Service) fetch(l *list) error {
 		}
 		s.mu.Lock()
 		ok := s.alive(l)
-		too := ok && l.files+int64(len(batch)) > maxFiles
+		too := ok && target.files+int64(len(batch)) > maxFiles
 		s.mu.Unlock()
 		if !ok {
 			return errForgotten
@@ -313,12 +326,23 @@ func (s *Service) fetch(l *list) error {
 		if too {
 			return fmt.Errorf("list has more than %d files", maxFiles)
 		}
-		if err := s.opts.Store.ApplyRemoteChanges(ctx, p, batch); err != nil {
+		if s.opts.OnBatch != nil {
+			if err := s.opts.OnBatch(p, hdr.Full); err != nil {
+				return err
+			}
+		}
+		var err error
+		if target != l {
+			err = s.opts.Store.StageRemoteChanges(ctx, p, target.gen, batch)
+		} else {
+			err = s.opts.Store.ApplyRemoteChanges(ctx, p, batch)
+		}
+		if err != nil {
 			return err
 		}
 		s.mu.Lock()
 		if s.alive(l) {
-			s.applyLocked(l, batch)
+			s.applyLocked(target, batch)
 		}
 		s.mu.Unlock()
 		batch = batch[:0]
@@ -367,7 +391,7 @@ func (s *Service) fetch(l *list) error {
 			if err := flush(); err != nil {
 				return err
 			}
-			return s.finish(ctx, l, hdr, shareList)
+			return s.finish(ctx, l, target, hdr, shareList)
 		default:
 			return errors.New("unexpected message in file list")
 		}
@@ -380,10 +404,14 @@ func validFile(f *pb.FileEntry) bool {
 	return validName(f.Name) && len(f.RootHash) == index.HashSize && f.Size <= index.MaxFileSize
 }
 
-// finish records a completed transfer.
-func (s *Service) finish(ctx context.Context, l *list, hdr *pb.FileListHeader, shares []store.RemoteShare) error {
+// finish records a completed transfer into target: l itself for a delta,
+// or the staged snapshot, which then replaces l's files.
+func (s *Service) finish(ctx context.Context, l, target *list, hdr *pb.FileListHeader, shares []store.RemoteShare) error {
 	now := time.Now()
-	rl := store.RemoteList{Peer: l.peer, View: hdr.View, Revision: int64(hdr.Revision), SyncedAt: now}
+	s.mu.Lock()
+	gen := target.gen
+	s.mu.Unlock()
+	rl := store.RemoteList{Peer: l.peer, View: hdr.View, Revision: int64(hdr.Revision), SyncedAt: now, Gen: gen}
 	if err := s.opts.Store.FinishRemoteList(ctx, rl, shares); err != nil {
 		return err
 	}
@@ -393,6 +421,9 @@ func (s *Service) finish(ctx context.Context, l *list, hdr *pb.FileListHeader, s
 		// Forget ran meanwhile; make sure nothing of this transfer stays.
 		s.opts.Store.ClearRemoteList(ctx, l.peer)
 		return errForgotten
+	}
+	if target != l {
+		s.swapLocked(l)
 	}
 	s.dropSharesLocked(l, hdr.Shares)
 	l.view, l.rev, l.syncedAt = hdr.View, int64(hdr.Revision), now
@@ -404,5 +435,12 @@ func (s *Service) finish(ctx context.Context, l *list, hdr *pb.FileListHeader, s
 	}
 	s.log.Debug("file list synced", "peer", l.peer.Fingerprint(), "full", hdr.Full, "files", files,
 		"revision", hdr.Revision)
+	if target != l {
+		// The replaced generation's rows, in batches; Start finishes
+		// the job if this is cut short.
+		if err := s.opts.Store.DropRemoteGens(ctx, l.peer, gen); err != nil && ctx.Err() == nil {
+			s.log.Warn("delete replaced file list", "peer", l.peer.Fingerprint(), "err", err)
+		}
+	}
 	return nil
 }

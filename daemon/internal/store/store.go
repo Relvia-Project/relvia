@@ -181,6 +181,28 @@ var migrations = []string{
 
 	// 10: downloads fetched in order (for previewing media).
 	`ALTER TABLE downloads ADD COLUMN sequential INTEGER NOT NULL DEFAULT 0;`,
+
+	// 11: generations of a friend's list. A full snapshot is written as a
+	// new generation beside the one in use, which remote_lists.gen names,
+	// and replaces it in one step once complete. The primary key gains gen,
+	// so the table is rebuilt.
+	`CREATE TABLE remote_files_new (
+		peer_id   BLOB NOT NULL,
+		gen       INTEGER NOT NULL,
+		share_id  INTEGER NOT NULL,
+		dir       TEXT NOT NULL,
+		name      TEXT NOT NULL,
+		size      INTEGER NOT NULL,
+		mtime     INTEGER NOT NULL,
+		root_hash BLOB NOT NULL,
+		PRIMARY KEY (peer_id, gen, share_id, dir, name)
+	) WITHOUT ROWID;
+	INSERT INTO remote_files_new (peer_id, gen, share_id, dir, name, size, mtime, root_hash)
+		SELECT peer_id, 0, share_id, dir, name, size, mtime, root_hash FROM remote_files;
+	DROP TABLE remote_files;
+	ALTER TABLE remote_files_new RENAME TO remote_files;
+	CREATE INDEX remote_files_content ON remote_files (root_hash, size);
+	ALTER TABLE remote_lists ADD COLUMN gen INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

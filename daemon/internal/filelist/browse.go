@@ -175,17 +175,17 @@ func (s *Service) Search(q Query) (Results, error) {
 	if q.OnlineOnly {
 		online = s.opts.Peers.Online()
 	}
+	// Only each friend's owner in use: a snapshot being staged under the
+	// spare one isn't complete.
 	s.mu.Lock()
-	owners := slices.Clone(s.ownerIDs)
-	s.mu.Unlock()
-	if len(q.Friends) > 0 || q.OnlineOnly {
-		allowed := make([]bool, len(owners))
-		for i, p := range owners {
-			allowed[i] = (len(q.Friends) == 0 || slices.Contains(q.Friends, p)) &&
-				(!q.OnlineOnly || slices.Contains(online, p))
-		}
-		q.Allow = func(o uint32) bool { return int(o) < len(allowed) && allowed[o] }
+	allowed := make([]bool, len(s.ownerIDs))
+	for i, p := range s.ownerIDs {
+		allowed[i] = s.owners[p] == uint32(i) &&
+			(len(q.Friends) == 0 || slices.Contains(q.Friends, p)) &&
+			(!q.OnlineOnly || slices.Contains(online, p))
 	}
+	s.mu.Unlock()
+	q.Allow = func(o uint32) bool { return int(o) < len(allowed) && allowed[o] }
 	res, err := s.ix.Search(q.Query)
 	if err != nil {
 		return Results{}, err

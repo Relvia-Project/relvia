@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -151,5 +152,116 @@ func TestRemoteLists(t *testing.T) {
 	}
 	if all, _ := s.RemoteLists(ctx); len(all) != 0 {
 		t.Fatal("not cleared")
+	}
+}
+
+// A full snapshot is staged as a new generation: until it's finished,
+// readers see the old one, and the old one's rows go afterwards.
+func TestRemoteListGenerations(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	p := identity.PeerID{9}
+	f := func(name string, hash byte) RemoteChange {
+		return RemoteChange{RemoteFile: RemoteFile{ShareID: 1, Name: name, Size: 5, RootHash: []byte{hash}}}
+	}
+	names := func() []string {
+		var out []string
+		s.RemoteFiles(ctx, p, func(f RemoteFile) error { out = append(out, f.Name); return nil })
+		slices.Sort(out)
+		return out
+	}
+	holders := func(hash byte) int {
+		h, err := s.RemoteHolders(ctx, []byte{hash}, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(h)
+	}
+	shares := []RemoteShare{{ID: 1, Name: "Share"}}
+	if err := s.ApplyRemoteChanges(ctx, p, []RemoteChange{f("old", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRemoteList(ctx, RemoteList{Peer: p, View: []byte{1}, Revision: 3}, shares); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.StageRemoteChanges(ctx, p, 1, []RemoteChange{f("new", 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"old"}) || holders(1) != 1 || holders(2) != 0 {
+		t.Fatalf("while staging: %q, holders %d %d", got, holders(1), holders(2))
+	}
+	// A delta meanwhile goes to the generation in use.
+	if err := s.ApplyRemoteChanges(ctx, p, []RemoteChange{f("delta", 3)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"delta", "old"}) {
+		t.Fatalf("after delta: %q", got)
+	}
+
+	if err := s.FinishRemoteList(ctx, RemoteList{Peer: p, View: []byte{2}, Revision: 9, Gen: 1}, shares); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); !slices.Equal(got, []string{"new"}) || holders(1) != 0 || holders(2) != 1 {
+		t.Fatalf("after the switch: %q, holders %d %d", got, holders(1), holders(2))
+	}
+	if l, _ := s.RemoteList(ctx, p); l.Gen != 1 {
+		t.Fatalf("gen %d", l.Gen)
+	}
+
+	// Old rows go in batches; more than one batch here.
+	var many []RemoteChange
+	for i := range dropGensBatch + 5 {
+		many = append(many, f(fmt.Sprint("leftover", i), 4))
+	}
+	if err := s.StageRemoteChanges(ctx, p, 7, many); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StageRemoteChanges(ctx, p, 0, []RemoteChange{f("older", 5)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropRemoteGens(ctx, p, 1); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM remote_files`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("%d rows left, %v", rows, err)
+	}
+}
+
+// Migration 11 keeps the lists stored before it.
+func TestRemoteFilesMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relvia.db")
+	ctx := context.Background()
+	all := migrations
+	migrations = all[:10]
+	s, err := Open(ctx, path)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := identity.PeerID{3}
+	for _, q := range []string{
+		`INSERT INTO remote_lists (peer_id, view, revision, synced_at) VALUES (?, x'01', 5, 0)`,
+		`INSERT INTO remote_files (peer_id, share_id, dir, name, size, mtime, root_hash) VALUES (?, 1, 'd', 'f', 5, 0, x'aa')`,
+	} {
+		if _, err := s.db.ExecContext(ctx, q, p[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+
+	s, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got []RemoteFile
+	s.RemoteFiles(ctx, p, func(f RemoteFile) error { got = append(got, f); return nil })
+	if len(got) != 1 || got[0].Dir != "d" || got[0].Name != "f" {
+		t.Fatalf("files %+v", got)
+	}
+	if h, err := s.RemoteHolders(ctx, []byte{0xaa}, 5); err != nil || len(h) != 1 {
+		t.Fatalf("holders %v, %v", h, err)
 	}
 }

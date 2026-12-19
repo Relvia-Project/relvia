@@ -61,6 +61,10 @@ type Options struct {
 	// it's served (holding its slot meanwhile), or after the request was
 	// refused as busy. For tests.
 	OnServe func(peer identity.PeerID, busy bool)
+	// OnBatch, if set, is called before each batch of a friend's list is
+	// stored (full: part of a snapshot); an error fails the transfer. For
+	// tests.
+	OnBatch func(peer identity.PeerID, full bool) error
 }
 
 // Sync states of a friend's list.
@@ -90,6 +94,10 @@ type Service struct {
 	owners   map[identity.PeerID]uint32
 	ownerIDs []identity.PeerID
 	lists    map[identity.PeerID]*list
+	// spare is each friend's second search-index owner, for a full
+	// snapshot being staged; it trades places with owners when the
+	// snapshot is complete. ownerIDs maps both back to the friend.
+	spare map[identity.PeerID]uint32
 }
 
 // list is a friend's list in memory.
@@ -99,9 +107,13 @@ type list struct {
 	view     []byte
 	rev      int64
 	syncedAt time.Time
+	gen      int64 // the stored generation of the files (store.RemoteList)
 	shares   map[int64]*rshare
 	files    int64
 	bytes    int64
+	// staged is a full snapshot still arriving, under the spare owner: the
+	// files above stay in use until it's complete and swapped in.
+	staged *list
 
 	state   string
 	err     string
@@ -139,6 +151,7 @@ func New(ctx context.Context, opts Options) *Service {
 		serving: map[identity.PeerID]bool{},
 		notify:  make(chan struct{}, 1),
 		owners:  map[identity.PeerID]uint32{},
+		spare:   map[identity.PeerID]uint32{},
 		lists:   map[identity.PeerID]*list{},
 	}
 }
@@ -179,6 +192,11 @@ func (s *Service) Start() error {
 			}
 			continue
 		}
+		// Rows of a snapshot that never finished, or of a replaced one
+		// whose deletion was cut short.
+		if err := s.opts.Store.DropRemoteGens(ctx, rl.Peer, rl.Gen); err != nil {
+			return err
+		}
 		n, err := s.load(ctx, rl)
 		if err != nil {
 			return err
@@ -217,7 +235,7 @@ func (s *Service) load(ctx context.Context, rl store.RemoteList) (int, error) {
 	}
 	s.mu.Lock()
 	l := s.listLocked(rl.Peer)
-	l.view, l.rev, l.syncedAt = rl.View, rl.Revision, rl.SyncedAt
+	l.view, l.rev, l.syncedAt, l.gen = rl.View, rl.Revision, rl.SyncedAt, rl.Gen
 	if len(rl.View) > 0 {
 		l.state = StateSynced
 	}
@@ -429,8 +447,41 @@ func (s *Service) dropSharesLocked(l *list, shares []*pb.SharedFolder) {
 
 // clearLocked empties a list in memory.
 func (s *Service) clearLocked(l *list) {
+	s.discardStagedLocked(l)
 	s.dropSharesLocked(l, nil)
-	l.view, l.rev, l.files, l.bytes = nil, 0, 0, 0
+	l.view, l.rev, l.gen, l.files, l.bytes = nil, 0, 0, 0, 0
+}
+
+// stageLocked starts a full snapshot of l: an empty list under the
+// friend's spare owner, which searches skip, stored as the next
+// generation.
+func (s *Service) stageLocked(l *list) *list {
+	s.discardStagedLocked(l)
+	owner, ok := s.spare[l.peer]
+	if !ok {
+		owner = uint32(len(s.ownerIDs))
+		s.spare[l.peer] = owner
+		s.ownerIDs = append(s.ownerIDs, l.peer)
+	}
+	l.staged = &list{peer: l.peer, owner: owner, gen: l.gen + 1, shares: map[int64]*rshare{}}
+	return l.staged
+}
+
+// discardStagedLocked drops an unfinished snapshot from memory.
+func (s *Service) discardStagedLocked(l *list) {
+	if l.staged != nil {
+		s.dropSharesLocked(l.staged, nil)
+		l.staged = nil
+	}
+}
+
+// swapLocked replaces l's files with its completed snapshot.
+func (s *Service) swapLocked(l *list) {
+	st := l.staged
+	l.staged = nil
+	s.dropSharesLocked(l, nil)
+	s.owners[l.peer], s.spare[l.peer] = st.owner, l.owner
+	l.owner, l.gen, l.shares, l.files, l.bytes = st.owner, st.gen, st.shares, st.files, st.bytes
 }
 
 // Forget deletes a friend's list (they were removed or blocked).

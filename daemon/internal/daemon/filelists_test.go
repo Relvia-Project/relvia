@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
@@ -332,4 +334,76 @@ func TestFileListsBusy(t *testing.T) {
 			return len(top.Folders) == 1 && top.Folders[0].Name == "Albums"
 		})
 	}
+}
+
+// TestFileListSnapshotStaged: a full snapshot (here after a rename) replaces
+// Bob's copy of Alice's list only once it's complete. While it arrives, and
+// if it fails, Browse and Search show the copy he had.
+func TestFileListSnapshotStaged(t *testing.T) {
+	var cutting atomic.Bool
+	reached := make(chan struct{}, 1)
+	release := make(chan struct{})
+	bob, _ := startDaemonWith(t, t.TempDir(), "", func(o *Options) {
+		o.listBatch = func(full bool) error {
+			if !full || !cutting.Load() {
+				return nil
+			}
+			select {
+			case reached <- struct{}{}:
+			default:
+			}
+			<-release
+			return errors.New("cut off")
+		}
+	})
+	let := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(let) // before Bob stops
+	alice := startDaemon(t, "")
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"Alien.mkv": "alien", "Sci-Fi/Blade Runner.mkv": "blade runner"})
+	sh := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: dir, Name: "Films"})
+	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == 2 })
+	aID, _ := befriend(t, alice, bob)
+	eventually(t, "Bob has Alice's list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == 2
+	})
+	shows := func(name string) {
+		t.Helper()
+		top := browse(t, bob, aID.ID, 0, "")
+		if len(top.Folders) != 1 || top.Folders[0].Name != name || top.Folders[0].Files != 2 {
+			t.Fatalf("Bob's view of Alice's shares: %+v; want %q with 2 files", top.Folders, name)
+		}
+		if got := searchNames(t, bob, api.SearchParams{Text: "blade runner"}); !slices.Equal(got, []string{"Blade Runner.mkv"}) {
+			t.Fatalf("search: %q", got)
+		}
+	}
+	rename := func(name string) {
+		call[api.Share](t, alice, "shares.update", api.ShareUpdateParams{ID: sh.ID, Name: &name})
+	}
+	shows("Films")
+
+	cutting.Store(true)
+	rename("Movies")
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no snapshot")
+	}
+	shows("Films") // while the snapshot arrives
+	let()
+	eventually(t, "the transfer failed", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "error"
+	})
+	shows("Films") // after it failed
+
+	cutting.Store(false)
+	rename("Cinema")
+	eventually(t, "the new list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		top := browse(t, bob, aID.ID, 0, "")
+		return f.ListState == "synced" && len(top.Folders) == 1 && top.Folders[0].Name == "Cinema"
+	})
+	shows("Cinema")
 }

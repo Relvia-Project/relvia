@@ -784,6 +784,12 @@ Each phase ends with something runnable and tested.
     receiver applies them in batches of 5000 and records the revision at the end, so an
     interrupted snapshot is fetched in full again. Changes are announced on the control
     stream, at most every 2 s.
+  - **(added)** A full snapshot doesn't empty the copy it replaces. It is staged beside it:
+    in SQLite as a new generation of the friend's `remote_files` rows, in memory as a
+    second tree under a spare search-index owner that searches skip. When the end frame
+    checks out, the generation in `remote_lists` and the tree swap in one step, and the old
+    generation's rows are deleted in batches afterwards (or at the next start). Until then,
+    and if the transfer fails, Browse, Search and the download sources use the old copy.
   - Only current friends see shares or keep stored lists: a removed friend's list is
     deleted, also at startup. `shares.update` still accepts any valid ID in a share's friend
     list.

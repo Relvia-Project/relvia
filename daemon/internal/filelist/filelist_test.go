@@ -149,3 +149,52 @@ func TestValidation(t *testing.T) {
 		t.Errorf("cleanShareName empty %q", got)
 	}
 }
+
+// A staged snapshot is hidden from searches until swapped in, and goes
+// with the list if the friend is forgotten meanwhile.
+func TestStagedSnapshot(t *testing.T) {
+	s := New(context.Background(), Options{})
+	p := identity.PeerID{1}
+	found := func() []string {
+		res, err := s.Search(Query{Query: search.Query{Text: "film"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range res.Results {
+			out = append(out, r.Locations[0].Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	s.mu.Lock()
+	l := s.listLocked(p)
+	s.applyLocked(l, []store.RemoteChange{change("", "old film.mkv", 1)})
+	st := s.stageLocked(l)
+	s.applyLocked(st, []store.RemoteChange{change("", "new film.mkv", 2)})
+	s.mu.Unlock()
+	if got := found(); !slices.Equal(got, []string{"old film.mkv"}) {
+		t.Fatalf("while staging: %q", got)
+	}
+	s.mu.Lock()
+	s.swapLocked(l)
+	s.mu.Unlock()
+	if got := found(); !slices.Equal(got, []string{"new film.mkv"}) || l.files != 1 || s.ix.Len() != 1 {
+		t.Fatalf("after the swap: %q, %d files, %d docs", got, l.files, s.ix.Len())
+	}
+
+	// The owners traded places: the next snapshot reuses the old one.
+	s.mu.Lock()
+	st = s.stageLocked(l)
+	s.applyLocked(st, []store.RemoteChange{change("", "third film.mkv", 3)})
+	s.mu.Unlock()
+	if got := found(); !slices.Equal(got, []string{"new film.mkv"}) || len(s.ownerIDs) != 2 {
+		t.Fatalf("second snapshot: %q, %d owners", got, len(s.ownerIDs))
+	}
+	s.mu.Lock()
+	s.clearLocked(l) // Forget, minus the store
+	s.mu.Unlock()
+	if s.ix.Len() != 0 || l.staged != nil {
+		t.Fatalf("%d docs left", s.ix.Len())
+	}
+}
