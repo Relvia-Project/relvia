@@ -164,6 +164,9 @@ void FriendsService::onNotification(const QString &method, const QJsonValue &par
     } else if (method == "identity.changed"_L1) {
         m_identity = Identity::fromJson(params.toObject());
         Q_EMIT identityChanged();
+    } else if (DaemonClient::eventsDropped(method, params, {"friend"_L1, "identity"_L1})) {
+        refresh();
+        Q_EMIT blockedChanged();
     }
 }
 

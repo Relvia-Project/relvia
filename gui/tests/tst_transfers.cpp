@@ -15,6 +15,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -231,6 +234,7 @@ private Q_SLOTS:
         for (int i = 1; i <= 7; ++i)
             list.append(download(i, 0, u"f%1"_s.arg(i), u"queued"_s, 10, 0, i));
         qint64 revision = 1;
+        qint64 seq = 10; // of the last download.state event
         // Called before answering the page at offset: may send events, or
         // change the list.
         std::function<void(qint64 offset)> beforePage;
@@ -238,7 +242,7 @@ private Q_SLOTS:
             const qint64 offset = p.toObject().value("offset").toInteger();
             if (beforePage)
                 beforePage(offset);
-            // Pages of 3; the last page is current to a later event.
+            // Pages of 3, each current to the events sent before it.
             QJsonArray page;
             for (qint64 i = offset; i < std::min<qint64>(offset + 3, list.size()); ++i)
                 page.append(list.at(i));
@@ -246,21 +250,22 @@ private Q_SLOTS:
                                {"groups", QJsonArray()},
                                {"total", list.size()},
                                {"revision", revision},
-                               {"seq", offset >= 6 ? 12 : 10}};
+                               {"seq", seq}};
         });
         QVERIFY(d.listen());
-        auto state = [&](qint64 id, const QString &st, qint64 seq) {
+        auto state = [&](qint64 id, const QString &st) {
             QJsonObject o = download(id, 0, u"f%1"_s.arg(id), st, 10, 0, id);
-            o.insert("seq", seq);
+            o.insert("seq", ++seq);
             d.notifyAll("download.state", o);
         };
         beforePage = [&](qint64 offset) {
-            if (offset != 3)
-                return;
-            state(2, u"active"_s, 11);    // newer than its page (seq 10): applies
-            state(5, u"failed"_s, 9);     // older than its page, which comes now
-            state(7, u"paused"_s, 11);    // older than the last page (seq 12)
-            list[6] = download(7, 0, u"f7"_s, u"completed"_s, 10, 10, 7);
+            if (offset == 3) {
+                state(2, u"active"_s); // newer than its page (seq 10): applies
+                state(5, u"failed"_s); // not newer than its page (seq 12), which comes now
+            } else if (offset == 6) {
+                state(7, u"paused"_s); // not newer than the last page (seq 13)
+                list[6] = download(7, 0, u"f7"_s, u"completed"_s, 10, 10, 7);
+            }
         };
 
         DaemonClient c;
@@ -294,6 +299,70 @@ private Q_SLOTS:
         QCOMPARE(s.downloads().last().id, 7);
         // Two pages, then the restart's two (six downloads now).
         QCOMPARE(d.callCount(u"downloads.list"_s) - calls, 2 + 2);
+    }
+
+    // Lost events reload the list: a gap in the seqs of download.state, a
+    // page newer than the last event, or daemon.eventsDropped.
+    void lostEvents()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        d.on("uploads.list", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        QJsonArray list;
+        for (int i = 1; i <= 3; ++i)
+            list.append(download(i, 0, u"f%1"_s.arg(i), u"queued"_s, 10, 0, i));
+        qint64 seq = 10;
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list}, {"groups", QJsonArray()}, {"total", list.size()},
+                               {"revision", 1},     {"seq", seq}};
+        });
+        QVERIFY(d.listen());
+        // Changes a download in the daemon; its event arrives if sent.
+        auto change = [&](qint64 id, const QString &st, bool sent) {
+            QJsonObject o = download(id, 0, u"f%1"_s.arg(id), st, 10, 0, id);
+            list[id - 1] = o;
+            o.insert("seq", ++seq);
+            if (sent)
+                d.notifyAll("download.state", o);
+        };
+        const auto lists = [&] { return d.callCount(u"downloads.list"_s); };
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+        QCOMPARE(lists(), 1);
+
+        // In order: applied as they come. Then a gap: load again.
+        change(1, u"active"_s, true);
+        change(2, u"paused"_s, false);
+        change(3, u"paused"_s, true);
+        QTRY_COMPARE(s.download(2)->state, u"paused"_s);
+        QCOMPARE(s.download(1)->state, u"active"_s);
+        QCOMPARE(s.download(3)->state, u"paused"_s);
+        QCOMPARE(lists(), 2);
+
+        // A page newer than the last event: once more.
+        change(1, u"paused"_s, false);
+        d.notifyAll("download.listChanged", QJsonObject());
+        QTRY_COMPARE(lists(), 4);
+        QTRY_COMPARE(s.download(1)->state, u"paused"_s);
+
+        // Events dropped on other topics don't matter here.
+        d.notifyAll("daemon.eventsDropped", QJsonObject{{"topics", QJsonArray{"friend"}}});
+        change(3, u"queued"_s, true);
+        QTRY_COMPARE(s.download(3)->state, u"queued"_s);
+        QCOMPARE(lists(), 4);
+
+        // Dropped download events: everything loads again.
+        const int uploads = d.callCount(u"uploads.list"_s);
+        change(2, u"queued"_s, false);
+        d.notifyAll("daemon.eventsDropped", QJsonObject{{"topics", QJsonArray{"download", "friend"}}});
+        QTRY_COMPARE(s.download(2)->state, u"queued"_s);
+        QTRY_VERIFY(d.callCount(u"uploads.list"_s) > uploads);
     }
 
     // Bob downloads Alice's files through the GUI's service: a file, a
@@ -483,6 +552,105 @@ private Q_SLOTS:
         QCOMPARE(run([&](auto done) { bobT.cancel({added->id}, {}, false, nullptr, done); }), QString());
         QVERIFY(wait(bobT, [&] { return bobT.downloads().isEmpty(); }));
         QVERIFY(!run([&](auto done) { bobT.pause({added->id}, {}, nullptr, done); }).isEmpty());
+    }
+
+    // A 2,000-file folder paused, resumed and switched to in-order through
+    // the GUI's service: every download's state follows, however many
+    // events that takes.
+    void bigFolder()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        const auto aId = alice.call(u"identity.get"_s);
+        const auto bId = bob.call(u"identity.get"_s);
+        QVERIFY(aId && bId);
+        const QString aliceId = aId->toObject().value("id"_L1).toString();
+        QVERIFY(alice.call(u"friends.add"_s, QJsonObject{{u"code"_s, bId->toObject().value("friendCode"_L1)}}));
+        QVERIFY(bob.call(u"friends.add"_s, QJsonObject{{u"code"_s, aId->toObject().value("friendCode"_L1)}}));
+
+        constexpr int Files = 2000;
+        QTemporaryDir music;
+        for (int i = 0; i < Files; ++i)
+            writeFile(music.filePath(u"Album/%1.txt"_s.arg(i, 4, 10, QChar(u'0'))), QByteArray::number(i));
+        QVERIFY(alice.call(u"shares.add"_s, QJsonObject{{u"path"_s, QDir::toNativeSeparators(music.path())},
+                                                        {u"name"_s, u"Music"_s}}));
+        const auto friendOfBob = [&]() -> QJsonObject {
+            const auto l = bob.call(u"friends.list"_s);
+            for (const QJsonValue &f : l ? l->toArray() : QJsonArray()) {
+                if (f.toObject().value("id"_L1).toString() == aliceId)
+                    return f.toObject();
+            }
+            return {};
+        };
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                const QJsonObject f = friendOfBob();
+                return f.value("listState"_L1).toString() == u"synced"_s
+                       && f.value("sharedFiles"_L1).toInteger() == Files;
+            },
+            60000));
+        const auto top = bob.call(u"browse.list"_s, QJsonObject{{u"friend"_s, aliceId}});
+        QVERIFY(top);
+        const qint64 shareId =
+            top->toObject().value("folders"_L1).toArray().first().toObject().value("shareId"_L1).toInteger();
+
+        // Alice goes offline, so the downloads wait.
+        alice.local->setDaemonExecutable({}); // no relaunch
+        QVERIFY(alice.call(u"daemon.shutdown"_s));
+        QVERIFY(QTest::qWaitFor([&] { return friendOfBob().value("state"_L1).toString() == u"offline"_s; },
+                                20000));
+
+        TransfersService bobT(bob.local.get());
+        QVERIFY(wait(bobT, [&] { return bobT.isLoaded() && bobT.hasSettings(); }));
+        QTemporaryDir dl;
+        QCOMPARE(run([&](auto done) {
+                     bobT.setSettings({.dir = QDir::toNativeSeparators(dl.path()), .shareDownloads = false},
+                                      nullptr, done);
+                 }),
+                 QString());
+        std::optional<DownloadFolderAdded> folder;
+        QCOMPARE(run([&](auto done) {
+                     bobT.addFolder(aliceId, shareId, u"Album"_s, {}, nullptr,
+                                    [&, done](const DownloadFolderAdded *r, const RpcError *e) {
+                                        if (r)
+                                            folder = *r;
+                                        done(e);
+                                    });
+                 }),
+                 QString());
+        QVERIFY(folder);
+        QCOMPARE(folder->files, Files);
+        const auto all = [&](auto pred) {
+            return bobT.downloads().size() == Files && std::ranges::all_of(bobT.downloads(), pred);
+        };
+        QVERIFY(wait(bobT, [&] { return all([](const Download &d) { return d.isQueued(); }); }));
+
+        // The GUI thread is busy for a moment (a big repaint, say) just as
+        // the events come, so they pile up on the daemon's side. (On
+        // Windows the pipe is read on another thread meanwhile.)
+        bool busy = false;
+        QObject scope; // goes before busy does
+        connect(bob.local->rpc(), &JsonRpcConnection::notificationReceived, &scope,
+                [&busy](const QString &method, const QJsonValue &) {
+                    if (busy && method != "download.progress"_L1) {
+                        busy = false;
+                        QThread::msleep(2000);
+                    }
+                });
+
+        const QList<qint64> group{folder->group.id};
+        busy = true;
+        QCOMPARE(run([&](auto done) { bobT.pause({}, group, nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return all([](const Download &d) { return d.isPaused(); }); }));
+        busy = true;
+        QCOMPARE(run([&](auto done) { bobT.resume({}, group, nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return all([](const Download &d) { return d.isQueued(); }); }));
+        busy = true;
+        QCOMPARE(run([&](auto done) { bobT.setSequential({}, group, true, nullptr, done); }), QString());
+        QVERIFY(wait(bobT, [&] { return all([](const Download &d) { return d.sequential; }); }));
     }
 };
 

@@ -81,6 +81,8 @@ void SharesService::onNotification(const QString &method, const QJsonValue &para
         Q_EMIT indexStatusChanged();
     } else if (method == "share.listChanged"_L1) {
         refreshShares();
+    } else if (DaemonClient::eventsDropped(method, params, {"share"_L1, "index"_L1})) {
+        refresh();
     }
 }
 

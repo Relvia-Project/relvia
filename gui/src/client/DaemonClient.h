@@ -6,8 +6,11 @@
 #include "client/JsonRpcConnection.h"
 
 #include <QElapsedTimer>
+#include <QJsonValue>
 #include <QObject>
 #include <QTimer>
+
+#include <initializer_list>
 
 // Manages the connection to one daemon (a connection profile): connects,
 // authenticates remote sessions, optionally starts a local daemon,
@@ -72,6 +75,12 @@ public:
     // Finds relviad: `hint` if it exists, else $RELVIA_DAEMON, else next to
     // the GUI executable, else on PATH. Returns an empty string if not found.
     static QString findDaemonExecutable(const QString &hint = {});
+
+    // Whether a notification is daemon.eventsDropped naming one of topics:
+    // the daemon had to drop events on them (its queue for us was full),
+    // so reload what they describe.
+    static bool eventsDropped(const QString &method, const QJsonValue &params,
+                              std::initializer_list<QLatin1StringView> topics);
 
 Q_SIGNALS:
     void stateChanged(DaemonClient::State state);

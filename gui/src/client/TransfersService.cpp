@@ -86,6 +86,7 @@ void TransfersService::onClientState()
         m_groups.clear();
         m_load.reset();
         m_pendingStates.clear();
+        m_lastSeq = -1;
         m_uploads.clear();
         m_settings = {};
         m_downloadRate = m_uploadRate = 0;
@@ -155,6 +156,16 @@ void TransfersService::fetchPage(quint64 gen, quint64 request)
             }
             m_load->revision = revision;
             const qint64 seq = o.value("seq"_L1).toInteger();
+            // Every event up to the page's seq comes before the page: if
+            // one didn't, it was dropped, and pages already in may miss it.
+            if (o.contains("seq"_L1)) {
+                const bool lost = m_lastSeq >= 0 && seq > m_lastSeq;
+                m_lastSeq = std::max(m_lastSeq, seq);
+                if (lost) {
+                    refreshDownloads();
+                    return;
+                }
+            }
             const QJsonArray page = o.value("downloads"_L1).toArray();
             for (const QJsonValue &d : page) {
                 m_load->downloads.append(Download::fromJson(d.toObject()));
@@ -195,7 +206,14 @@ void TransfersService::finishLoad()
     m_downloads = std::move(load.downloads);
     m_groups = std::move(load.groups);
     reindex();
+    // The rate too, in case the last download.progress went missing.
+    m_downloadRate = 0;
+    for (const Download &d : std::as_const(m_downloads)) {
+        if (d.isActive())
+            m_downloadRate += d.bytesPerSec;
+    }
     Q_EMIT downloadsReset();
+    Q_EMIT ratesChanged();
     if (!m_loaded) {
         m_loaded = true;
         Q_EMIT loadedChanged();
@@ -257,6 +275,13 @@ void TransfersService::onNotification(const QString &method, const QJsonValue &p
     } else if (method == "download.state"_L1) {
         const QJsonObject o = params.toObject();
         const Download d = Download::fromJson(o);
+        if (m_lastSeq >= 0 && o.contains("seq"_L1)) {
+            const qint64 seq = o.value("seq"_L1).toInteger();
+            const bool lost = seq != m_lastSeq + 1;
+            m_lastSeq = seq;
+            if (lost)
+                refreshDownloads(); // and apply this one meanwhile
+        }
         if (m_load)
             m_pendingStates.append({o.value("seq"_L1).toInteger(), d});
         const int row = indexOf(d.id);
@@ -281,6 +306,8 @@ void TransfersService::onNotification(const QString &method, const QJsonValue &p
         Q_EMIT settingsChanged();
     } else if (method == "upload.progress"_L1) {
         setUploads(params.toObject());
+    } else if (DaemonClient::eventsDropped(method, params, {"download"_L1, "upload"_L1})) {
+        refresh();
     }
 }
 

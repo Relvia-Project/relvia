@@ -125,6 +125,10 @@ private:
     // download.state events received while loading, with their seq: those
     // newer than a download's page apply on top of it.
     QList<std::pair<qint64, Download>> m_pendingStates;
+    // The seq of the last download.state event, or of the last page if
+    // that's newer; -1 before the first page. The daemon numbers the
+    // events one by one, so a gap means it dropped some: then reload.
+    qint64 m_lastSeq = -1;
 
     QHash<qint64, int> m_rows;
     QHash<QString, qint64> m_unfinished; // "hash:size" -> id

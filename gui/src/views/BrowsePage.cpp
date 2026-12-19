@@ -665,7 +665,7 @@ void BrowsePage::downloadSelected(bool chooseFolder)
 
 void BrowsePage::onListChanged(const QString &friendId)
 {
-    if (friendId != m_friendId)
+    if (m_friendId.isEmpty() || (!friendId.isEmpty() && friendId != m_friendId))
         return;
     updateStatus();
     // Expanded folders reload when next expanded; the open one reloads now.

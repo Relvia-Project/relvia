@@ -6,9 +6,12 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
 #include <QStandardPaths>
+
+#include <algorithm>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -263,6 +266,19 @@ void DaemonClient::setState(State s)
         return;
     m_state = s;
     Q_EMIT stateChanged(s);
+}
+
+bool DaemonClient::eventsDropped(const QString &method, const QJsonValue &params,
+                                 std::initializer_list<QLatin1StringView> topics)
+{
+    if (method != "daemon.eventsDropped"_L1)
+        return false;
+    const QJsonArray dropped = params.toObject().value("topics"_L1).toArray();
+    for (const QJsonValue &t : dropped) {
+        if (std::ranges::find(topics, t.toString()) != topics.end())
+            return true;
+    }
+    return false;
 }
 
 QString DaemonClient::findDaemonExecutable(const QString &hint)

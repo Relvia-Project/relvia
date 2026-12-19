@@ -163,8 +163,9 @@ RemoteControlPage::RemoteControlPage(DaemonClient *client, QWidget *parent)
 
     connect(m_client, &DaemonClient::stateChanged, this, &RemoteControlPage::onClientState);
     connect(m_client->rpc(), &JsonRpcConnection::notificationReceived, this,
-            [this](const QString &method, const QJsonValue &) {
-                if (method.startsWith("remote."_L1))
+            [this](const QString &method, const QJsonValue &params) {
+                if (method.startsWith("remote."_L1)
+                    || DaemonClient::eventsDropped(method, params, {"remote"_L1}))
                     refresh();
             });
     onClientState();

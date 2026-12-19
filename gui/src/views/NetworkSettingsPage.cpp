@@ -228,7 +228,8 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
             [this](const QString &method, const QJsonValue &params) {
                 if (method == "net.reachability"_L1)
                     applyStatus(params.toObject());
-                else if (method == "net.settingsChanged"_L1)
+                else if (method == "net.settingsChanged"_L1
+                         || DaemonClient::eventsDropped(method, params, {"net"_L1}))
                     refresh();
             });
     onClientState();

@@ -169,7 +169,8 @@ public:
                 std::function<void(const RpcError &)> onError = {});
 
 Q_SIGNALS:
-    // A friend's list changed (or its sync state did).
+    // A friend's list changed (or its sync state did). An empty friendId:
+    // any friend's may have (events were lost).
     void listChanged(const QString &friendId);
     void connectedChanged(bool connected);
 

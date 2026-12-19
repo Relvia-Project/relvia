@@ -167,8 +167,12 @@ FileListService::FileListService(DaemonClient *client, QObject *parent)
     connect(client, &DaemonClient::stateChanged, this, &FileListService::onClientState);
     connect(client->rpc(), &JsonRpcConnection::notificationReceived, this,
             [this](const QString &method, const QJsonValue &params) {
-                if (m_connected && method == "filelist.changed"_L1)
+                if (!m_connected)
+                    return;
+                if (method == "filelist.changed"_L1)
                     Q_EMIT listChanged(params.toObject().value("friend"_L1).toString());
+                else if (DaemonClient::eventsDropped(method, params, {"filelist"_L1}))
+                    Q_EMIT listChanged({}); // any of them
             });
     onClientState();
 }
@@ -221,7 +225,7 @@ void FileListService::browse(const QString &friendId, qint64 shareId, const QStr
     // together, so start over. Tied to context, so it goes with it.
     load->watch = connect(this, &FileListService::listChanged, context ? context : this,
                           [load](const QString &id) {
-                              if (id == load->friendId)
+                              if (id.isEmpty() || id == load->friendId)
                                   load->changed = true;
                           });
     browsePage(load);
