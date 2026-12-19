@@ -23,9 +23,10 @@ Push-Location "$root\daemon"
 Invoke-Checked { go version }
 Invoke-Checked { go vet ./... }
 # The race detector needs cgo, built with Qt's MinGW (on PATH above).
-# -short skips the big-corpus tests (TestBigLists, TestSearchSpeed): they test
-# nothing Windows-specific, the Linux job runs them, and creating tens of
-# thousands of files is far too slow on a Windows runner.
+# -short skips the big-corpus tests (TestBigLists, TestSearchSpeed) and makes
+# TestSwarmSpeed log its rate instead of failing on it: they test nothing
+# Windows-specific, the Linux job runs them in full, and Windows runners are
+# far too slow at creating files and at -race QUIC throughput.
 $env:CGO_ENABLED = '1'
 Invoke-Checked { go test -race -short -count=1 ./... }
 $env:CGO_ENABLED = '0'

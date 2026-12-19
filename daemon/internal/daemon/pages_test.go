@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
@@ -40,9 +41,12 @@ func TestBigLists(t *testing.T) {
 		}
 	}
 	sh := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: dir, Name: "Big"})
-	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == int64(n+1) })
+	// The test is about paging, not speed: indexing and sending this many
+	// files takes CI runners well over eventually's 15 s.
+	const slow = 2 * time.Minute
+	eventuallyWithin(t, slow, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == int64(n+1) })
 	aID, _ := befriend(t, alice, bob)
-	eventually(t, "Bob has Alice's list", func() bool {
+	eventuallyWithin(t, slow, "Bob has Alice's list", func() bool {
 		f, _ := friendState(t, bob, aID.ID)
 		return f.ListState == "synced" && f.SharedFiles == int64(n+1)
 	})

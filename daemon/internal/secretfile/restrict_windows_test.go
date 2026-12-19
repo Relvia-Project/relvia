@@ -30,7 +30,14 @@ func TestRestrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "D:PAI(A;;FA;;;" + u.User.Sid.String() + ")(A;;FA;;;SY)"
+	// Round-trip through a security descriptor: Windows writes some SIDs as
+	// aliases (the built-in Administrator, which CI runners use, is "LA"),
+	// and so does daclOf.
+	sd, err := windows.SecurityDescriptorFromString("D:PAI(A;;FA;;;" + u.User.Sid.String() + ")(A;;FA;;;SY)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sd.String()
 	dir := t.TempDir()
 
 	written := filepath.Join(dir, "key.pem")
