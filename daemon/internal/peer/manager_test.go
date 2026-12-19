@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -372,4 +373,45 @@ func TestAdvertisedAddresses(t *testing.T) {
 	if got := dialTargets("", "1.2.3.4:5", []string{"1.2.3.4:5", "x.example:5", "junk"}); len(got) != 2 {
 		t.Fatalf("dialTargets: %v", got)
 	}
+}
+
+func TestHelloVersion(t *testing.T) {
+	a := newNodeWith(t, "Alice", false, func(o *Options) { o.Version = "1.2.3" })
+	b := newNodeWith(t, "Bob", false, func(o *Options) { o.Version = "2.0.0\n\x1b[31mrc1" })
+	a.add(b)
+	b.add(a)
+	waitFor(t, "both online", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+	if got := b.state(a).Version; got != "1.2.3" {
+		t.Errorf("Bob sees version %q", got)
+	}
+	if got := a.state(b).Version; got != "2.0.0[31mrc1" {
+		t.Errorf("Alice sees version %q", got)
+	}
+	b.stop()
+	waitFor(t, "offline", 10*time.Second, func() bool { return a.state(b).State != Online })
+	if got := a.state(b).Version; got != "" {
+		t.Errorf("version %q while offline", got)
+	}
+}
+
+// TestNewerProtocolRefused checks that a friend speaking a newer protocol
+// is refused, and that both sides say why.
+func TestNewerProtocolRefused(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	b := newNodeWith(t, "Bob", false, func(o *Options) { o.protocolVersion = ProtocolVersion + 1 })
+	a.add(b)
+	b.add(a)
+	waitFor(t, "Alice's error", 10*time.Second, func() bool {
+		st := a.state(b)
+		return st.State != Online && strings.Contains(st.LastError, "newer Relvia")
+	})
+	if st := a.state(b); st.Unreachable != "" {
+		t.Errorf("Alice explains reachability: %q", st.Unreachable)
+	}
+	waitFor(t, "Bob's error", 10*time.Second, func() bool {
+		st := b.state(a)
+		return st.State != Online && st.LastError == errOlderPeer.Error()
+	})
 }

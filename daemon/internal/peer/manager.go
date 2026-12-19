@@ -62,6 +62,7 @@ const (
 	codeNotFriends      quic.ApplicationErrorCode = 3
 	codeProtocol        quic.ApplicationErrorCode = 4
 	codeShutdown        quic.ApplicationErrorCode = 5
+	codeIncompatible    quic.ApplicationErrorCode = 6 // their protocol version is newer than ours
 )
 
 // streamRefused resets a stream nobody handles.
@@ -71,6 +72,7 @@ var (
 	errDuplicate       = errors.New("duplicate connection")
 	errRequestRecorded = errors.New("waiting for them to accept your friend request")
 	errNotFriends      = errors.New("not friends")
+	errOlderPeer       = errors.New("they run an older Relvia that can't talk to this one; they need to update")
 	errNoAddresses     = errors.New("no known address")
 
 	// ErrSelf is returned when adding our own code.
@@ -126,6 +128,8 @@ type Options struct {
 	OnEvent func(Event)
 	// Features are added to Hello, telling friends what we support.
 	Features []string
+	// Version is our software version, sent in Hello for display.
+	Version string
 	// OnMessage receives control-stream messages the manager doesn't
 	// handle itself. It runs on the session's reader and must not block.
 	OnMessage func(peer identity.PeerID, env *pb.Envelope)
@@ -163,6 +167,8 @@ type Options struct {
 	localAddrs func() []netip.Addr
 	// canDial, in tests, refuses direct dials to some addresses.
 	canDial func(netip.AddrPort) bool
+	// protocolVersion, in tests, replaces ProtocolVersion in our Hello.
+	protocolVersion uint32
 }
 
 // FriendStatus is a friend with their live connection state.
@@ -181,6 +187,9 @@ type FriendStatus struct {
 	// added us yet: it was recorded as a friend request.
 	RequestSent bool
 	LastError   string
+	// Version is their software version, while connected ("" if they
+	// don't send it).
+	Version string
 	// Their reachability, as they last told us.
 	Reach     Class
 	ReachPort PortState
@@ -195,8 +204,11 @@ type friend struct {
 	dialing     bool
 	requestSent bool
 	lastErr     string
-	wake        chan struct{}
-	stop        context.CancelFunc
+	// incompatible: lastErr is that they speak a newer protocol, so they
+	// were reached and there's no reachability to explain.
+	incompatible bool
+	wake         chan struct{}
+	stop         context.CancelFunc
 
 	// LAN discovery: where a beacon from them came from.
 	lanAddr netip.AddrPort
@@ -752,6 +764,7 @@ func (m *Manager) statusLocked(f *friend) FriendStatus {
 		st.ConnectedAt = f.sess.connectedAt
 		st.RTT = f.sess.RTT()
 		st.Via, st.IntroducedBy = f.sess.via, f.sess.introducedBy
+		st.Version = f.sess.version
 		if f.sess.relayed() {
 			st.Address, st.RelayedBy = "", f.sess.relayedBy
 		}
@@ -759,7 +772,7 @@ func (m *Manager) statusLocked(f *friend) FriendStatus {
 	case f.dialing:
 		st.State = Connecting
 	}
-	if f.sess == nil && f.lastErr != "" && !f.requestSent {
+	if f.sess == nil && f.lastErr != "" && !f.requestSent && !f.incompatible {
 		noAddrs := len(f.rec.Addresses) == 0 && !f.lanAddr.IsValid()
 		st.Unreachable = unreachableReason(m.reach, st.Reach, st.ReachPort, noAddrs, f.introTried, f.introFound)
 		if st.Unreachable != "" {
@@ -1138,6 +1151,10 @@ func (m *Manager) hello(conn *quic.Conn) *pb.Envelope {
 		DisplayName:     m.Name(),
 		Addresses:       identity.AddressesToProto(m.Addresses()),
 		Features:        m.features,
+		ClientVersion:   m.opts.Version,
+	}
+	if m.opts.protocolVersion != 0 {
+		h.ProtocolVersion = m.opts.protocolVersion
 	}
 	if _, relayed := conn.RemoteAddr().(relayAddr); !relayed {
 		if a, err := identity.ParseAddress(addrString(conn.RemoteAddr())); err == nil {
@@ -1166,6 +1183,25 @@ func readHello(st *quic.Stream) (*pb.Hello, error) {
 	return h, nil
 }
 
+// newerProtocolError is a Hello from a peer speaking a newer protocol than
+// ours. Versions only go up for changes old peers can't follow (new
+// features are announced in Hello.features instead), so there's no talking
+// to them.
+type newerProtocolError struct{ theirs uint32 }
+
+func (e *newerProtocolError) Error() string {
+	return fmt.Sprintf("they run a newer Relvia (protocol version %d; this one speaks %d); update Relvia to connect",
+		e.theirs, ProtocolVersion)
+}
+
+// checkProtocol refuses a Hello whose protocol version is newer than ours.
+func checkProtocol(h *pb.Hello) error {
+	if h.ProtocolVersion > ProtocolVersion {
+		return &newerProtocolError{h.ProtocolVersion}
+	}
+	return nil
+}
+
 // closeReason maps a remote CONNECTION_CLOSE to one of our errors.
 func closeReason(err error) error {
 	var ae *quic.ApplicationError
@@ -1177,6 +1213,8 @@ func closeReason(err error) error {
 			return errRequestRecorded
 		case codeNotFriends:
 			return errNotFriends
+		case codeIncompatible:
+			return errOlderPeer
 		}
 	}
 	var te *quic.TransportError
@@ -1241,6 +1279,13 @@ func (m *Manager) handleIncomingConn(conn *quic.Conn, link *relayLink) {
 	h := env.GetHello()
 	if h == nil {
 		conn.CloseWithError(codeProtocol, "expected Hello")
+		return
+	}
+	if err := checkProtocol(h); err != nil {
+		conn.CloseWithError(codeIncompatible, "")
+		if isFriend {
+			m.refused(id, err)
+		}
 		return
 	}
 	if !isFriend {
@@ -1314,6 +1359,7 @@ func preferNew(newS, oldS *session) bool {
 func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream, h *pb.Hello, outgoing bool, via string, link *relayLink) (*session, error) {
 	s := newSession(m, id, conn, st, outgoing, h.Features)
 	s.via = via
+	s.version = identity.CleanName(h.ClientVersion) // as untrusted as a name
 	if link != nil {
 		s.relayedBy = link.by
 	}
@@ -1347,7 +1393,7 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 		return nil, errDuplicate
 	}
 	f.sess = s
-	f.requestSent, f.lastErr = false, ""
+	f.requestSent, f.lastErr, f.incompatible = false, "", false
 	if link == nil && (!outgoing || via == "introduced") && f.introBy != (identity.PeerID{}) && time.Since(f.introByAt) < 2*dialTimeout {
 		s.via, s.introducedBy = "introduced", f.introBy
 	}
@@ -1574,6 +1620,21 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 	}
 }
 
+// refused records that we turned down a friend's connection, for their
+// status.
+func (m *Manager) refused(id identity.PeerID, err error) {
+	m.mu.Lock()
+	f, ok := m.friends[id]
+	changed := ok && f.sess == nil && (f.lastErr != err.Error() || !f.incompatible)
+	if changed {
+		f.requestSent, f.lastErr, f.incompatible = false, err.Error(), true
+	}
+	m.mu.Unlock()
+	if changed {
+		m.emit(Event{Kind: FriendChanged, ID: id})
+	}
+}
+
 func (m *Manager) setDialing(f *friend, dialing bool, err error) {
 	m.mu.Lock()
 	if m.friends[f.rec.ID] != f {
@@ -1588,9 +1649,11 @@ func (m *Manager) setDialing(f *friend, dialing bool, err error) {
 		if err != nil && !errors.Is(err, errDuplicate) && !req {
 			msg = err.Error()
 		}
-		changed = changed || f.requestSent != req || f.lastErr != msg
+		var np *newerProtocolError
+		incompatible := errors.As(err, &np)
+		changed = changed || f.requestSent != req || f.lastErr != msg || f.incompatible != incompatible
 		if f.sess == nil {
-			f.requestSent, f.lastErr = req, msg
+			f.requestSent, f.lastErr, f.incompatible = req, msg, incompatible
 		}
 	}
 	id := f.rec.ID
@@ -1710,6 +1773,10 @@ func (m *Manager) handshake(ctx context.Context, id identity.PeerID, conn *quic.
 	if err != nil {
 		conn.CloseWithError(codeProtocol, "")
 		return closeReason(err)
+	}
+	if err := checkProtocol(h); err != nil {
+		conn.CloseWithError(codeIncompatible, "")
+		return err
 	}
 	_, err = m.register(id, conn, st, h, true, via, link)
 	return err

@@ -39,6 +39,7 @@ type session struct {
 	ctrl        *quic.Stream // the control stream
 	outgoing    bool         // we dialed it
 	features    []string     // from their Hello
+	version     string       // their software version, from their Hello
 	connectedAt time.Time
 	remoteAddr  string
 	// observed is where they see our connection coming from (from their

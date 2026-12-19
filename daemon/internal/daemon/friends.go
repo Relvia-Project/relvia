@@ -144,6 +144,7 @@ func toAPIFriend(st peer.FriendStatus) api.Friend {
 		AddedAt:     st.AddedAt,
 		RequestSent: st.RequestSent,
 		LastError:   st.LastError,
+		Version:     st.Version,
 
 		UploadLimit:   st.UploadLimit,
 		DownloadLimit: st.DownloadLimit,

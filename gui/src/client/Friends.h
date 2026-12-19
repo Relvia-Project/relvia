@@ -56,6 +56,7 @@ struct Friend
     QDateTime addedAt;
     bool requestSent = false;
     QString lastError;
+    QString version; // their Relvia version, while online ("" if unknown)
     // Our copy of their file list.
     qint64 sharedFiles = 0;
     qint64 sharedBytes = 0;

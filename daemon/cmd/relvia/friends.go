@@ -138,7 +138,7 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 				names[f.ID] = displayName(f)
 			}
 			tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tREACH\tSHARED\tADDRESS")
+			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tREACH\tSHARED\tVERSION\tADDRESS")
 			var notes []string
 			for _, f := range list {
 				addr := f.Address
@@ -162,8 +162,8 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 						status += ", relayed"
 					}
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), status,
-					reachText(f), sharedText(f), addr)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), status,
+					reachText(f), sharedText(f), f.Version, addr)
 				if f.Unreachable != "" {
 					notes = append(notes, displayName(f)+": "+f.Unreachable)
 				}

@@ -223,6 +223,10 @@ FriendCode {
   enabled; those are restricted to a "request" handshake only).
 - ALPN `relvia/1` for protocol versioning. The `Hello` message carries a feature list, so new
   capabilities can be negotiated without bumping ALPN.
+- `Hello.protocol_version` (1) goes up only for a change older peers can't follow. A peer
+  refuses a Hello with a newer version than its own (close code 6), and both sides show which
+  one needs updating. `Hello.client_version` is the software version, for display: `version`
+  in `friends.list` while the friend is online, the friend's status tooltip, `relvia friends`.
 - If both sides connect at once, keep the connection dialed by the peer with the higher Peer ID.
 
 ### Streams on one connection

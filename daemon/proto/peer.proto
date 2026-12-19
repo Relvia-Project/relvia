@@ -65,6 +65,8 @@ message Hello {
   repeated string features = 4;
   // The address the sender sees the receiver's connection coming from.
   Address observed_address = 5;
+  // The sender's software version ("1.2.3"), for display.
+  string client_version = 6;
 }
 
 // Ping asks for a Pong with the same nonce; the round trip is the latency.

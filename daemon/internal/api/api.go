@@ -260,6 +260,9 @@ type Friend struct {
 	RequestSent bool `json:"requestSent"`
 	// LastError is why the last connection attempt failed.
 	LastError string `json:"lastError,omitempty"`
+	// Version is their Relvia version, while they're online ("" if their
+	// version doesn't send it).
+	Version string `json:"version,omitempty"`
 
 	// Our copy of their file list: what they share with us.
 	SharedFiles int64 `json:"sharedFiles"`

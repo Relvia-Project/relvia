@@ -220,6 +220,8 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
                     lines << tr("Connected since %1")
                                  .arg(QLocale().toString(f->connectedAt.toLocalTime(),
                                                          QLocale::ShortFormat));
+                if (!f->version.isEmpty())
+                    lines << tr("Running Relvia %1").arg(f->version);
                 if (f->via == "lan"_L1) {
                     lines << tr("Found on your local network.");
                 } else if (f->via == "introduced"_L1) {

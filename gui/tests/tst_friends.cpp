@@ -47,9 +47,11 @@ private Q_SLOTS:
             {u"latencyMs"_s, 0.4},
             {u"addedAt"_s, u"2026-12-17T10:00:00Z"_s},
             {u"requestSent"_s, false},
+            {u"version"_s, u"1.2.3"_s},
         };
         const Friend f = Friend::fromJson(o);
         QVERIFY(f.isOnline());
+        QCOMPARE(f.version, u"1.2.3"_s);
         QCOMPARE(f.displayName(), u"Bob"_s);
         QCOMPARE(f.addresses, QStringList{u"192.0.2.1:47530"_s});
         QCOMPARE(f.addedAt, QDateTime(QDate(2026, 12, 17), QTime(10, 0), QTimeZone::UTC));
@@ -63,6 +65,7 @@ private Q_SLOTS:
                                                 {u"requestSent"_s, true}});
         QCOMPARE(g.displayName(), u"C"_s);
         QCOMPARE(g.latencyMs, -1.0);
+        QVERIFY(g.version.isEmpty()); // an older daemon, or not online
         QCOMPARE(FriendsModel::latencyText(g), QString());
         QCOMPARE(FriendsModel::statusText(g), u"Waiting for them to accept"_s);
 
@@ -151,6 +154,11 @@ private Q_SLOTS:
             10000));
         QCOMPARE(bModel.rowCount(), 1);
         QCOMPARE(bModel.data(bModel.index(0, FriendsModel::StatusColumn)).toString(), u"Online"_s);
+        // Their daemon's version, from its Hello.
+        QVERIFY(!b.friends().first().version.isEmpty());
+        QVERIFY(bModel.data(bModel.index(0, FriendsModel::StatusColumn), Qt::ToolTipRole)
+                    .toString()
+                    .contains(u"Running Relvia "_s + b.friends().first().version));
         QVERIFY(bModel.data(bModel.index(0, 0), FriendsModel::OnlineRole).toBool());
         QVERIFY(QTest::qWaitFor([&] { return a.friends().first().latencyMs >= 0; }, 5000));
 

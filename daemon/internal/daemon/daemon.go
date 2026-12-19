@@ -185,6 +185,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		Identity:       id,
 		Store:          db,
 		Listen:         ns.listen,
+		Version:        buildinfo.Version,
 		Addresses:      ns.addresses,
 		PortMapping:    ns.portMapping,
 		LANDiscovery:   ns.lanDiscovery,

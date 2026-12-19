@@ -734,8 +734,10 @@ type Hello struct {
 	Features []string `protobuf:"bytes,4,rep,name=features,proto3" json:"features,omitempty"`
 	// The address the sender sees the receiver's connection coming from.
 	ObservedAddress *Address `protobuf:"bytes,5,opt,name=observed_address,json=observedAddress,proto3" json:"observed_address,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The sender's software version ("1.2.3"), for display.
+	ClientVersion string `protobuf:"bytes,6,opt,name=client_version,json=clientVersion,proto3" json:"client_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -801,6 +803,13 @@ func (x *Hello) GetObservedAddress() *Address {
 		return x.ObservedAddress
 	}
 	return nil
+}
+
+func (x *Hello) GetClientVersion() string {
+	if x != nil {
+		return x.ClientVersion
+	}
+	return ""
 }
 
 // Ping asks for a Pong with the same nonce; the round trip is the latency.
@@ -2545,13 +2554,14 @@ const file_peer_proto_rawDesc = "" +
 	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
 	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
 	"chunkReplyB\x05\n" +
-	"\x03msgJ\x04\b\x16\x10 J\x04\b$\x100J\x04\b;\x10@\"\xe2\x01\n" +
+	"\x03msgJ\x04\b\x16\x10 J\x04\b$\x100J\x04\b;\x10@\"\x89\x02\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
 	"\taddresses\x18\x03 \x03(\v2\x12.relvia.v1.AddressR\taddresses\x12\x1a\n" +
 	"\bfeatures\x18\x04 \x03(\tR\bfeatures\x12=\n" +
-	"\x10observed_address\x18\x05 \x01(\v2\x12.relvia.v1.AddressR\x0fobservedAddress\"\x1c\n" +
+	"\x10observed_address\x18\x05 \x01(\v2\x12.relvia.v1.AddressR\x0fobservedAddress\x12%\n" +
+	"\x0eclient_version\x18\x06 \x01(\tR\rclientVersion\"\x1c\n" +
 	"\x04Ping\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\"\x1c\n" +
 	"\x04Pong\x12\x14\n" +
