@@ -212,6 +212,20 @@ func (m *Manager) takeRelay(nonce uint64) *introRelay {
 	return rel
 }
 
+// takeAnsweredRelay is takeRelay for an answer from by: nil, and the relay
+// kept, unless by is the friend it was sent to. Another friend can't use
+// up the relay by guessing or replaying its nonce.
+func (m *Manager) takeAnsweredRelay(nonce uint64, by identity.PeerID) *introRelay {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rel := m.relays[nonce]
+	if rel == nil || rel.target != by {
+		return nil
+	}
+	delete(m.relays, nonce)
+	return rel
+}
+
 func prependAddr(first string, rest []string) []string {
 	out := []string{first}
 	for _, a := range rest {
@@ -274,14 +288,11 @@ func (m *Manager) introOffered(s *session, offer *pb.IntroOffer) {
 
 // introAnswered (B): pass C's answer back to A.
 func (m *Manager) introAnswered(s *session, ans *pb.IntroAnswer) {
-	rel := m.takeRelay(ans.Nonce)
+	rel := m.takeAnsweredRelay(ans.Nonce, s.peer)
 	if rel == nil {
 		return
 	}
 	rel.timer.Stop()
-	if rel.target != s.peer {
-		return
-	}
 	fs := m.session(rel.from)
 	if fs == nil {
 		return
