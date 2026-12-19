@@ -63,3 +63,15 @@ func fixLongPath(p string) string {
 	}
 	return `\\?\` + filepath.Clean(p)
 }
+
+// zoneInternet is the Mark of the Web for a file from the internet zone:
+// Explorer, SmartScreen and Office then warn before running or editing it,
+// as for a browser download.
+const zoneInternet = "[ZoneTransfer]\r\nZoneId=3\r\n"
+
+// markDownloaded tags a finished download with the Mark of the Web, in its
+// Zone.Identifier stream. Best effort: volumes without alternate data
+// streams (FAT, many network shares) just don't get it.
+func markDownloaded(path string) {
+	os.WriteFile(fixLongPath(path)+":Zone.Identifier", []byte(zoneInternet), 0o644)
+}

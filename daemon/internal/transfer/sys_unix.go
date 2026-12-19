@@ -26,3 +26,7 @@ func makeSparse(*os.File) {}
 
 // openShared opens a file for reading.
 func openShared(path string) (*os.File, error) { return os.Open(path) }
+
+// markDownloaded tags a finished download as coming from elsewhere; only
+// Windows has a convention for that (see sys_windows.go).
+func markDownloaded(string) {}

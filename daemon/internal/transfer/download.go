@@ -1267,6 +1267,8 @@ func (m *Manager) place(rec store.Download) (string, error) {
 		}
 		os.Remove(rec.PartPath)
 	}
+	// Before Completed indexes it: on Windows this changes its mtime.
+	markDownloaded(dest)
 	return dest, nil
 }
 
