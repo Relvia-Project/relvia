@@ -8,7 +8,58 @@
 #include <QSslConfiguration>
 #include <QSslSocket>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+
+#include <vector>
+#endif
+
 using namespace Qt::StringLiterals;
+
+#ifdef Q_OS_WIN
+namespace {
+
+// The TOKEN_USER of a token, or empty.
+std::vector<BYTE> tokenUser(HANDLE token)
+{
+    DWORD n = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+    if (n == 0)
+        return {};
+    std::vector<BYTE> buf(n);
+    if (!GetTokenInformation(token, TokenUser, buf.data(), n, &n))
+        return {};
+    return buf;
+}
+
+// Whether the process serving a named pipe runs as the current user. Any
+// local program can create the pipe's name before the daemon does.
+bool pipeServerIsUs(HANDLE pipe)
+{
+    ULONG pid = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &pid))
+        return false;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc)
+        return false; // not even allowed to look at it: not ours
+    HANDLE token = nullptr;
+    const bool opened = OpenProcessToken(proc, TOKEN_QUERY, &token);
+    CloseHandle(proc);
+    if (!opened)
+        return false;
+    const std::vector<BYTE> theirs = tokenUser(token);
+    CloseHandle(token);
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    const std::vector<BYTE> ours = tokenUser(token);
+    CloseHandle(token);
+    return !theirs.empty() && !ours.empty()
+           && EqualSid(reinterpret_cast<const TOKEN_USER *>(theirs.data())->User.Sid,
+                       reinterpret_cast<const TOKEN_USER *>(ours.data())->User.Sid);
+}
+
+} // namespace
+#endif
 
 JsonRpcConnection::JsonRpcConnection(QObject *parent)
     : QObject(parent)
@@ -64,7 +115,18 @@ void JsonRpcConnection::connectLocal(const QString &endpoint)
     resetTransport();
     m_local = new QLocalSocket(this);
     m_device = m_local;
-    connect(m_local, &QLocalSocket::connected, this, &JsonRpcConnection::setReady);
+    connect(m_local, &QLocalSocket::connected, this, [this] {
+#ifdef Q_OS_WIN
+        // On Windows the descriptor is the pipe's HANDLE.
+        if (!pipeServerIsUs(reinterpret_cast<HANDLE>(m_local->socketDescriptor()))) {
+            connectFailed(ConnectError::Other,
+                          tr("Another program, not your Relvia daemon, is using the daemon's "
+                             "connection name. Relvia won't talk to it."));
+            return;
+        }
+#endif
+        setReady();
+    });
     connect(m_local, &QLocalSocket::disconnected, this, &JsonRpcConnection::onTransportClosed);
     connect(m_local, &QLocalSocket::readyRead, this, &JsonRpcConnection::onReadyRead);
     connect(m_local, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError e) {
