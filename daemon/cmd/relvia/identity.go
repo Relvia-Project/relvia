@@ -14,6 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
 )
 
 // passphraseEnv supplies the backup passphrase without a prompt (scripts).
@@ -46,7 +47,7 @@ func cmdIdentity(g globals, args []string, out io.Writer) error {
 		if err := call(g, "identity.export", api.IdentityExportParams{Passphrase: pass}, &exp); err != nil {
 			return err
 		}
-		if err := os.WriteFile(fs.Arg(0), []byte(exp.Data), 0o600); err != nil {
+		if err := secretfile.Write(fs.Arg(0), []byte(exp.Data)); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Saved %s (%s, %s). Keep it private: whoever has it can act as you.\n",

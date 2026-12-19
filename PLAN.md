@@ -696,8 +696,8 @@ Each phase ends with something runnable and tested.
     `--peer-listen` / `RELVIA_PEER_LISTEN`; extra friend-code addresses go in `[peer] addresses`.
     Editing these in the GUI comes with Settings → Network (Phase 6).
   - The display name defaults to the OS user name until set (`relvia name`, or My Friend Code →
-    Change). The identity key relies on the per-user data directory's permissions; no extra
-    Windows ACL is set yet.
+    Change). The identity key, the remote-control key and identity backups are owner-only:
+    mode 0600, and on Windows a protected DACL for the current user and SYSTEM.
   - Friends are addressed by full ID, fingerprint (`RLV-…`) or an unambiguous prefix in the API
     and CLI.
 

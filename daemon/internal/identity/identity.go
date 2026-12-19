@@ -25,6 +25,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/zeebo/blake3"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
 )
 
 // encoding is lowercase Crockford base32 (no I, L, O, U), used for peer IDs,
@@ -151,6 +153,8 @@ func LoadOrCreate(path string) (*Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read identity key: %w", err)
 	}
+	// Saved by a version that didn't restrict it (on Windows): best effort.
+	_ = secretfile.Restrict(path)
 	block, _ := pem.Decode(data)
 	if block == nil || block.Type != "PRIVATE KEY" {
 		return nil, fmt.Errorf("identity key %s: not a PEM private key", path)
@@ -173,11 +177,7 @@ func SaveKey(path string, priv ed25519.PrivateKey) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
-		return fmt.Errorf("save identity key: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := secretfile.Write(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})); err != nil {
 		return fmt.Errorf("save identity key: %w", err)
 	}
 	return nil

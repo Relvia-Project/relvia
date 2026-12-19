@@ -18,9 +18,10 @@ import (
 	"fmt"
 	"io/fs"
 	"math/big"
-	"os"
 	"strings"
 	"time"
+
+	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
 )
 
 // LoadOrCreate loads the certificate and key from certPath/keyPath, creating
@@ -32,6 +33,9 @@ import (
 func LoadOrCreate(certPath, keyPath, commonName string) (tls.Certificate, error) {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err == nil {
+		// Saved by a version that didn't restrict it (on Windows): best
+		// effort.
+		_ = secretfile.Restrict(keyPath)
 		return cert, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
@@ -75,12 +79,7 @@ func LoadOrCreate(certPath, keyPath, commonName string) (tls.Certificate, error)
 }
 
 func writePEM(path, typ string, der []byte) error {
-	tmp := path + ".tmp"
-	data := pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der})
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return secretfile.Write(path, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}))
 }
 
 // Fingerprint returns the SHA-256 of the certificate's DER encoding. This is

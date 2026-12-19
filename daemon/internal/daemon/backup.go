@@ -14,6 +14,7 @@ import (
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/secretfile"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/store"
 )
 
@@ -154,5 +155,5 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, 0o600)
+	return secretfile.Write(dst, data)
 }
