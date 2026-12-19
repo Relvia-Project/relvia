@@ -4,7 +4,6 @@
 #include <QString>
 
 #include <memory>
-#include <optional>
 
 // Secrets (controller tokens) in the OS keychain: Windows Credential
 // Manager, or the freedesktop Secret Service (GNOME Keyring, KWallet) on
@@ -13,6 +12,21 @@
 class SecretStore
 {
 public:
+    // What reading a secret found.
+    struct Secret
+    {
+        enum class Status {
+            Found,
+            NotFound,    // the keychain has no such secret
+            Unavailable, // the keychain is locked, refused (a dismissed
+                         // prompt) or not answering: it may be there
+        };
+        Status status = Status::NotFound;
+        QString value; // when Found
+
+        bool found() const { return status == Status::Found; }
+    };
+
     virtual ~SecretStore() = default;
 
     // The platform's keychain, or nullptr if there is none (no Secret
@@ -21,8 +35,7 @@ public:
 
     // A short name for messages ("Windows Credential Manager").
     virtual QString name() const = 0;
-    // nullopt if there's no such secret or it couldn't be read.
-    virtual std::optional<QString> read(const QString &key) = 0;
+    virtual Secret read(const QString &key) = 0;
     // label is what the keychain shows the user.
     virtual bool write(const QString &key, const QString &label, const QString &value) = 0;
     virtual void remove(const QString &key) = 0;

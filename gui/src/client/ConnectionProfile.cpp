@@ -9,6 +9,8 @@
 #include <QSettings>
 #include <QUuid>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
 bool ConnectionProfile::isValid() const
@@ -48,6 +50,7 @@ ProfileStore::ProfileStore(QSettings *settings)
     : m_settings(settings ? settings : new QSettings)
     , m_ownsSettings(settings == nullptr)
     , m_secrets(settings ? nullptr : SecretStore::system())
+    , m_systemSecrets(settings == nullptr)
 {
 }
 
@@ -55,6 +58,7 @@ ProfileStore::ProfileStore(QSettings *settings, std::unique_ptr<SecretStore> sec
     : m_settings(settings ? settings : new QSettings)
     , m_ownsSettings(settings == nullptr)
     , m_secrets(std::move(secrets))
+    , m_systemSecrets(false)
 {
 }
 
@@ -74,9 +78,50 @@ ProfileStore::~ProfileStore()
         delete m_settings;
 }
 
+void ProfileStore::readToken(ConnectionProfile &p)
+{
+    using Status = SecretStore::Secret::Status;
+    m_tokenStatus.remove(p.id);
+    // The keychain's copy wins; a token still in the settings (from
+    // before the keychain was used, or when it failed) moves there on the
+    // next save.
+    Status status = Status::Unavailable; // no keychain (yet)
+    if (m_secrets) {
+        const SecretStore::Secret t = m_secrets->read(secretKey(p.id));
+        if (t.found()) {
+            p.token = t.value;
+            m_stored.insert(p.id, t.value);
+            return;
+        }
+        status = t.status;
+    }
+    if (p.token.isEmpty())
+        m_tokenStatus.insert(p.id, status);
+}
+
+SecretStore::Secret::Status ProfileStore::tokenStatus(const QString &id) const
+{
+    return m_tokenStatus.value(id, SecretStore::Secret::Status::Found);
+}
+
+bool ProfileStore::reloadToken(const QString &id)
+{
+    auto it = std::find_if(m_profiles.begin(), m_profiles.end(),
+                           [&](const ConnectionProfile &p) { return p.id == id; });
+    if (it == m_profiles.end() || it->isLocal())
+        return false;
+    if (!it->token.isEmpty())
+        return true;
+    if (!m_secrets && m_systemSecrets)
+        m_secrets = SecretStore::system(); // it may be running by now
+    readToken(*it);
+    return !it->token.isEmpty();
+}
+
 void ProfileStore::load()
 {
     m_profiles.clear();
+    m_tokenStatus.clear();
     QSettings &s = *m_settings;
     s.beginGroup(u"connections"_s);
     const int n = s.beginReadArray(u"profiles"_s);
@@ -92,16 +137,9 @@ void ProfileStore::load()
         p.port = quint16(s.value(u"port"_s, ConnectionProfile::DefaultRemotePort).toUInt());
         p.certPin = QByteArray::fromHex(s.value(u"certPin"_s).toByteArray());
         p.controllerId = s.value(u"controllerId"_s).toString();
-        // The keychain's copy wins; a token still in the settings (from
-        // before the keychain was used, or when it failed) moves there on
-        // the next save.
         p.token = s.value(u"token"_s).toString();
-        if (m_secrets && p.kind == ConnectionProfile::Kind::Remote && !p.id.isEmpty()) {
-            if (const std::optional<QString> t = m_secrets->read(secretKey(p.id))) {
-                p.token = *t;
-                m_stored.insert(p.id, *t);
-            }
-        }
+        if (p.kind == ConnectionProfile::Kind::Remote && !p.id.isEmpty())
+            readToken(p);
         p.mappings = pathMappingsFromJson(s.value(u"pathMappings"_s).toString());
         if (p.isValid())
             m_profiles.append(p);
@@ -143,7 +181,7 @@ void ProfileStore::save()
                 if (kept)
                     m_stored.insert(p.id, p.token);
             }
-            if (!kept)
+            if (!kept && !p.token.isEmpty()) // empty: still in the keychain
                 s.setValue(u"token"_s, p.token);
             s.setValue(u"pathMappings"_s, pathMappingsToJson(p.mappings));
         }
@@ -186,6 +224,8 @@ bool ProfileStore::hasLocal() const
 
 void ProfileStore::upsert(const ConnectionProfile &p)
 {
+    if (!p.token.isEmpty())
+        m_tokenStatus.remove(p.id); // paired again
     for (ConnectionProfile &existing : m_profiles) {
         if (existing.id == p.id) {
             existing = p;
@@ -198,6 +238,7 @@ void ProfileStore::upsert(const ConnectionProfile &p)
 void ProfileStore::remove(const QString &id)
 {
     m_profiles.removeIf([&](const ConnectionProfile &p) { return p.id == id; });
+    m_tokenStatus.remove(id);
     if (m_defaultId == id)
         m_defaultId.clear();
     if (m_lastUsedId == id)

@@ -5,6 +5,7 @@
 
 #include <QWidget>
 
+class ProfileStore;
 class QLabel;
 class QProgressBar;
 class QPushButton;
@@ -16,16 +17,19 @@ class DisconnectedPage : public QWidget
     Q_OBJECT
 
 public:
-    explicit DisconnectedPage(DaemonClient *client, QWidget *parent = nullptr);
+    DisconnectedPage(DaemonClient *client, ProfileStore *profiles, QWidget *parent = nullptr);
 
 Q_SIGNALS:
     void manageConnectionsRequested();
     void pairAgainRequested();
+    // Try Again for a connection whose key the keychain didn't give.
+    void readTokenRequested();
 
 private:
     void refresh();
 
     DaemonClient *m_client;
+    ProfileStore *m_profiles;
     QLabel *m_icon;
     QProgressBar *m_busy;
     QLabel *m_title;

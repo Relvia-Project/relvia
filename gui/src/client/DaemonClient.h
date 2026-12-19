@@ -34,6 +34,8 @@ public:
         None,
         NotAuthorized, // the daemon rejected our token (revoked): pair again
         IdentityChanged, // the certificate no longer matches the pin
+        NoToken, // a remote profile without its token (the keychain didn't
+                 // give it): never logs in with an empty one
     };
     Q_ENUM(Problem)
 

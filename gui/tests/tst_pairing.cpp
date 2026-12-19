@@ -5,25 +5,31 @@
 #include "client/SecretStore.h"
 
 #include <QSettings>
+#include <QTcpServer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 namespace {
-// An in-memory keychain.
+using Status = SecretStore::Secret::Status;
+
+// An in-memory keychain, which can be "locked".
 class FakeSecrets : public SecretStore
 {
 public:
-    explicit FakeSecrets(QHash<QString, QString> *data)
+    explicit FakeSecrets(QHash<QString, QString> *data, const bool *locked = nullptr)
         : m_data(data)
+        , m_locked(locked)
     {
     }
     QString name() const override { return QStringLiteral("fake"); }
-    std::optional<QString> read(const QString &key) override
+    Secret read(const QString &key) override
     {
+        if (m_locked && *m_locked)
+            return {Status::Unavailable, {}};
         if (!m_data->contains(key))
-            return std::nullopt;
-        return m_data->value(key);
+            return {Status::NotFound, {}};
+        return {Status::Found, m_data->value(key)};
     }
     bool write(const QString &key, const QString &, const QString &value) override
     {
@@ -36,7 +42,22 @@ public:
 
 private:
     QHash<QString, QString> *m_data;
+    const bool *m_locked;
 };
+
+ConnectionProfile makeRemote()
+{
+    ConnectionProfile remote;
+    remote.id = ConnectionProfile::newId();
+    remote.name = QStringLiteral("NAS");
+    remote.kind = ConnectionProfile::Kind::Remote;
+    remote.host = QStringLiteral("nas.lan");
+    remote.port = 40000;
+    remote.certPin = QByteArray(32, char(7));
+    remote.controllerId = QStringLiteral("abc");
+    remote.token = QStringLiteral("secret");
+    return remote;
+}
 } // namespace
 
 class TestPairing : public QObject
@@ -171,11 +192,83 @@ private Q_SLOTS:
             lost.load();
             QVERIFY(lost.find(remote.id));
             QVERIFY(lost.find(remote.id)->token.isEmpty());
+            QCOMPARE(lost.tokenStatus(remote.id), Status::NotFound);
+            QCOMPARE(store.tokenStatus(remote.id), Status::Found);
             keychain.insert(QStringLiteral("controller/") + remote.id, remote.token);
             store.remove(remote.id);
             store.save();
         }
         QVERIFY(keychain.isEmpty());
+    }
+
+    // A locked or refusing keychain leaves the profile without its token,
+    // says so, and gives it once it's unlocked; meanwhile saving neither
+    // drops the keychain's copy nor writes an empty one.
+    void lockedKeychain()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath(QStringLiteral("t.ini")), QSettings::IniFormat);
+        const ConnectionProfile remote = makeRemote();
+        QHash<QString, QString> keychain;
+        bool locked = false;
+        {
+            ProfileStore store(&settings, std::make_unique<FakeSecrets>(&keychain, &locked));
+            store.upsert(remote);
+            store.save();
+        }
+        QCOMPARE(keychain.size(), 1);
+
+        locked = true;
+        ProfileStore store(&settings, std::make_unique<FakeSecrets>(&keychain, &locked));
+        store.load();
+        QVERIFY(store.find(remote.id));
+        QVERIFY(store.find(remote.id)->token.isEmpty());
+        QCOMPARE(store.tokenStatus(remote.id), Status::Unavailable);
+        QVERIFY(!store.reloadToken(remote.id));
+        QCOMPARE(store.tokenStatus(remote.id), Status::Unavailable);
+        store.save();
+        QCOMPARE(keychain.value(QStringLiteral("controller/") + remote.id), remote.token);
+        QVERIFY(!settings.allKeys().join(u',').contains(QStringLiteral("token")));
+
+        locked = false;
+        QVERIFY(store.reloadToken(remote.id));
+        QCOMPARE(store.find(remote.id)->token, remote.token);
+        QCOMPARE(store.tokenStatus(remote.id), Status::Found);
+
+        // Pairing again (a new token) clears it too.
+        locked = true;
+        store.load();
+        QCOMPARE(store.tokenStatus(remote.id), Status::Unavailable);
+        ConnectionProfile paired = remote;
+        paired.token = QStringLiteral("new");
+        store.upsert(paired);
+        QCOMPARE(store.tokenStatus(remote.id), Status::Found);
+    }
+
+    // A remote profile without a token never logs in with an empty one
+    // (the daemon would take it for a revoked pairing and count a failed
+    // login): it doesn't even connect, and waits for the user.
+    void noTokenNoLogin()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ConnectionProfile p = makeRemote();
+        p.host = QStringLiteral("127.0.0.1");
+        p.port = server.serverPort();
+        p.token.clear();
+
+        DaemonClient c;
+        QSignalSpy states(&c, &DaemonClient::stateChanged);
+        c.setProfile(p);
+        c.start();
+        QCOMPARE(c.problem(), DaemonClient::Problem::NoToken);
+        QCOMPARE(c.state(), DaemonClient::State::Disconnected);
+        QVERIFY(!states.isEmpty()); // the page hears of it
+        QCOMPARE(c.secondsUntilRetry(), 0);
+        c.reconnectNow();
+        QCOMPARE(c.problem(), DaemonClient::Problem::NoToken);
+        QTest::qWait(300);
+        QVERIFY(!server.hasPendingConnections());
     }
 
     // The real keychain, if this system has one.
@@ -185,13 +278,14 @@ private Q_SLOTS:
         if (!s)
             QSKIP("no keychain here");
         const QString key = QStringLiteral("test/") + QUuid::createUuid().toString(QUuid::Id128);
-        QVERIFY(!s->read(key));
+        QCOMPARE(s->read(key).status, Status::NotFound);
         QVERIFY(s->write(key, QStringLiteral("Relvia test (safe to delete)"), QStringLiteral("t0ken")));
-        QCOMPARE(s->read(key), std::optional<QString>(QStringLiteral("t0ken")));
+        QCOMPARE(s->read(key).status, Status::Found);
+        QCOMPARE(s->read(key).value, QStringLiteral("t0ken"));
         QVERIFY(s->write(key, QStringLiteral("Relvia test (safe to delete)"), QStringLiteral("other")));
-        QCOMPARE(s->read(key), std::optional<QString>(QStringLiteral("other")));
+        QCOMPARE(s->read(key).value, QStringLiteral("other"));
         s->remove(key);
-        QVERIFY(!s->read(key));
+        QCOMPARE(s->read(key).status, Status::NotFound);
     }
 
     // End to end against a real daemon: pair over TLS, connect with the

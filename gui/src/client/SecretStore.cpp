@@ -17,6 +17,8 @@
 #include <QDBusVariant>
 #include <QEventLoop>
 #include <QTimer>
+
+#include <optional>
 #endif
 
 using namespace Qt::StringLiterals;
@@ -34,16 +36,21 @@ class WindowsCredentials : public SecretStore
 public:
     QString name() const override { return u"Windows Credential Manager"_s; }
 
-    std::optional<QString> read(const QString &key) override
+    Secret read(const QString &key) override
     {
         const std::wstring target = (Prefix + key).toStdWString();
         PCREDENTIALW cred = nullptr;
-        if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred))
-            return std::nullopt;
+        if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &cred)) {
+            // Anything but "no such credential" (no logon session, say)
+            // says nothing about whether it's there.
+            return {GetLastError() == ERROR_NOT_FOUND ? Secret::Status::NotFound
+                                                      : Secret::Status::Unavailable,
+                    {}};
+        }
         const QString value = QString::fromUtf8(reinterpret_cast<const char *>(cred->CredentialBlob),
                                                 qsizetype(cred->CredentialBlobSize));
         CredFree(cred);
-        return value;
+        return {Secret::Status::Found, value};
     }
 
     bool write(const QString &key, const QString &label, const QString &value) override
@@ -164,18 +171,20 @@ public:
 
     QString name() const override { return u"Secret Service"_s; }
 
-    std::optional<QString> read(const QString &key) override
+    Secret read(const QString &key) override
     {
-        const QList<QDBusObjectPath> items = find(key, true);
-        if (items.isEmpty())
-            return std::nullopt;
-        QDBusInterface item(Service, items.first().path(), ItemIface, m_bus);
+        const std::optional<QList<QDBusObjectPath>> items = find(key);
+        if (!items)
+            return {Secret::Status::Unavailable, {}};
+        if (items->isEmpty())
+            return {Secret::Status::NotFound, {}};
+        QDBusInterface item(Service, items->first().path(), ItemIface, m_bus);
         QDBusMessage reply = item.call(u"GetSecret"_s, QVariant::fromValue(m_session));
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
-            return std::nullopt;
+            return {Secret::Status::Unavailable, {}};
         DBusSecret secret;
         reply.arguments().first().value<QDBusArgument>() >> secret;
-        return QString::fromUtf8(secret.value);
+        return {Secret::Status::Found, QString::fromUtf8(secret.value)};
     }
 
     bool write(const QString &key, const QString &label, const QString &value) override
@@ -195,7 +204,7 @@ public:
 
     void remove(const QString &key) override
     {
-        for (const QDBusObjectPath &p : find(key, true)) {
+        for (const QDBusObjectPath &p : find(key).value_or(QList<QDBusObjectPath>{})) {
             QDBusInterface item(Service, p.path(), ItemIface, m_bus);
             QDBusMessage reply = item.call(u"Delete"_s);
             if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
@@ -224,18 +233,24 @@ private:
         return !m_session.path().isEmpty();
     }
 
-    // Items for key; with unlocked, locked ones are unlocked first.
-    QList<QDBusObjectPath> find(const QString &key, bool unlocked)
+    // Items for key, unlocking locked ones first. nullopt if the service
+    // didn't answer, or the only items are locked and stay so (the user
+    // dismissed the prompt).
+    std::optional<QList<QDBusObjectPath>> find(const QString &key)
     {
         QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
         QDBusMessage reply = svc.call(u"SearchItems"_s, QVariant::fromValue(attributes(key)));
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
-            return {};
+            return std::nullopt;
         QList<QDBusObjectPath> open, locked;
         reply.arguments().at(0).value<QDBusArgument>() >> open;
         reply.arguments().at(1).value<QDBusArgument>() >> locked;
-        if (unlocked && !locked.isEmpty() && unlock(locked))
-            open += locked;
+        if (!locked.isEmpty()) {
+            if (unlock(locked))
+                open += locked;
+            else if (open.isEmpty())
+                return std::nullopt;
+        }
         return open;
     }
 

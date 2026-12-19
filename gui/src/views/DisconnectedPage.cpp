@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/DisconnectedPage.h"
 
+#include "client/ConnectionProfile.h"
 #include "views/UiHelpers.h"
 
 #include <QDir>
@@ -12,9 +13,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-DisconnectedPage::DisconnectedPage(DaemonClient *client, QWidget *parent)
+DisconnectedPage::DisconnectedPage(DaemonClient *client, ProfileStore *profiles, QWidget *parent)
     : QWidget(parent)
     , m_client(client)
+    , m_profiles(profiles)
     , m_icon(new QLabel(this))
     , m_busy(new QProgressBar(this))
     , m_title(new QLabel(this))
@@ -43,7 +45,14 @@ DisconnectedPage::DisconnectedPage(DaemonClient *client, QWidget *parent)
     Ui::makeSecondary(m_endpoint);
 
     m_retry->setDefault(true);
-    connect(m_retry, &QPushButton::clicked, m_client, &DaemonClient::reconnectNow);
+    connect(m_retry, &QPushButton::clicked, this, [this] {
+        if (m_client->problem() == DaemonClient::Problem::NoToken) {
+            Q_EMIT readTokenRequested();
+            refresh(); // still no key: the reason may have changed
+        } else {
+            m_client->reconnectNow();
+        }
+    });
     connect(m_pairAgain, &QPushButton::clicked, this, &DisconnectedPage::pairAgainRequested);
     connect(m_manage, &QPushButton::clicked, this, &DisconnectedPage::manageConnectionsRequested);
 
@@ -84,10 +93,17 @@ void DisconnectedPage::refresh()
     m_busy->setVisible(busy);
     const ConnectionProfile &profile = m_client->profile();
     const DaemonClient::Problem problem = m_client->problem();
+    using TokenStatus = SecretStore::Secret::Status;
+    const TokenStatus tokenStatus = problem == DaemonClient::Problem::NoToken
+                                        ? m_profiles->tokenStatus(profile.id)
+                                        : TokenStatus::Found;
+    const QString keychain = m_profiles->secretStoreName();
     m_retry->setVisible(!busy);
+    m_retry->setText(problem == DaemonClient::Problem::NoToken ? tr("&Try Again") : tr("&Retry Now"));
     m_pairAgain->setVisible(!busy && problem != DaemonClient::Problem::None && !profile.isLocal());
-    m_pairAgain->setDefault(m_pairAgain->isVisible());
-    m_retry->setDefault(!m_pairAgain->isVisible());
+    // Pairing again won't help while the keychain is merely locked.
+    m_pairAgain->setDefault(m_pairAgain->isVisible() && tokenStatus != TokenStatus::Unavailable);
+    m_retry->setDefault(!m_pairAgain->isDefault());
     m_manage->setVisible(!busy);
     m_endpoint->setText(profile.isLocal()
                             ? tr("Endpoint: %1").arg(QDir::toNativeSeparators(profile.target()))
@@ -117,6 +133,22 @@ void DisconnectedPage::refresh()
                         "If its settings were reset or it was reinstalled, pair again. Otherwise "
                         "something else may be answering at that address.")
                          .arg(profile.target());
+            break;
+        case DaemonClient::Problem::NoToken:
+            if (tokenStatus == TokenStatus::NotFound) {
+                m_title->setText(tr("The key for %1 is missing").arg(profile.name));
+                detail = tr("%1 no longer has this connection's key. Pair again with a new "
+                            "pairing code to reconnect.")
+                             .arg(keychain);
+            } else {
+                m_title->setText(tr("Relvia can't read the key for %1").arg(profile.name));
+                detail = keychain.isEmpty()
+                             ? tr("No keychain is running yet to read this connection's key "
+                                  "from. Try again once you're fully signed in.")
+                             : tr("%1 is locked, or didn't let Relvia read this connection's "
+                                  "key. Unlock it, then try again.")
+                                   .arg(keychain);
+            }
             break;
         case DaemonClient::Problem::None:
             m_title->setText(profile.isLocal() ? tr("Not connected to the Relvia daemon")

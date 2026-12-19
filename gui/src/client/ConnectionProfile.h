@@ -2,6 +2,7 @@
 #pragma once
 
 #include "client/PathMapping.h"
+#include "client/SecretStore.h"
 
 #include <QByteArray>
 #include <QHash>
@@ -11,7 +12,6 @@
 #include <memory>
 
 class QSettings;
-class SecretStore;
 
 // A daemon the GUI can connect to: the local one, or a paired remote one.
 struct ConnectionProfile
@@ -66,6 +66,14 @@ public:
     void load();
     void save();
 
+    // Whether a remote profile's token could be read: Found if it has one;
+    // else the keychain has none for it (NotFound) or couldn't be read
+    // (Unavailable: locked, a dismissed prompt, no keychain running yet).
+    SecretStore::Secret::Status tokenStatus(const QString &id) const;
+    // Reads a remote profile's token from the keychain again (after
+    // Unavailable). Returns whether the profile has one now.
+    bool reloadToken(const QString &id);
+
     const QList<ConnectionProfile> &profiles() const { return m_profiles; }
     bool isEmpty() const { return m_profiles.isEmpty(); }
     const ConnectionProfile *find(const QString &id) const;
@@ -91,10 +99,17 @@ public:
 
 private:
     static QString secretKey(const QString &profileId);
+    // Fills in p's token from the keychain, noting why if there's none.
+    void readToken(ConnectionProfile &p);
 
     QSettings *m_settings;
     bool m_ownsSettings;
     std::unique_ptr<SecretStore> m_secrets;
+    // Whether m_secrets is the OS keychain (and may be opened later, once
+    // it's running).
+    bool m_systemSecrets;
+    // Remote profiles without a token, and why.
+    QHash<QString, SecretStore::Secret::Status> m_tokenStatus;
     // Tokens as the keychain has them (profile id → token), so saving only
     // writes changes.
     QHash<QString, QString> m_stored;

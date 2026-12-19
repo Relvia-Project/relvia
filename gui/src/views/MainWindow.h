@@ -62,6 +62,8 @@ private:
     void editPathMappings(const QString &profileId = {}, const QString &suggestFor = {},
                           QWidget *parent = nullptr);
     void pairAgain();
+    // Try Again for a connection whose key the keychain didn't give.
+    void readToken();
     void showSettings();
     void showFriendsPage();
     void showPage(QWidget *page);

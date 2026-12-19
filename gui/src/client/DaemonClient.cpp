@@ -107,6 +107,12 @@ void DaemonClient::attemptConnect()
 {
     if (m_state != State::StartingDaemon)
         setState(State::Connecting);
+    if (!m_profile.isLocal() && m_profile.token.isEmpty()) {
+        // An empty token would be refused as "revoked", and counted as a
+        // failed login against our address.
+        fail(tr("Relvia can't read this connection's key."), Problem::NoToken);
+        return;
+    }
     if (m_profile.isLocal()) {
         m_rpc->connectLocal(m_profile.target());
     } else {

@@ -65,7 +65,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_files(new FileActions(client, m_mappingHealth, this))
     , m_downloads(new DownloadActions(m_transfers, m_shares, m_files, this))
     , m_root(new QStackedWidget(this))
-    , m_disconnected(new DisconnectedPage(client, this))
+    , m_disconnected(new DisconnectedPage(client, profiles, this))
     , m_mainArea(new QSplitter(Qt::Horizontal, this))
     , m_nav(new QListWidget(this))
     , m_pages(new QStackedWidget(this))
@@ -113,6 +113,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     connect(m_disconnected, &DisconnectedPage::manageConnectionsRequested, this,
             &MainWindow::manageConnections);
     connect(m_disconnected, &DisconnectedPage::pairAgainRequested, this, &MainWindow::pairAgain);
+    connect(m_disconnected, &DisconnectedPage::readTokenRequested, this, &MainWindow::readToken);
     connect(m_shares, &SharesService::indexStatusChanged, this, &MainWindow::updateIndexSummary);
     connect(m_friends, &FriendsService::summaryChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_transfers, &TransfersService::ratesChanged, this, &MainWindow::updateTransfersSummary);
@@ -562,6 +563,15 @@ void MainWindow::pairAgain()
     m_profiles->upsert(p);
     m_profiles->save();
     connectToProfile(p.id);
+}
+
+void MainWindow::readToken()
+{
+    const QString id = m_client->profile().id;
+    if (!m_profiles->reloadToken(id))
+        return; // the page says why
+    m_client->setProfile(*m_profiles->find(id));
+    m_client->start();
 }
 
 void MainWindow::showSettings()
