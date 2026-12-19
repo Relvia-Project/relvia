@@ -72,6 +72,8 @@ BrowseListing BrowseListing::fromJson(const QJsonObject &o)
         l.folders.append(BrowseFolder::fromJson(v.toObject()));
     for (const QJsonValue &v : o.value("files"_L1).toArray())
         l.files.append(BrowseFile::fromJson(v.toObject()));
+    // An older daemon sends everything at once, without a total.
+    l.total = o.value("total"_L1).toInteger(l.folders.size() + l.files.size());
     return l;
 }
 
@@ -185,6 +187,20 @@ void FileListService::onClientState()
     Q_EMIT connectedChanged(connected);
 }
 
+struct FileListService::BrowseLoad
+{
+    QString friendId;
+    qint64 shareId = 0;
+    QString path;
+    QObject *context = nullptr;
+    std::function<void(const BrowseListing &)> onResult;
+    std::function<void(const RpcError &)> onError;
+    QMetaObject::Connection watch;
+    BrowseListing listing; // so far
+    bool changed = false;
+    int restarts = 0;
+};
+
 void FileListService::browse(const QString &friendId, qint64 shareId, const QString &path,
                              QObject *context, std::function<void(const BrowseListing &)> onResult,
                              std::function<void(const RpcError &)> onError)
@@ -194,20 +210,64 @@ void FileListService::browse(const QString &friendId, qint64 shareId, const QStr
             onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
         return;
     }
-    QJsonObject p{{u"friend"_s, friendId}};
-    if (shareId != 0) {
-        p.insert(u"shareId"_s, shareId);
-        p.insert(u"path"_s, path);
+    auto load = std::make_shared<BrowseLoad>();
+    load->friendId = friendId;
+    load->shareId = shareId;
+    load->path = path;
+    load->context = context;
+    load->onResult = std::move(onResult);
+    load->onError = std::move(onError);
+    // A change to the friend's list between pages: they may not fit
+    // together, so start over. Tied to context, so it goes with it.
+    load->watch = connect(this, &FileListService::listChanged, context ? context : this,
+                          [load](const QString &id) {
+                              if (id == load->friendId)
+                                  load->changed = true;
+                          });
+    browsePage(load);
+}
+
+void FileListService::browsePage(const std::shared_ptr<BrowseLoad> &load)
+{
+    const auto finish = [this, load] { disconnect(load->watch); };
+    QJsonObject p{{u"friend"_s, load->friendId}};
+    if (load->shareId != 0) {
+        p.insert(u"shareId"_s, load->shareId);
+        p.insert(u"path"_s, load->path);
     }
+    const qsizetype have = load->listing.folders.size() + load->listing.files.size();
+    if (have > 0)
+        p.insert(u"offset"_s, have);
     m_client->rpc()->call(
-        u"browse.list"_s, p, context,
-        [onResult](const QJsonValue &v) {
-            if (onResult)
-                onResult(BrowseListing::fromJson(v.toObject()));
+        u"browse.list"_s, p, load->context,
+        [this, load, finish](const QJsonValue &v) {
+            BrowseListing page = BrowseListing::fromJson(v.toObject());
+            BrowseListing &l = load->listing;
+            // Past a few restarts, show what came: the caller browses
+            // again on the change notification anyway.
+            if (load->changed && load->restarts < 3) {
+                ++load->restarts;
+                load->changed = false;
+                l = {};
+                browsePage(load);
+                return;
+            }
+            const bool more = !page.folders.isEmpty() || !page.files.isEmpty();
+            page.folders = l.folders + page.folders;
+            page.files = l.files + page.files;
+            l = std::move(page);
+            if (more && l.folders.size() + l.files.size() < l.total) {
+                browsePage(load);
+                return;
+            }
+            finish();
+            if (load->onResult)
+                load->onResult(l);
         },
-        [onError](const RpcError &e) {
-            if (onError)
-                onError(e);
+        [load, finish](const RpcError &e) {
+            finish();
+            if (load->onError)
+                load->onError(e);
         });
 }
 

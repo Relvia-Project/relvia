@@ -84,6 +84,8 @@ void TransfersService::onClientState()
         m_hasSettings = false;
         m_downloads.clear();
         m_groups.clear();
+        m_load.reset();
+        m_pendingStates.clear();
         m_uploads.clear();
         m_settings = {};
         m_downloadRate = m_uploadRate = 0;
@@ -124,28 +126,80 @@ void TransfersService::refresh()
 
 void TransfersService::refreshDownloads()
 {
-    const quint64 gen = m_generation;
+    // Only the latest load counts: an older one may miss changes made since.
     const quint64 request = ++m_listRequest;
-    m_client->rpc()->call(u"downloads.list"_s, QJsonValue(), this,
-                          [this, gen, request](const QJsonValue &v) {
-                              // Only the latest list counts: an older one may
-                              // miss changes made since.
-                              if (gen != m_generation || request != m_listRequest)
-                                  return;
-                              const QJsonObject o = v.toObject();
-                              m_downloads.clear();
-                              m_groups.clear();
-                              for (const QJsonValue &d : o.value("downloads"_L1).toArray())
-                                  m_downloads.append(Download::fromJson(d.toObject()));
-                              for (const QJsonValue &g : o.value("groups"_L1).toArray())
-                                  m_groups.append(DownloadGroup::fromJson(g.toObject()));
-                              reindex();
-                              Q_EMIT downloadsReset();
-                              if (!m_loaded) {
-                                  m_loaded = true;
-                                  Q_EMIT loadedChanged();
-                              }
-                          });
+    m_load.emplace();
+    fetchPage(m_generation, request);
+}
+
+// A big list comes in pages (downloads.list caps them). Pages of different
+// list revisions don't fit together: then start over. download.state events
+// that arrive meanwhile are kept, and applied over the downloads whose page
+// is older than them (by seq) once the list is complete.
+void TransfersService::fetchPage(quint64 gen, quint64 request)
+{
+    const auto stale = [this, gen, request] {
+        return gen != m_generation || request != m_listRequest || !m_load;
+    };
+    const qsizetype offset = m_load->downloads.size();
+    m_client->rpc()->call(
+        u"downloads.list"_s, QJsonObject{{u"offset"_s, offset}}, this,
+        [this, stale, gen, request, offset](const QJsonValue &v) {
+            if (stale())
+                return;
+            const QJsonObject o = v.toObject();
+            const qint64 revision = o.value("revision"_L1).toInteger();
+            if (offset > 0 && revision != m_load->revision) {
+                refreshDownloads(); // the list changed between pages
+                return;
+            }
+            m_load->revision = revision;
+            const qint64 seq = o.value("seq"_L1).toInteger();
+            const QJsonArray page = o.value("downloads"_L1).toArray();
+            for (const QJsonValue &d : page) {
+                m_load->downloads.append(Download::fromJson(d.toObject()));
+                m_load->seqs.append(seq);
+            }
+            m_load->groups.clear();
+            for (const QJsonValue &g : o.value("groups"_L1).toArray())
+                m_load->groups.append(DownloadGroup::fromJson(g.toObject()));
+            // An older daemon sends everything at once, without a total.
+            const qint64 total = o.value("total"_L1).toInteger(m_load->downloads.size());
+            if (!page.isEmpty() && m_load->downloads.size() < total)
+                fetchPage(gen, request);
+            else
+                finishLoad();
+        },
+        [this, stale](const RpcError &) {
+            // Keep the list we have; the next change event loads it again.
+            if (stale())
+                return;
+            m_load.reset();
+            m_pendingStates.clear();
+        });
+}
+
+void TransfersService::finishLoad()
+{
+    Load load = std::move(*m_load);
+    m_load.reset();
+    QHash<qint64, int> rows;
+    for (int i = 0; i < load.downloads.size(); ++i)
+        rows.insert(load.downloads.at(i).id, i);
+    for (const auto &[seq, d] : std::as_const(m_pendingStates)) {
+        const int row = rows.value(d.id, -1);
+        if (row >= 0 && seq > load.seqs.at(row))
+            load.downloads[row] = d;
+    }
+    m_pendingStates.clear();
+    m_downloads = std::move(load.downloads);
+    m_groups = std::move(load.groups);
+    reindex();
+    Q_EMIT downloadsReset();
+    if (!m_loaded) {
+        m_loaded = true;
+        Q_EMIT loadedChanged();
+    }
 }
 
 void TransfersService::reindex()
@@ -201,10 +255,14 @@ void TransfersService::onNotification(const QString &method, const QJsonValue &p
             Q_EMIT progressChanged(rows);
         Q_EMIT ratesChanged();
     } else if (method == "download.state"_L1) {
-        const Download d = Download::fromJson(params.toObject());
+        const QJsonObject o = params.toObject();
+        const Download d = Download::fromJson(o);
+        if (m_load)
+            m_pendingStates.append({o.value("seq"_L1).toInteger(), d});
         const int row = indexOf(d.id);
         if (row < 0) {
-            refreshDownloads(); // new to us: listChanged follows anyway
+            if (!m_load)
+                refreshDownloads(); // new to us: listChanged follows anyway
             return;
         }
         const bool wasCompleted = m_downloads.at(row).isCompleted();

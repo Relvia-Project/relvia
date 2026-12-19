@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DaemonProcess.h"
+#include "FakeDaemon.h"
 #include "client/FileLists.h"
 #include "client/FriendsService.h"
 #include "models/FriendsModel.h"
@@ -171,6 +172,68 @@ private Q_SLOTS:
 
     // Alice shares files; Bob browses and searches them through the GUI's
     // service, and sees changes arrive.
+    // A big folder comes in pages, folders first: they're put together,
+    // and started over if the friend's list changes meanwhile.
+    void pagedBrowse()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) {
+            return QJsonObject{{"version", "9.9.9"}, {"apiVersion", 1}, {"pid", 1}, {"hostname", "nas"},
+                               {"os", "linux"}, {"arch", "amd64"}, {"startedAt", "2026-12-17T10:00:00Z"},
+                               {"dataDir", "/config"}, {"pathSeparator", "/"}};
+        });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        QStringList folders{u"a"_s, u"b"_s}, files;
+        for (int i = 0; i < 5; ++i)
+            files.append(u"f%1"_s.arg(i));
+        std::function<void(qint64 offset)> beforePage;
+        d.on("browse.list", [&](const QJsonValue &p, bool &) {
+            const qint64 offset = p.toObject().value("offset").toInteger();
+            if (beforePage)
+                beforePage(offset);
+            QJsonArray fo, fi;
+            for (qint64 i = offset; i < std::min<qint64>(offset + 3, folders.size() + files.size()); ++i) {
+                if (i < folders.size())
+                    fo.append(QJsonObject{{"shareId", 1}, {"name", folders[i]}});
+                else
+                    fi.append(QJsonObject{{"name", files[i - folders.size()]}, {"hash", "ab"}});
+            }
+            return QJsonObject{{"friend", "F1"}, {"shareId", 1}, {"path", "x"}, {"online", true},
+                               {"folders", fo}, {"files", fi}, {"total", folders.size() + files.size()}};
+        });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        FileListService lists(&c);
+        c.start();
+        QVERIFY(QTest::qWaitFor([&] { return lists.isConnected(); }, 10000));
+
+        auto l = browse(lists, u"F1"_s, 1, u"x"_s);
+        QVERIFY(l);
+        QCOMPARE(d.callCount(u"browse.list"_s), 3);
+        QCOMPARE(l->folders.size(), 2);
+        QCOMPARE(l->files.size(), 5);
+        QCOMPARE(l->files.first().name, u"f0"_s);
+        QCOMPARE(l->files.last().name, u"f4"_s);
+        QCOMPARE(l->total, 7);
+        QVERIFY(l->online);
+
+        // The friend's list changes after the first page: start over.
+        bool changed = false;
+        beforePage = [&](qint64 offset) {
+            if (offset == 3 && !changed) {
+                changed = true;
+                files.removeFirst();
+                d.notifyAll("filelist.changed", QJsonObject{{"friend", "F1"}});
+            }
+        };
+        l = browse(lists, u"F1"_s, 1, u"x"_s);
+        QVERIFY(l);
+        QCOMPARE(l->files.size(), 4);
+        QCOMPARE(l->files.first().name, u"f1"_s);
+        QCOMPARE(l->folders.size() + l->files.size(), l->total);
+    }
+
     void endToEnd()
     {
         if (DaemonProcess::executable().isEmpty())

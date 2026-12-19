@@ -217,6 +217,85 @@ private Q_SLOTS:
         QVERIFY(!s.isLoaded());
     }
 
+    // A list in pages: they're put together, state events that arrive
+    // between pages apply only over older pages, and a list that changes
+    // between pages is loaded again.
+    void pagedList()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        d.on("uploads.list", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        QJsonArray list;
+        for (int i = 1; i <= 7; ++i)
+            list.append(download(i, 0, u"f%1"_s.arg(i), u"queued"_s, 10, 0, i));
+        qint64 revision = 1;
+        // Called before answering the page at offset: may send events, or
+        // change the list.
+        std::function<void(qint64 offset)> beforePage;
+        d.on("downloads.list", [&](const QJsonValue &p, bool &) {
+            const qint64 offset = p.toObject().value("offset").toInteger();
+            if (beforePage)
+                beforePage(offset);
+            // Pages of 3; the last page is current to a later event.
+            QJsonArray page;
+            for (qint64 i = offset; i < std::min<qint64>(offset + 3, list.size()); ++i)
+                page.append(list.at(i));
+            return QJsonObject{{"downloads", page},
+                               {"groups", QJsonArray()},
+                               {"total", list.size()},
+                               {"revision", revision},
+                               {"seq", offset >= 6 ? 12 : 10}};
+        });
+        QVERIFY(d.listen());
+        auto state = [&](qint64 id, const QString &st, qint64 seq) {
+            QJsonObject o = download(id, 0, u"f%1"_s.arg(id), st, 10, 0, id);
+            o.insert("seq", seq);
+            d.notifyAll("download.state", o);
+        };
+        beforePage = [&](qint64 offset) {
+            if (offset != 3)
+                return;
+            state(2, u"active"_s, 11);    // newer than its page (seq 10): applies
+            state(5, u"failed"_s, 9);     // older than its page, which comes now
+            state(7, u"paused"_s, 11);    // older than the last page (seq 12)
+            list[6] = download(7, 0, u"f7"_s, u"completed"_s, 10, 10, 7);
+        };
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        DownloadsModel model(&s);
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+        QCOMPARE(s.downloads().size(), 7);
+        QCOMPARE(d.callCount(u"downloads.list"_s), 3);
+        QCOMPARE(model.rowCount(), 7);
+        for (int i = 0; i < 7; ++i)
+            QCOMPARE(s.downloads().at(i).id, i + 1);
+        QCOMPARE(s.download(2)->state, u"active"_s);
+        QCOMPARE(s.download(5)->state, u"queued"_s);
+        QCOMPARE(s.download(7)->state, u"completed"_s);
+
+        // The list changes while it's being loaded again: start over.
+        bool changed = false;
+        beforePage = [&](qint64 offset) {
+            if (offset == 3 && !changed) {
+                changed = true;
+                list.removeAt(0);
+                ++revision;
+            }
+        };
+        const int calls = d.callCount(u"downloads.list"_s);
+        d.notifyAll("download.listChanged", QJsonObject());
+        QTRY_COMPARE(s.downloads().size(), 6);
+        QCOMPARE(s.downloads().first().id, 2);
+        QCOMPARE(s.downloads().last().id, 7);
+        // Two pages, then the restart's two (six downloads now).
+        QCOMPARE(d.callCount(u"downloads.list"_s) - calls, 2 + 2);
+    }
+
     // Bob downloads Alice's files through the GUI's service: a file, a
     // folder, pause, resume and cancel; Alice sees the uploads.
     void endToEnd()

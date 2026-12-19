@@ -11,6 +11,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
 
 class DaemonClient;
 
@@ -75,6 +76,9 @@ struct BrowseListing
     bool online = false;
     QList<BrowseFolder> folders;
     QList<BrowseFile> files;
+    // Entries in the folder (folders and files); browse.list returns them
+    // in pages, which FileListService::browse puts together.
+    qint64 total = 0;
 
     static BrowseListing fromJson(const QJsonObject &o);
 };
@@ -155,6 +159,8 @@ public:
 
     bool isConnected() const { return m_connected; }
 
+    // The whole folder: big ones are fetched page by page, and fetched
+    // again if the friend's list changes meanwhile.
     void browse(const QString &friendId, qint64 shareId, const QString &path, QObject *context,
                 std::function<void(const BrowseListing &)> onResult,
                 std::function<void(const RpcError &)> onError = {});
@@ -168,6 +174,8 @@ Q_SIGNALS:
     void connectedChanged(bool connected);
 
 private:
+    struct BrowseLoad;
+    void browsePage(const std::shared_ptr<BrowseLoad> &load);
     void onClientState();
 
     DaemonClient *m_client;

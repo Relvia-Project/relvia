@@ -93,7 +93,11 @@ Q_SIGNALS:
 private:
     void onClientState();
     void onNotification(const QString &method, const QJsonValue &params);
+    // Loads the list, a page at a time (see fetchPage); the current one
+    // stays until the whole new one is in.
     void refreshDownloads();
+    void fetchPage(quint64 gen, quint64 request);
+    void finishLoad();
     void setUploads(const QJsonObject &o);
     void reindex();
     void call(const QString &method, const QJsonValue &params, QObject *context,
@@ -108,6 +112,20 @@ private:
     quint64 m_listRequest = 0;
     QList<Download> m_downloads;
     QList<DownloadGroup> m_groups;
+
+    // A list being loaded, page by page.
+    struct Load
+    {
+        QList<Download> downloads;
+        QList<qint64> seqs; // per download: the event seq its page was current to
+        QList<DownloadGroup> groups;
+        qint64 revision = 0;
+    };
+    std::optional<Load> m_load;
+    // download.state events received while loading, with their seq: those
+    // newer than a download's page apply on top of it.
+    QList<std::pair<qint64, Download>> m_pendingStates;
+
     QHash<qint64, int> m_rows;
     QHash<QString, qint64> m_unfinished; // "hash:size" -> id
     QHash<QString, qint64> m_completed;
