@@ -100,25 +100,6 @@ QString joinDaemonPath(const QString &dir, const QString &name)
     return dir.endsWith(sep) ? dir + name : dir + sep + name;
 }
 
-// The folder a folder download created: a file's folder with its relDir
-// taken off.
-QString groupRoot(const QList<const Download *> &members)
-{
-    for (const Download *d : members) {
-        QString dir = d->dir;
-        const qsizetype depth = d->relDir.isEmpty() ? 0 : d->relDir.count(u'/') + 1;
-        for (qsizetype i = 0; i < depth; ++i) {
-            const qsizetype cut = std::max(dir.lastIndexOf(u'/'), dir.lastIndexOf(u'\\'));
-            if (cut <= 0)
-                break;
-            dir.truncate(cut);
-        }
-        if (!dir.isEmpty())
-            return dir;
-    }
-    return {};
-}
-
 QTreeView *makeView(QTreeView *view, const QString &name)
 {
     view->setUniformRowHeights(true);
@@ -382,7 +363,7 @@ QString TransfersPage::selectedPath(bool *isFolder) const
             return {};
         if (isFolder)
             *isFolder = true;
-        return groupRoot(members);
+        return downloadGroupRoot(members);
     }
     return {};
 }

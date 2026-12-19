@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "client/DownloadNotices.h"
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
@@ -12,11 +14,11 @@ class FriendsService;
 class TransfersService;
 class QAction;
 class QMenu;
-struct Download;
 
 // The notification area icon: connection state, speeds and friends in its
 // tooltip, a menu (open, pause or resume all downloads, quit), and desktop
-// notifications for finished downloads, friend requests and friends coming
+// notifications for finished downloads (a folder download once, and
+// several finishing together in one), friend requests and friends coming
 // online, as AppSettings allows.
 class TrayIcon : public QObject
 {
@@ -32,22 +34,25 @@ public:
 
 Q_SIGNALS:
     void showWindowRequested();
+    // downloadId 0: just the page.
     void showTransfersRequested(qint64 downloadId);
+    void showDownloadGroupRequested(qint64 groupId);
     void showFriendsRequested();
     void quitRequested();
 
 private:
-    enum class Clicked { Nothing, Download, Request, Friend };
+    enum class Clicked { Nothing, Download, Group, Downloads, Request, Friend };
 
     void updateVisibility();
     void updateState();
     void updateMenu();
-    void onDownloadCompleted(const Download &d);
+    void onDownloadsFinished(const QList<DownloadNotices::Item> &items);
     void onFriendsReset();
     void onFriendUpdated(int index);
     void onRequestsChanged();
     void onMessageClicked();
-    void notify(Clicked what, const QString &title, const QString &text, qint64 downloadId = 0,
+    // id: the download or folder download clicking shows.
+    void notify(Clicked what, const QString &title, const QString &text, qint64 id = 0,
                 const QString &path = {});
     void pauseAll(bool pause);
 
@@ -55,6 +60,7 @@ private:
     FriendsService *m_friends;
     TransfersService *m_transfers;
     FileActions *m_files;
+    DownloadNotices *m_notices;
     QSystemTrayIcon *m_tray;
     QMenu *m_menu;
     QAction *m_pause;
@@ -70,6 +76,6 @@ private:
 
     // What the last notification was about, for when it's clicked.
     Clicked m_clicked = Clicked::Nothing;
-    qint64 m_clickedDownload = 0;
+    qint64 m_clickedId = 0;
     QString m_clickedPath;
 };

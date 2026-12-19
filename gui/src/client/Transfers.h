@@ -58,6 +58,10 @@ struct DownloadGroup
     static DownloadGroup fromJson(const QJsonObject &o);
 };
 
+// The folder a folder download created (daemon-side), from its members'
+// folders; empty if none tells.
+QString downloadGroupRoot(const QList<const Download *> &members);
+
 // One running download in a download.progress event.
 struct DownloadProgress
 {

@@ -153,6 +153,11 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
         showPage(m_transfersPage);
         m_transfersPage->showDownload(id);
     });
+    connect(m_tray, &TrayIcon::showDownloadGroupRequested, this, [this](qint64 id) {
+        bringToFront();
+        showPage(m_transfersPage);
+        m_transfersPage->showGroup(id);
+    });
     connect(m_tray, &TrayIcon::quitRequested, this, &MainWindow::quit);
     // Signing out or shutting down quits without asking anything.
     connect(qApp, &QGuiApplication::commitDataRequest, this, [this] { saveSettings(); });

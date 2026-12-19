@@ -5,6 +5,8 @@
 #include <QJsonArray>
 #include <QLocale>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -231,4 +233,21 @@ QString TransferFormat::eta(qint64 seconds)
             .arg(hours)
             .arg(minutes % 60);
     return QCoreApplication::translate("TransferFormat", "%n days", nullptr, int(hours / 24));
+}
+
+QString downloadGroupRoot(const QList<const Download *> &members)
+{
+    for (const Download *d : members) {
+        QString dir = d->dir;
+        const qsizetype depth = d->relDir.isEmpty() ? 0 : d->relDir.count(u'/') + 1;
+        for (qsizetype i = 0; i < depth; ++i) {
+            const qsizetype cut = std::max(dir.lastIndexOf(u'/'), dir.lastIndexOf(u'\\'));
+            if (cut <= 0)
+                break;
+            dir.truncate(cut);
+        }
+        if (!dir.isEmpty())
+            return dir;
+    }
+    return {};
 }

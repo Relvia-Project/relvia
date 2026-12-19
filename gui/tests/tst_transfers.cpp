@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DaemonProcess.h"
 #include "FakeDaemon.h"
+#include "client/DownloadNotices.h"
 #include "client/FileLists.h"
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
@@ -299,6 +300,100 @@ private Q_SLOTS:
         QCOMPARE(s.downloads().last().id, 7);
         // Two pages, then the restart's two (six downloads now).
         QCOMPARE(d.callCount(u"downloads.list"_s) - calls, 2 + 2);
+    }
+
+    // Finished downloads become notices: a folder download once, when the
+    // last of its files is done (also when that one failed), downloads
+    // finishing close together in one notice, and nothing for a folder
+    // download removed before it finished.
+    void downloadNotices()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        d.on("uploads.list", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        // In a folder download: Album/CD1/name.
+        auto member = [](qint64 id, qint64 group, const QString &state) {
+            QJsonObject o = download(id, group, u"t%1.flac"_s.arg(id), state, 10, 0, id);
+            o.insert("dir", "/dl/Album/CD1");
+            o.insert("relDir", "CD1");
+            return o;
+        };
+        QJsonArray list{download(1, 0, "one.mkv", "queued", 10, 0, 1),
+                        download(2, 0, "two.mkv", "queued", 10, 0, 2),
+                        member(3, 7, u"queued"_s), member(4, 7, u"queued"_s), member(5, 7, u"active"_s),
+                        member(6, 8, u"queued"_s),
+                        member(10, 9, u"queued"_s), member(11, 9, u"queued"_s)};
+        QJsonArray groups{QJsonObject{{"id", 7}, {"name", "Album"}, {"dir", "/dl"}},
+                          QJsonObject{{"id", 8}, {"name", "Single"}, {"dir", "/dl"}},
+                          QJsonObject{{"id", 9}, {"name", "Gone"}, {"dir", "/dl"}}};
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list}, {"groups", groups}};
+        });
+        QVERIFY(d.listen());
+        // Changes a download in the daemon and sends its event.
+        auto change = [&](qint64 id, const QString &state) {
+            for (qsizetype i = 0; i < list.size(); ++i) {
+                QJsonObject o = list.at(i).toObject();
+                if (o.value("id").toInteger() != id)
+                    continue;
+                o.insert("state", state);
+                if (state == "completed"_L1)
+                    o.insert("path", o.value("dir").toString() + u'/' + o.value("name").toString());
+                list[i] = o;
+                d.notifyAll("download.state", o);
+            }
+        };
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        DownloadNotices notices(&s);
+        notices.setDelay(300);
+        QList<QList<DownloadNotices::Item>> got;
+        connect(&notices, &DownloadNotices::finished, this,
+                [&](const QList<DownloadNotices::Item> &items) { got.append(items); });
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+
+        // Two of the album's three: nothing yet.
+        change(3, u"completed"_s);
+        change(4, u"completed"_s);
+        QTest::qWait(600);
+        QVERIFY(got.isEmpty());
+        // Two files, and the album's last fails: one notice for all three.
+        change(1, u"completed"_s);
+        change(2, u"completed"_s);
+        change(5, u"failed"_s);
+        QTRY_COMPARE(got.size(), 1);
+        const QList<DownloadNotices::Item> &three = got.first();
+        QCOMPARE(three.size(), 3);
+        QCOMPARE(three[0].downloadId, 1);
+        QCOMPARE(three[0].path, u"/dl/one.mkv"_s);
+        QCOMPARE(three[1].name, u"two.mkv"_s);
+        QCOMPARE(three[2].groupId, 7);
+        QCOMPARE(three[2].name, u"Album"_s);
+        QCOMPARE(three[2].path, u"/dl/Album"_s);
+        QCOMPARE(three[2].files, 3);
+        QCOMPARE(three[2].failed, 1);
+
+        // A folder download of one file, alone.
+        change(6, u"completed"_s);
+        QTRY_COMPARE(got.size(), 2);
+        QCOMPARE(got[1].size(), 1);
+        QCOMPARE(got[1][0].groupId, 8);
+        QCOMPARE(got[1][0].failed, 0);
+
+        // Removed before it finished: nothing.
+        change(10, u"completed"_s);
+        list.removeAt(list.size() - 1);
+        list.removeAt(list.size() - 1);
+        groups.removeAt(2);
+        d.notifyAll("download.listChanged", QJsonObject());
+        QTRY_VERIFY(!s.download(10));
+        QTest::qWait(600);
+        QCOMPARE(got.size(), 2);
     }
 
     // Lost events reload the list: a gap in the seqs of download.state, a

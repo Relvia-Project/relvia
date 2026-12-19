@@ -9,7 +9,10 @@
 #include "views/AppSettings.h"
 #include "views/FileActions.h"
 
+#include <QLocale>
 #include <QMenu>
+
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -26,6 +29,7 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
     , m_friends(friends)
     , m_transfers(transfers)
     , m_files(files)
+    , m_notices(new DownloadNotices(transfers, this))
     , m_tray(new QSystemTrayIcon(this))
     , m_menu(new QMenu)
     , m_icon(AppIcon::icon())
@@ -58,7 +62,7 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
         updateState();
     });
     connect(m_transfers, &TransfersService::ratesChanged, this, &TrayIcon::updateState);
-    connect(m_transfers, &TransfersService::downloadCompleted, this, &TrayIcon::onDownloadCompleted);
+    connect(m_notices, &DownloadNotices::finished, this, &TrayIcon::onDownloadsFinished);
     connect(m_friends, &FriendsService::summaryChanged, this, &TrayIcon::updateState);
     connect(m_friends, &FriendsService::friendsReset, this, &TrayIcon::onFriendsReset);
     connect(m_friends, &FriendsService::friendUpdated, this, &TrayIcon::onFriendUpdated);
@@ -137,25 +141,54 @@ void TrayIcon::showMessage(const QString &title, const QString &text)
     m_tray->showMessage(title, text, m_icon);
 }
 
-void TrayIcon::notify(Clicked what, const QString &title, const QString &text, qint64 downloadId,
+void TrayIcon::notify(Clicked what, const QString &title, const QString &text, qint64 id,
                       const QString &path)
 {
     if (!m_tray->isVisible() || !QSystemTrayIcon::supportsMessages())
         return;
     m_clicked = what;
-    m_clickedDownload = downloadId;
+    m_clickedId = id;
     m_clickedPath = path;
     m_tray->showMessage(title, text, m_icon);
 }
 
-void TrayIcon::onDownloadCompleted(const Download &d)
+void TrayIcon::onDownloadsFinished(const QList<DownloadNotices::Item> &items)
 {
-    if (!AppSettings::instance()->notifyDownloads())
+    if (items.isEmpty() || !AppSettings::instance()->notifyDownloads())
         return;
-    QString text = d.name;
-    if (m_files->isMapped(d.path))
+    // Explicit forms until translations (with numerus rules) exist.
+    const QLocale loc;
+    if (items.size() > 1) {
+        // Several at once: their names, and the Transfers page on a click.
+        constexpr qsizetype Named = 3;
+        QStringList names;
+        for (qsizetype i = 0; i < std::min(items.size(), Named); ++i)
+            names.append(items.at(i).name);
+        QString text = names.join(u", "_s);
+        if (const qsizetype more = items.size() - Named; more == 1)
+            text = tr("%1 and 1 more").arg(text);
+        else if (more > 1)
+            text = tr("%1 and %2 more").arg(text, loc.toString(more));
+        notify(Clicked::Downloads, tr("%1 downloads finished").arg(loc.toString(items.size())), text);
+        return;
+    }
+    const DownloadNotices::Item &it = items.first();
+    QString text;
+    if (it.groupId == 0)
+        text = it.name;
+    else if (it.failed > 0) // so at least two files
+        text = tr("%1: %2 of %3 files downloaded")
+                   .arg(it.name, loc.toString(it.files - it.failed), loc.toString(it.files));
+    else if (it.files == 1)
+        text = tr("%1: 1 file downloaded").arg(it.name);
+    else
+        text = tr("%1: %2 files downloaded").arg(it.name, loc.toString(it.files));
+    if (m_files->isMapped(it.path))
         text += u'\n' + tr("Click to show it in its folder.");
-    notify(Clicked::Download, tr("Download finished"), text, d.id, d.path);
+    if (it.groupId == 0)
+        notify(Clicked::Download, tr("Download finished"), text, it.downloadId, it.path);
+    else
+        notify(Clicked::Group, tr("Download finished"), text, it.groupId, it.path);
 }
 
 void TrayIcon::onFriendsReset()
@@ -212,7 +245,17 @@ void TrayIcon::onMessageClicked()
         if (m_files->isMapped(m_clickedPath))
             m_files->showInFolder(m_clickedPath, nullptr);
         else
-            Q_EMIT showTransfersRequested(m_clickedDownload);
+            Q_EMIT showTransfersRequested(m_clickedId);
+        break;
+    case Clicked::Group:
+        // The folder it made, selected in the folder holding it.
+        if (m_files->isMapped(m_clickedPath))
+            m_files->showInFolder(m_clickedPath, nullptr);
+        else
+            Q_EMIT showDownloadGroupRequested(m_clickedId);
+        break;
+    case Clicked::Downloads:
+        Q_EMIT showTransfersRequested(0);
         break;
     case Clicked::Request:
     case Clicked::Friend:
