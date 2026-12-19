@@ -191,3 +191,44 @@ func TestHelloFirst(t *testing.T) {
 		return a.state(b).Name == "Renamed" || b.state(a).Name == "Renamed"
 	})
 }
+
+// TestStopWaitsForStreamHandlers: Stop returns only after every OnStream
+// call has, since callers close what handlers use (the database, the
+// uploader) right after it.
+func TestStopWaitsForStreamHandlers(t *testing.T) {
+	entered := make(chan struct{})
+	var finished atomic.Bool
+	b := newNodeWith(t, "Bob", false, func(o *Options) {
+		o.OnStream = func(_ identity.PeerID, _ *pb.Envelope, st *quic.Stream) {
+			close(entered)
+			io.Copy(io.Discard, st) // until Stop closes the connection
+			time.Sleep(200 * time.Millisecond)
+			finished.Store(true)
+		}
+	})
+	a := newNode(t, "Alice", false)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "online", 10*time.Second, func() bool {
+		return a.state(b).State == Online && b.state(a).State == Online
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := a.m.OpenStream(ctx, b.id.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &pb.Envelope{Msg: &pb.Envelope_FileListRequest{FileListRequest: &pb.FileListRequest{}}}
+	if err := WriteFrame(st, req); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("handler not called")
+	}
+	b.stop()
+	if !finished.Load() {
+		t.Fatal("Stop returned while a stream handler was still running")
+	}
+}

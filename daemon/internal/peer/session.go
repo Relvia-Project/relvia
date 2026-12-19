@@ -210,7 +210,13 @@ func (s *session) acceptStreams() {
 		if err != nil {
 			return
 		}
+		if !s.m.trackHandler() {
+			st.CancelRead(streamRefused)
+			st.CancelWrite(streamRefused)
+			return
+		}
 		go func() {
+			defer s.m.handlers.Done()
 			st.SetReadDeadline(time.Now().Add(helloTimeout))
 			env, err := readFrame(st)
 			st.SetReadDeadline(time.Time{})
@@ -233,6 +239,19 @@ func (s *session) acceptStreams() {
 			h(s.peer, env, st)
 		}()
 	}
+}
+
+// trackHandler counts a new stream handler for Stop to wait for; false once
+// the manager is stopping. Stop cancels m.ctx before it takes mu, so an Add
+// made here under mu either happens before Stop waits or not at all.
+func (m *Manager) trackHandler() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ctx.Err() != nil {
+		return false
+	}
+	m.handlers.Add(1)
+	return true
 }
 
 // relayStream serves a stream opened for relaying, reporting false for

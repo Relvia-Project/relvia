@@ -262,6 +262,11 @@ type Manager struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// handlers counts running OnStream calls, so Stop returns only after
+	// they have: callers close what the handlers use (the database, the
+	// uploader) right after Stop. Added to under mu, before Stop's cancel
+	// is seen there (see trackHandler).
+	handlers sync.WaitGroup
 
 	features   []string
 	isPublic   func(netip.Addr) bool
@@ -575,6 +580,9 @@ func (m *Manager) Stop() {
 		ln.Close()
 	}
 	m.wg.Wait()
+	// The sessions are closed, so handlers' stream reads and writes fail
+	// and they return.
+	m.handlers.Wait()
 	m.mu.Lock()
 	tr, udp := m.tr, m.udp
 	m.mu.Unlock()
