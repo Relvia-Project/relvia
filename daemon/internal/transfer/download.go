@@ -1296,9 +1296,23 @@ type bitfield []byte
 
 func newBitfield(n int64) bitfield { return make(bitfield, (n+7)/8) }
 
-func (b bitfield) has(i int64) bool { return int(i/8) < len(b) && b[i/8]&(1<<(i%8)) != 0 }
-func (b bitfield) set(i int64)      { b[i/8] |= 1 << (i % 8) }
-func (b bitfield) clear(i int64)    { b[i/8] &^= 1 << (i % 8) }
+// in reports whether chunk i falls inside the bitfield. Indexes come from
+// the wire, so has, set and clear ignore anything out of range.
+func (b bitfield) in(i int64) bool { return i >= 0 && i/8 < int64(len(b)) }
+
+func (b bitfield) has(i int64) bool { return b.in(i) && b[i/8]&(1<<(i%8)) != 0 }
+
+func (b bitfield) set(i int64) {
+	if b.in(i) {
+		b[i/8] |= 1 << (i % 8)
+	}
+}
+
+func (b bitfield) clear(i int64) {
+	if b.in(i) {
+		b[i/8] &^= 1 << (i % 8)
+	}
+}
 
 func (b bitfield) count() int {
 	n := 0

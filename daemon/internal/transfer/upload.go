@@ -264,12 +264,14 @@ func (u *Uploader) serveHashList(p identity.PeerID, req *pb.HashListRequest, st 
 }
 
 func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.Stream) {
+	// Range-check the wire values before converting: a uint64 >= 2^63
+	// would turn negative as an int64 and slip past the bounds check.
 	size := int64(req.Size)
-	i := int64(req.Index)
-	if i >= index.ChunkCount(size) {
+	if size < 0 || req.Index >= uint64(index.ChunkCount(size)) {
 		refuseChunk(st, pb.TransferStatus_TRANSFER_NOT_FOUND)
 		return
 	}
+	i := int64(req.Index)
 	f, status := u.lookup(p, req.RootHash, size)
 	if status != pb.TransferStatus_TRANSFER_OK {
 		refuseChunk(st, status)

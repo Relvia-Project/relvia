@@ -4,6 +4,7 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -114,5 +115,48 @@ func TestStreamsAndMessages(t *testing.T) {
 				return false
 			}
 		}
+	})
+}
+
+// TestHandlerPanics: a handler that panics on what a friend sent resets
+// that stream, or closes that session, and the daemon carries on.
+func TestHandlerPanics(t *testing.T) {
+	b := newNodeWith(t, "Bob", false, func(o *Options) {
+		o.OnStream = func(identity.PeerID, *pb.Envelope, *quic.Stream) { panic("stream boom") }
+		o.OnMessage = func(identity.PeerID, *pb.Envelope) { panic("message boom") }
+	})
+	a := newNode(t, "Alice", false)
+	a.add(b)
+	b.add(a)
+	online := func() bool { return a.state(b).State == Online && b.state(a).State == Online }
+	waitFor(t, "online", 10*time.Second, online)
+	first := a.state(b).ConnectedAt
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := a.m.OpenStream(ctx, b.id.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFrame(st, &pb.Envelope{Msg: &pb.Envelope_FileListRequest{FileListRequest: &pb.FileListRequest{}}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var serr *quic.StreamError
+	if _, err := ReadFrame(st); !errors.As(err, &serr) || serr.ErrorCode != streamRefused {
+		t.Fatalf("stream after a panic: %v", err)
+	}
+	if !online() {
+		t.Fatal("a stream panic dropped the session")
+	}
+
+	upd := &pb.Envelope{Msg: &pb.Envelope_FileListUpdate{FileListUpdate: &pb.FileListUpdate{Revision: 7}}}
+	if err := a.m.Send(b.id.ID, upd); err != nil {
+		t.Fatal(err)
+	}
+	// Bob closes that session but keeps running: the friends reconnect.
+	waitFor(t, "a new session", 30*time.Second, func() bool {
+		return online() && a.state(b).ConnectedAt.After(first)
 	})
 }

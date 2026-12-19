@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -160,7 +161,9 @@ func (s *session) run() {
 			// Messages for other components (file lists, ...); unknown
 			// ones from a newer version are ignored there.
 			if h := s.m.opts.OnMessage; h != nil {
-				h(s.peer, env)
+				if !s.deliver(h, env) {
+					return
+				}
 			}
 		}
 	}
@@ -184,9 +187,31 @@ func (s *session) acceptStreams() {
 				st.CancelWrite(streamRefused)
 				return
 			}
+			defer func() {
+				if r := recover(); r != nil {
+					s.log.Error("stream handler panicked", "panic", r, "stack", string(debug.Stack()))
+					st.CancelRead(streamRefused)
+					st.CancelWrite(streamRefused)
+				}
+			}()
 			h(s.peer, env, st)
 		}()
 	}
+}
+
+// deliver hands a control message to OnMessage. A handler that panics on
+// what a friend sent must not take the daemon down: log it, close the
+// session and report false.
+func (s *session) deliver(h func(identity.PeerID, *pb.Envelope), env *pb.Envelope) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("message handler panicked", "panic", r, "stack", string(debug.Stack()))
+			s.close(codeProtocol, "internal error")
+			ok = false
+		}
+	}()
+	h(s.peer, env)
+	return true
 }
 
 func (s *session) pinger() {
