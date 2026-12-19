@@ -5,7 +5,8 @@
 # port forwarding); B is on the "internet". A and C know each other's keys
 # but can't reach each other's LAN addresses. They should end up connected
 # directly: through B's introduction, or (UPNP=1) through the port mapping
-# A's router grants.
+# A's router grants. With RELAY=1 they can't (both routers pick a new port
+# per destination), and must connect through B, which relays.
 #
 # Usage: scripts/nat/nat-test.sh [BIN_DIR] [MASQUERADE_FLAGS]
 #   BIN_DIR           linux/amd64 relviad and relvia (built when omitted)
@@ -21,6 +22,10 @@
 #                address STUN reports, and C connects to it
 #   STUNONLY=1   stop after checking what STUN told A (with --random: a
 #                symmetric NAT)
+#   RELAY=1      both routers MASQUERADE --random (symmetric NAT, so the
+#                introduction fails) and B relays: A and C must connect
+#                through B, and A downloads a file from C over the relay
+#   RELAYLIMIT=4MiB/s  B's relay limit with RELAY=1 (default: B's default)
 #   WAIT=120     seconds to wait for A and C to connect
 #   KEEP=1       leave the containers running afterwards
 # A STUN server on the internet (two ports) is configured everywhere, so A
@@ -33,6 +38,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # go once MSYS_NO_PATHCONV is set.
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 BIN="${1:-}"; RANDOM_NAT="${2:-}"
+[ "${RELAY:-}" ] && RANDOM_NAT=--random
 if [ -z "$BIN" ]; then
   BIN="$(native "$(mktemp -d)")"
   [ -n "$BIN" ] || exit 1
@@ -128,6 +134,9 @@ if [ "${UPNP:-}" ]; then
   for i in $(seq 1 30); do r rlv-a net status | grep -q "^Port mapping: *mapped" && break; sleep 1; done
   echo "== A's port mapping after ${i}s"; r rlv-a net status | grep -A1 "Port mapping\|Friend code"
 fi
+if [ "${RELAY:-}" ]; then
+  r rlv-b net set --relay on ${RELAYLIMIT:+--relay-limit $RELAYLIMIT} >/dev/null
+fi
 A=$(r rlv-a code); B=$(r rlv-b code); C=$(r rlv-c code)
 echo "== no direct path: A -> C's LAN address"
 docker exec rlv-a sh -c 'timeout 2 ping -c1 -W1 10.2.0.10 >/dev/null && echo REACHABLE || echo unreachable'
@@ -152,6 +161,36 @@ echo "--- b net status"; r rlv-b net status
 echo "--- router conntrack (r1)"; docker exec rlv-r1 sh -c 'cat /proc/net/nf_conntrack 2>/dev/null | grep udp | head; conntrack -L -p udp 2>/dev/null | head'
 ok=1
 r rlv-a friends 2>/dev/null | grep Carol | grep -qw online && ok=0
+if [ "${RELAY:-}" ] && [ $ok = 0 ]; then
+  if ! r rlv-a friends | grep Carol | grep -q "relayed by Bob"; then
+    echo "FAIL: A and C connected, but not through Bob's relay"; ok=1
+  else
+    echo "== C shares a file; A downloads it through the relay"
+    docker exec rlv-c sh -c 'mkdir -p /data/share && head -c 16777216 /dev/urandom > /data/share/file.bin'
+    r rlv-c shares add --name Stuff /data/share >/dev/null
+    docker exec rlv-a mkdir -p /data/dl
+    for i in $(seq 1 60); do
+      r rlv-a browse Carol Stuff 2>/dev/null | grep -q file.bin && break
+      sleep 1
+    done
+    start=$(date +%s)
+    r rlv-a get --to /data/dl Carol Stuff/file.bin
+    want=$(docker exec rlv-c sha256sum /data/share/file.bin | cut -d' ' -f1)
+    got=
+    for i in $(seq 1 ${WAIT:-120}); do
+      got=$(docker exec rlv-a sh -c 'sha256sum /data/dl/file.bin 2>/dev/null' | cut -d' ' -f1)
+      [ "$got" = "$want" ] && break
+      sleep 1
+    done
+    echo "--- a downloads"; r rlv-a downloads
+    echo "--- b net status (relay)"; r rlv-b net status | grep -A3 "^Relay"
+    if [ "$got" = "$want" ]; then
+      echo "== 16 MiB downloaded through the relay in $(( $(date +%s) - start ))s, checksum ok"
+    else
+      echo "FAIL: the download through the relay didn't finish intact"; ok=1
+    fi
+  fi
+fi
 [ "${KEEP:-}" ] || cleanup
 [ $ok = 0 ] && echo "PASS: A and C connected" || echo "FAIL: A and C didn't connect"
 [ $stun_ok = 0 ] || { echo "FAIL: STUN didn't give A's class before any friend"; ok=1; }
