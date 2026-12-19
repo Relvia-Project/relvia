@@ -229,7 +229,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("config: index.rescan_interval: %w", err)
 	}
-	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, opts.Config.Index.MaxWatches, rescan)
+	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, opts.Config.Index.MaxWatches, rescan, opts.Paths)
 	onStop(sh.stop)
 	sh.register(srv)
 	fl = filelist.New(ctx, filelist.Options{

@@ -110,3 +110,26 @@ func TestSharesEndToEnd(t *testing.T) {
 		t.Fatal("share still listed")
 	}
 }
+
+// TestOwnFoldersNotShared: the daemon's own folder (--home) and its logs
+// can't be shared, and a share of a folder holding them leaves out the
+// daemon's files (keys, database, config, logs) but not other subfolders.
+func TestOwnFoldersNotShared(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "relvia")
+	c, _ := startDaemonIn(t, home, "")
+	writeFiles(t, base, map[string]string{"music/a.mp3": "a", "relvia/downloads/song.mp3": "song"})
+	for _, p := range []string{home, filepath.Join(home, "logs")} {
+		if err := c.Call(ctxT(t), "shares.add", api.ShareAddParams{Path: p}, nil); rpcCode(err) != control.CodeInvalidParams {
+			t.Fatalf("sharing %s: %v", p, err)
+		}
+	}
+	sh := call[api.Share](t, c, "shares.add", api.ShareAddParams{Path: base})
+	eventually(t, "indexed", func() bool {
+		s, _ := shareByID(t, c, sh.ID)
+		return s.Files >= 2 && call[api.IndexStatus](t, c, "index.status", nil).State == "idle"
+	})
+	if s, _ := shareByID(t, c, sh.ID); s.Files != 2 {
+		t.Fatalf("%d files shared, want music/a.mp3 and relvia/downloads/song.mp3", s.Files)
+	}
+}

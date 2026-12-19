@@ -7,6 +7,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -279,6 +281,75 @@ func TestSubdirScanSkipsIgnoredAncestors(t *testing.T) {
 	got := e.files()
 	if len(got) != 1 || got["ok/a.txt"].Size != 1 {
 		t.Fatalf("indexed %v", got)
+	}
+}
+
+// TestOwnFilesNotIndexed: a share holding the daemon's folders (as on a
+// NAS with --home /srv/relvia) skips the daemon's own files and its log
+// folder, but not other subfolders (where the system service keeps its
+// downloads). What was indexed there before goes at the next full scan.
+func TestOwnFilesNotIndexed(t *testing.T) {
+	e := newEnv(t)
+	for p, data := range map[string]string{
+		"music/a.mp3":                   "a",
+		"relvia/config.toml":            "c",
+		"relvia/relvia.db":              "db",
+		"relvia/relvia.db-wal":          "wal",
+		"relvia/identity-key.pem":       "key",
+		"relvia/control-key.pem":        "k",
+		"relvia/logs/relviad.log":       "log",
+		"relvia/downloads/song.mp3":     "song",
+		"backup/identity-key-RLV-X.pem": "old key", // ignored by name anywhere
+	} {
+		e.write(p, data)
+	}
+	indexed := func() []string {
+		var out []string
+		for p := range e.files() {
+			out = append(out, p)
+		}
+		slices.Sort(out)
+		return out
+	}
+	// Without exclusions, only the names are ignored.
+	e.scan("")
+	if got := indexed(); !slices.Equal(got, []string{"music/a.mp3", "relvia/config.toml",
+		"relvia/downloads/song.mp3", "relvia/logs/relviad.log"}) {
+		t.Fatalf("indexed %q", got)
+	}
+
+	own := filepath.Join(e.sh.Path, "relvia")
+	if runtime.GOOS == "windows" {
+		own = strings.ToUpper(own) // the same folder
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	e.ix = New(ctx, Options{Store: e.db, NoLowPriority: true, OwnFiles: []string{own},
+		Exclude: []string{filepath.Join(own, "logs")}})
+	// Changes there (the daemon's database writes) don't start scans.
+	if e.ix.indexable(e.sh.Path, "relvia") || e.ix.indexable(e.sh.Path, "relvia/logs") ||
+		!e.ix.indexable(e.sh.Path, "relvia/downloads") {
+		t.Fatal("indexable")
+	}
+	e.scan("")
+	if got := indexed(); !slices.Equal(got, []string{"music/a.mp3", "relvia/downloads/song.mp3"}) {
+		t.Fatalf("indexed %q", got)
+	}
+	if ok, err := e.ix.AddFile(ctx, e.sh, "relvia/copy.bin", nil, nil); ok || err != nil {
+		t.Fatalf("AddFile in the daemon's folder: %v %v", ok, err)
+	}
+
+	// A share of the daemon's folder itself (refused when added, but
+	// older ones may exist): only its subfolders.
+	sh := store.Share{Path: own, Name: "own", AllFriends: true, CreatedAt: time.Now()}
+	var err error
+	if sh.ID, err = e.db.AddShare(ctx, sh); err != nil {
+		t.Fatal(err)
+	}
+	e.sh = sh
+	e.scan("")
+	if got := indexed(); !slices.Equal(got, []string{"downloads/song.mp3"}) {
+		t.Fatalf("own folder share indexed %q", got)
 	}
 }
 

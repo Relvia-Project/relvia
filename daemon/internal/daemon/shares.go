@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
+	"git.drakia.xyz/Relvia/slop/daemon/internal/config"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/index"
@@ -41,6 +42,9 @@ type shares struct {
 	// index.setSettings.
 	rescan atomic.Int64 // time.Duration
 	ignore []string     // guarded by mu
+	// own: the daemon's data, config and log folders. Its files there are
+	// never shared (see index.Options.OwnFiles).
+	own config.Paths
 	// onListChanged is called when what friends see may have changed:
 	// files indexed or removed, or share settings.
 	onListChanged func()
@@ -56,14 +60,16 @@ type shares struct {
 const rescanCheck = time.Minute
 
 func newShares(ctx context.Context, db *store.Store, srv *control.Server, fr *friends, log *slog.Logger,
-	ignore []string, maxWatches int, rescan time.Duration) *shares {
-	s := &shares{db: db, srv: srv, fr: fr, log: log, ignore: ignore, cache: map[int64]store.Share{},
+	ignore []string, maxWatches int, rescan time.Duration, own config.Paths) *shares {
+	s := &shares{db: db, srv: srv, fr: fr, log: log, ignore: ignore, own: own, cache: map[int64]store.Share{},
 		lastFull: map[int64]time.Time{}}
 	s.rescan.Store(int64(rescan))
 	s.ix = index.New(ctx, index.Options{
 		Store:      db,
 		Log:        log,
 		Ignore:     ignore,
+		OwnFiles:   []string{own.DataDir, own.ConfigDir},
+		Exclude:    []string{own.LogDir},
 		MaxWatches: maxWatches,
 		OnDir: func(id int64, dir string) {
 			if sh, ok := s.share(id); ok && sh.Watch {
@@ -475,6 +481,13 @@ func (s *shares) create(ctx context.Context, sh store.Share) (store.Share, error
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
 		return sh, control.InvalidParams("not a folder: %s", path)
+	}
+	// A folder that holds them is fine: the daemon's files are skipped.
+	if index.SameDir(path, s.own.DataDir) || index.SameDir(path, s.own.ConfigDir) {
+		return sh, control.InvalidParams("%s is Relvia's own folder (its identity key and database); it can't be shared", path)
+	}
+	if index.Within(path, s.own.LogDir) {
+		return sh, control.InvalidParams("%s holds Relvia's logs; it can't be shared", path)
 	}
 	existing, err := s.db.Shares(ctx)
 	if err != nil {

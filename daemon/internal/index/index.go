@@ -25,6 +25,9 @@ import (
 var DefaultIgnore = []string{
 	"*.part", "*.relvia-part", "*.tmp", "*.crdownload", "~$*",
 	"thumbs.db", "desktop.ini", "$recycle.bin", "system volume information",
+	// The daemon's keys and database, should a copy lie outside its
+	// folders (see Options.OwnFiles).
+	"identity-key*.pem", "control-key.pem", "relvia.db*",
 }
 
 // DefaultThreads is the per-volume file concurrency when a share doesn't set
@@ -46,6 +49,12 @@ type Options struct {
 	Store  Store
 	Log    *slog.Logger
 	Ignore []string // extra patterns on top of DefaultIgnore
+	// OwnFiles lists folders whose own files are never indexed, even
+	// inside a share (their subfolders may be): the daemon's data and
+	// config folders. Exclude lists folders never indexed at all: its log
+	// folder.
+	OwnFiles []string
+	Exclude  []string
 	// OnPublish is called after files are added or removed, with the new
 	// index revision.
 	OnPublish func(rev int64)
@@ -75,10 +84,12 @@ type Status struct {
 
 // Indexer scans and hashes shares.
 type Indexer struct {
-	opts   Options
-	ignore atomic.Pointer[[]string] // lower-case patterns, DefaultIgnore first
-	gate   *gate
-	ctx    context.Context
+	opts     Options
+	ignore   atomic.Pointer[[]string] // lower-case patterns, DefaultIgnore first
+	ownFiles []string                 // Options.OwnFiles, canonical (see canonical)
+	exclude  []string                 // Options.Exclude, canonical
+	gate     *gate
+	ctx      context.Context
 
 	wg sync.WaitGroup // running share jobs, which wait for their hashing
 
@@ -116,6 +127,12 @@ func New(ctx context.Context, opts Options) *Indexer {
 		errs: map[int64]string{},
 	}
 	ix.SetIgnore(opts.Ignore)
+	for _, d := range opts.OwnFiles {
+		ix.ownFiles = append(ix.ownFiles, canonical(d))
+	}
+	for _, d := range opts.Exclude {
+		ix.exclude = append(ix.exclude, canonical(d))
+	}
 	return ix
 }
 
@@ -316,6 +333,7 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 	w := &walker{
 		ix:      ix,
 		sh:      sh,
+		private: ix.privateIn(sh.Path),
 		visited: map[string]bool{},
 		hash:    ix.startHashing(ctx, sh, rootInfo),
 	}
@@ -337,12 +355,16 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 }
 
 // indexable reports whether subdir lies under folders a full scan would
-// walk into (no ignored, hidden or symlinked folder on the way). A
-// recursive watcher reports changes everywhere, including inside folders
-// that aren't shared.
+// walk into (no ignored, hidden, symlinked or excluded folder on the way).
+// A recursive watcher reports changes everywhere, including inside folders
+// that aren't shared. Changes to the daemon's own files (OwnFiles) are
+// ignored too: they're its database writes.
 func (ix *Indexer) indexable(root, subdir string) bool {
 	if subdir == "" {
 		return true
+	}
+	if ix.privateIn(root).excludesFiles(subdir) {
+		return false
 	}
 	p := root
 	for _, part := range strings.Split(subdir, "/") {
@@ -365,6 +387,7 @@ func (ix *Indexer) indexable(root, subdir string) bool {
 type walker struct {
 	ix       *Indexer
 	sh       store.Share
+	private  private // not indexed
 	hash     *hashPipeline
 	visited  map[string]bool // folders listed successfully
 	failed   []string        // folders that couldn't be listed: keep their entries
@@ -384,17 +407,24 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(abs)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil // gone: removeVanishedDirs drops its files
+	// A share inside an excluded folder counts as empty, so what was
+	// indexed there goes. (Excluded folders within it aren't walked.)
+	excluded := w.private.excludesDir(rel)
+	ownFiles := w.private.excludesFiles(rel)
+	var entries []os.DirEntry
+	if !excluded {
+		var err error
+		if entries, err = os.ReadDir(abs); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // gone: removeVanishedDirs drops its files
+			}
+			w.ix.opts.Log.Debug("can't list folder", "path", abs, "err", err)
+			w.failed = append(w.failed, rel)
+			return nil
 		}
-		w.ix.opts.Log.Debug("can't list folder", "path", abs, "err", err)
-		w.failed = append(w.failed, rel)
-		return nil
 	}
 	w.visited[rel] = true
-	if w.ix.opts.OnDir != nil {
+	if !excluded && w.ix.opts.OnDir != nil {
 		w.ix.opts.OnDir(w.sh.ID, abs)
 	}
 	cached, err := w.ix.opts.Store.DirFileStats(ctx, w.sh.ID, rel)
@@ -413,10 +443,12 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 			continue
 		}
 		if e.IsDir() {
-			subdirs = append(subdirs, name)
+			if !w.private.excludesDir(joinRel(rel, name)) {
+				subdirs = append(subdirs, name)
+			}
 			continue
 		}
-		if !info.Mode().IsRegular() || info.Size() > MaxFileSize {
+		if ownFiles || !info.Mode().IsRegular() || info.Size() > MaxFileSize {
 			continue
 		}
 		st := statOf(info)
@@ -689,9 +721,10 @@ func (ix *Indexer) hashOne(ctx context.Context, h *hasher, sem chan struct{}, sh
 // AddFile records a file whose hashes we already know (a finished
 // download) without reading it. It does nothing, and returns false, if a
 // scan wouldn't index the file: an ignored or hidden name, or a folder on
-// the way that's ignored, hidden or a symlink.
+// the way that's ignored, hidden, excluded or a symlink.
 func (ix *Indexer) AddFile(ctx context.Context, sh store.Share, relPath string, root, chunks []byte) (bool, error) {
-	if ix.ignored(path.Base(relPath)) || !ix.indexable(sh.Path, store.ParentDir(relPath)) {
+	dir := store.ParentDir(relPath)
+	if ix.ignored(path.Base(relPath)) || !ix.indexable(sh.Path, dir) || ix.privateIn(sh.Path).excludesFiles(dir) {
 		return false, nil
 	}
 	info, err := os.Lstat(filepath.Join(sh.Path, filepath.FromSlash(relPath)))

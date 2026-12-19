@@ -593,6 +593,11 @@ list names, types and sizes only. They never return file contents.
 - Content is integrity-checked per chunk against a root hash. Bad data can't be written to disk
   and sources that send it are penalised.
 - No path-based requests. Uploads resolve only through our own permission-filtered hash index.
+- **(added)** The daemon never shares its own files: those directly in its data and config
+  folders (identity key, database, config) and its log folder are skipped inside any share,
+  and those folders can't be shared themselves. Subfolders stay shareable (the system service
+  keeps its downloads in `/var/lib/relvia/downloads`). Key and database file names are also
+  in the default ignore list.
 - Local IPC is restricted to the current OS user (socket permissions / pipe ACL).
 - Introductions and relays never reveal a node's address without that node's consent.
 - Protocol and friend-code parsing are fuzzed (Go native fuzzing, `go test -fuzz`); message sizes have hard limits.
