@@ -28,8 +28,18 @@ const (
 	writeTimeout       = 30 * time.Second // a client that stops reading is dropped
 	handshakeTimeout   = 10 * time.Second // TLS handshake on remote sessions
 	// A remote session that hasn't authenticated by then is closed.
-	unauthenticatedTimeout = 60 * time.Second
+	unauthenticatedTimeout = 20 * time.Second
+	// Remote sessions not yet authenticated: at most this many at once, in
+	// all and from one IP address, and lines (pairing, login) of at most
+	// this many bytes. Connections beyond the limits are closed at once.
+	maxUnauthenticated      = 16
+	maxUnauthenticatedPerIP = 4
+	maxUnauthenticatedLine  = 16 << 10
 )
+
+// errUnauthenticatedLine ends a session that sends a long line before
+// authenticating.
+var errUnauthenticatedLine = errors.New("line too long for an unauthenticated session")
 
 // CodeUnauthorized is returned for methods that need an authorized session.
 const CodeUnauthorized = -32010
@@ -48,16 +58,47 @@ type Server struct {
 	sessions map[*Session]struct{}
 	nextID   atomic.Uint64
 
+	// Remote sessions not yet authenticated, in all and by IP address.
+	unauthMu    sync.Mutex
+	unauthTotal int
+	unauthByIP  map[string]int
+
 	wg sync.WaitGroup
 }
 
 // NewServer creates a server with no methods.
 func NewServer(log *slog.Logger) *Server {
 	return &Server{
-		log:      log,
-		methods:  make(map[string]method),
-		sessions: make(map[*Session]struct{}),
+		log:        log,
+		methods:    make(map[string]method),
+		sessions:   make(map[*Session]struct{}),
+		unauthByIP: make(map[string]int),
 	}
+}
+
+// admitUnauthenticated takes an unauthenticated session slot for a remote
+// address, or returns false if there's none left. release gives it back;
+// calling it more than once is fine.
+func (s *Server) admitUnauthenticated(addr string) (release func(), ok bool) {
+	ip := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		ip = h
+	}
+	s.unauthMu.Lock()
+	defer s.unauthMu.Unlock()
+	if s.unauthTotal >= maxUnauthenticated || s.unauthByIP[ip] >= maxUnauthenticatedPerIP {
+		return nil, false
+	}
+	s.unauthTotal++
+	s.unauthByIP[ip]++
+	return sync.OnceFunc(func() {
+		s.unauthMu.Lock()
+		defer s.unauthMu.Unlock()
+		s.unauthTotal--
+		if s.unauthByIP[ip]--; s.unauthByIP[ip] == 0 {
+			delete(s.unauthByIP, ip)
+		}
+	}), true
 }
 
 // Register adds a method that requires an authorized session (always true
@@ -176,6 +217,14 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
 	log := s.log.With("session", sess.ID)
 	if remote {
 		log = log.With("remote", sess.RemoteAddr)
+		release, ok := s.admitUnauthenticated(sess.RemoteAddr)
+		if !ok {
+			log.Debug("too many unauthenticated sessions; connection refused")
+			conn.Close()
+			return
+		}
+		defer release()
+		sess.onAuthorize = release
 		if tc, ok := conn.(*tls.Conn); ok {
 			hctx, hcancel := context.WithTimeout(ctx, handshakeTimeout)
 			err := tc.HandshakeContext(hctx)
@@ -218,7 +267,8 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
 	var inflight sync.WaitGroup
 	sem := make(chan struct{}, maxInFlightPerConn)
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64<<10), MaxMessageSize)
+	sc.Buffer(make([]byte, 4<<10), MaxMessageSize)
+	sc.Split(sess.splitLines)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
@@ -328,6 +378,7 @@ type Session struct {
 	topics       map[string]bool
 	authorized   bool
 	controllerID string
+	onAuthorize  func() // run once, when a remote session authorizes
 }
 
 // Authorized reports whether the session may call non-public methods.
@@ -340,9 +391,26 @@ func (s *Session) Authorized() bool {
 // Authorize marks a remote session as belonging to a paired controller.
 func (s *Session) Authorize(controllerID string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.authorized = true
 	s.controllerID = controllerID
+	f := s.onAuthorize
+	s.onAuthorize = nil
+	s.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// splitLines splits the input into lines like bufio.ScanLines, but allows
+// only short lines until the session is authorized.
+func (s *Session) splitLines(data []byte, atEOF bool) (int, []byte, error) {
+	advance, token, err := bufio.ScanLines(data, atEOF)
+	if len(token) > maxUnauthenticatedLine || (advance == 0 && len(data) > maxUnauthenticatedLine) {
+		if !s.Authorized() {
+			return 0, nil, errUnauthenticatedLine
+		}
+	}
+	return advance, token, err
 }
 
 // ControllerID is the paired controller of an authorized remote session
