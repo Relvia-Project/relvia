@@ -10,7 +10,7 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
-#include <QDBusInterface>
+#include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
 #include <QDBusReply>
@@ -123,6 +123,10 @@ const QString ItemIface = u"org.freedesktop.Secret.Item"_s;
 const QString PromptIface = u"org.freedesktop.Secret.Prompt"_s;
 const QString DefaultCollection = u"/org/freedesktop/secrets/aliases/default"_s;
 
+// How long a call may take (D-Bus's default is 25 s). The service answers
+// at once or not at all; the user's part, a prompt, is waited for apart.
+constexpr int CallTimeout = 5000;
+
 // Receives a prompt's Completed signal (needs a QObject with a slot).
 class PromptWatcher : public QObject
 {
@@ -178,8 +182,7 @@ public:
             return {Secret::Status::Unavailable, {}};
         if (items->isEmpty())
             return {Secret::Status::NotFound, {}};
-        QDBusInterface item(Service, items->first().path(), ItemIface, m_bus);
-        QDBusMessage reply = item.call(u"GetSecret"_s, QVariant::fromValue(m_session));
+        QDBusMessage reply = call(items->first().path(), ItemIface, u"GetSecret"_s, QVariant::fromValue(m_session));
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
             return {Secret::Status::Unavailable, {}};
         DBusSecret secret;
@@ -195,8 +198,8 @@ public:
         const DBusSecret secret{m_session, {}, value.toUtf8(), u"text/plain"_s};
         if (!unlock({QDBusObjectPath(DefaultCollection)}))
             return false;
-        QDBusInterface coll(Service, DefaultCollection, u"org.freedesktop.Secret.Collection"_s, m_bus);
-        QDBusMessage reply = coll.call(u"CreateItem"_s, props, QVariant::fromValue(secret), true);
+        QDBusMessage reply = call(DefaultCollection, u"org.freedesktop.Secret.Collection"_s, u"CreateItem"_s, props,
+                                  QVariant::fromValue(secret), true);
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
             return false;
         return runPrompt(reply.arguments().at(1).value<QDBusObjectPath>());
@@ -205,8 +208,7 @@ public:
     void remove(const QString &key) override
     {
         for (const QDBusObjectPath &p : find(key).value_or(QList<QDBusObjectPath>{})) {
-            QDBusInterface item(Service, p.path(), ItemIface, m_bus);
-            QDBusMessage reply = item.call(u"Delete"_s);
+            QDBusMessage reply = call(p.path(), ItemIface, u"Delete"_s);
             if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
                 runPrompt(reply.arguments().first().value<QDBusObjectPath>());
         }
@@ -218,6 +220,16 @@ private:
     {
     }
 
+    // A method call that gives up after CallTimeout. (Not QDBusInterface,
+    // whose constructor introspects the object with the default timeout.)
+    template<typename... Args>
+    QDBusMessage call(const QString &path, const QString &iface, const QString &method, Args &&...args)
+    {
+        QDBusMessage msg = QDBusMessage::createMethodCall(Service, path, iface, method);
+        msg.setArguments({QVariant(std::forward<Args>(args))...});
+        return m_bus.call(msg, QDBus::Block, CallTimeout);
+    }
+
     static StringMap attributes(const QString &key)
     {
         return {{u"application"_s, u"relvia"_s}, {u"key"_s, key}};
@@ -225,8 +237,8 @@ private:
 
     bool openSession()
     {
-        QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
-        QDBusMessage reply = svc.call(u"OpenSession"_s, u"plain"_s, QVariant::fromValue(QDBusVariant(QString())));
+        QDBusMessage reply = call(ServicePath, ServiceIface, u"OpenSession"_s, u"plain"_s,
+                                  QVariant::fromValue(QDBusVariant(QString())));
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
             return false;
         m_session = reply.arguments().at(1).value<QDBusObjectPath>();
@@ -238,8 +250,7 @@ private:
     // dismissed the prompt).
     std::optional<QList<QDBusObjectPath>> find(const QString &key)
     {
-        QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
-        QDBusMessage reply = svc.call(u"SearchItems"_s, QVariant::fromValue(attributes(key)));
+        QDBusMessage reply = call(ServicePath, ServiceIface, u"SearchItems"_s, QVariant::fromValue(attributes(key)));
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
             return std::nullopt;
         QList<QDBusObjectPath> open, locked;
@@ -256,15 +267,16 @@ private:
 
     bool unlock(const QList<QDBusObjectPath> &objects)
     {
-        QDBusInterface svc(Service, ServicePath, ServiceIface, m_bus);
-        QDBusMessage reply = svc.call(u"Unlock"_s, QVariant::fromValue(objects));
+        QDBusMessage reply = call(ServicePath, ServiceIface, u"Unlock"_s, QVariant::fromValue(objects));
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
             return false;
         return runPrompt(reply.arguments().at(1).value<QDBusObjectPath>());
     }
 
     // Shows a prompt the service asked for and waits for the user (at most
-    // two minutes). "/" means none was needed.
+    // two minutes). "/" means none was needed. The wait handles no input:
+    // the window still repaints, but a click can't start something else
+    // while the caller is in the middle of reading or saving.
     bool runPrompt(const QDBusObjectPath &prompt)
     {
         if (prompt.path().isEmpty() || prompt.path() == u"/"_s)
@@ -275,10 +287,11 @@ private:
         if (!m_bus.connect(Service, prompt.path(), PromptIface, u"Completed"_s, &watcher,
                            SLOT(completed(bool, QDBusVariant))))
             return false;
-        QDBusInterface p(Service, prompt.path(), PromptIface, m_bus);
-        p.call(u"Prompt"_s, QString());
-        QTimer::singleShot(120000, &loop, &QEventLoop::quit);
-        loop.exec();
+        const QDBusMessage shown = call(prompt.path(), PromptIface, u"Prompt"_s, QString());
+        if (shown.type() == QDBusMessage::ReplyMessage) {
+            QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+            loop.exec(QEventLoop::ExcludeUserInputEvents);
+        }
         m_bus.disconnect(Service, prompt.path(), PromptIface, u"Completed"_s, &watcher,
                          SLOT(completed(bool, QDBusVariant)));
         return !dismissed;

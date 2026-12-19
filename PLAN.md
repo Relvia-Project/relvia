@@ -1243,7 +1243,8 @@ Notes:
     online), close to tray, start at sign-in (`--minimized`), stop the local daemon on quit;
     window layout per connection profile; controller tokens in Windows Credential Manager or
     the Secret Service (moved from the settings on first use, kept there if no keychain
-    exists). Settings tabs: General, Transfers (with the schedule), Sharing, Network, Privacy,
+    exists; a Secret Service call gives up after 5 s, so a hung keyring can't hold the GUI
+    for long, though its unlock prompt is waited for). Settings tabs: General, Transfers (with the schedule), Sharing, Network, Privacy,
     Remote Control, Advanced (data and log folders, log level, a log viewer following `log.tail`,
     versions to copy).
   - Indexing: names never shared (`index.ignore`, `*`/`?` patterns, added to the built-in

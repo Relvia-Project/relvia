@@ -32,10 +32,11 @@ protocols, security model and the phase-by-phase record. This file says how to w
   Windows use the MinGW that ships with Qt.
 - **GUI tests:** `ctest`. The end-to-end parts need `RELVIA_DAEMON` pointing at a freshly built
   `relviad`; without it they **skip silently**, so check for SKIP lines. On Linux without a
-  display, set `QT_QPA_PLATFORM=offscreen`.
+  display, set `QT_QPA_PLATFORM=offscreen`. The Secret Service test needs a session bus of its
+  own (`dbus-run-session`, as `gui-linux.sh` uses when it's installed) and skips without one.
 - **Linux from another OS:** `scripts/ci/gui-linux.sh` and `scripts/ci/daemon.sh` run in a
-  `golang:1.26-trixie` container with `cmake ninja-build g++ qt6-base-dev`. Debian 13 ships
-  Qt 6.8, so this also checks the Qt minimum.
+  `golang:1.26-trixie` container with `cmake ninja-build g++ qt6-base-dev dbus-daemon`. Debian
+  13 ships Qt 6.8, so this also checks the Qt minimum.
 - **Fuzzing:** `scripts/ci/fuzz.sh` runs every `Fuzz*` target briefly: the parsers that take
   input from friends, controllers or users. A new parser of such input gets a fuzz target.
 

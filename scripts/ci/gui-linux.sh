@@ -4,7 +4,9 @@
 # the end-to-end test against the real daemon.
 #
 # Needs: Go, CMake, Ninja, a C++20 compiler and Qt 6.8+ (Debian 13:
-# cmake ninja-build g++ qt6-base-dev).
+# cmake ninja-build g++ qt6-base-dev). With dbus-run-session (dbus-daemon),
+# the tests get a session bus of their own, which the Secret Service test
+# needs.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 
@@ -17,4 +19,8 @@ cmake --preset debug
 cmake --build --preset debug
 
 echo "== GUI tests"
-RELVIA_DAEMON="$root/daemon/bin/relviad" QT_QPA_PLATFORM=offscreen ctest --preset debug
+bus=
+if command -v dbus-run-session >/dev/null; then
+    bus="dbus-run-session --"
+fi
+RELVIA_DAEMON="$root/daemon/bin/relviad" QT_QPA_PLATFORM=offscreen $bus ctest --preset debug

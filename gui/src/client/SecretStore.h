@@ -7,8 +7,9 @@
 
 // Secrets (controller tokens) in the OS keychain: Windows Credential
 // Manager, or the freedesktop Secret Service (GNOME Keyring, KWallet) on
-// Linux. Calls block; on Linux, unlocking a locked keyring may show the
-// desktop's password prompt.
+// Linux. Calls block, for a few seconds at most if the keychain doesn't
+// answer; on Linux, unlocking a locked keyring may show the desktop's
+// password prompt, which is waited for (up to two minutes).
 class SecretStore
 {
 public:
