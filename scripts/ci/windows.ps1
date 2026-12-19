@@ -22,7 +22,9 @@ Push-Location "$root\daemon"
 # outside the golang images) an older Go downloads it.
 Invoke-Checked { go version }
 Invoke-Checked { go vet ./... }
-Invoke-Checked { go test -count=1 ./... }
+# The race detector needs cgo, built with Qt's MinGW (on PATH above).
+$env:CGO_ENABLED = '1'
+Invoke-Checked { go test -race -count=1 ./... }
 $env:CGO_ENABLED = '0'
 Invoke-Checked { go build -o bin/ ./cmd/... }
 Pop-Location

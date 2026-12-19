@@ -848,9 +848,9 @@ Each phase ends with something runnable and tested.
     `downloads.detail` yet; per-source detail comes with swarming.
   - SQLite transactions now begin `IMMEDIATE`. Deferred ones failed with
     `SQLITE_BUSY_SNAPSHOT` under concurrent downloads.
-  - The Go race detector crashes randomly on Windows ("timer data corruption", faults in
-    unrelated code) in the transfer tests. Linux `-race` is clean and Windows runs without
-    `-race` are clean, so CI keeps `-race` on Linux only.
+  - The Go race detector crashed randomly on Windows ("timer data corruption", faults in
+    unrelated code) in the transfer tests, so CI ran `-race` on Linux only for a while.
+    **Resolved** by Go 1.26.12 (see Phase 6c): CI runs `-race` on Windows too.
   - A download whose source vanishes stays *active* until QUIC's idle timeout (~25 s) notices.
     It then reconnects or waits for the friend.
 
