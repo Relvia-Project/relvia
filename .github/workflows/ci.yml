@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# CI on GitHub Actions, for the GitHub mirror of the Forgejo repository.
+# The steps live in scripts/ci/ so they can be run locally, e.g.:
+#   docker run --rm --pull always -v "$PWD:/src" -w /src golang:1.26-trixie sh scripts/ci/daemon.sh
+#
+# The golang:1.26-* images track the newest Go 1.26 release, and go.mod
+# requires 1.26.12 at least. GitHub pulls the image for every job, so it is
+# never stale.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call: # the release runs it first
+
+permissions:
+  contents: read
+
+jobs:
+  daemon:
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.26-trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check, test and cross-compile
+        run: sh scripts/ci/daemon.sh
+
+  fuzz:
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.26-trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fuzz each parser briefly
+        run: FUZZTIME=20s sh scripts/ci/fuzz.sh
+
+  gui-linux:
+    runs-on: ubuntu-latest
+    container:
+      # Debian 13 ships Qt 6.8, the oldest supported version.
+      image: golang:1.26-trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends cmake ninja-build g++ qt6-base-dev dbus-daemon
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: sh scripts/ci/gui-linux.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Install Qt, its MinGW and Ninja
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ vars.QT_VERSION_WINDOWS || '6.8.3' }}
+          arch: win64_mingw
+          tools: tools_mingw1310 tools_ninja
+          dir: ${{ runner.temp }}
+          cache: true
+      - name: Build and test
+        shell: pwsh
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+          MINGW_DIR: ${{ runner.temp }}\Qt\Tools\mingw1310_64
+          NINJA_DIR: ${{ runner.temp }}\Qt\Tools\Ninja
+        run: ./scripts/ci/windows.ps1

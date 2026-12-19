@@ -28,4 +28,6 @@ even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE
   (the daemon) and `relvia` (the CLI).
 - **GUI** (Qt 6.8+, CMake, Ninja): see [gui/README.md](gui/README.md).
 - **CI checks locally:** `scripts/ci/daemon.sh`, `scripts/ci/gui-linux.sh` and
-  `scripts/ci/windows.ps1` run the same steps as [the Forgejo workflow](.forgejo/workflows/ci.yml).
+  `scripts/ci/windows.ps1` run the same steps as [the CI workflow](.github/workflows/ci.yml).
+- **Releases** are built and published by [the release workflow](.github/workflows/release.yml)
+  when a version tag reaches the GitHub mirror; see [packaging/README.md](packaging/README.md).

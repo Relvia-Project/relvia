@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Releases Relvia when a version tag (v1.2.3) reaches the GitHub mirror:
+# CI first, then every package (packaging/README.md), the Docker image on
+# GHCR, the GitHub release, and last the update manifest on the project's
+# site (PLAN.md Phase 7b), so no daemon announces a release before its files
+# are up.
+#
+# Tag in the Forgejo repository with an annotated tag; its message becomes
+# the release notes. A message containing [security] marks a release that
+# fixes a security problem. A tag that isn't MAJOR.MINOR.PATCH (v1.3.0-rc1)
+# becomes a prerelease, and the manifest is left alone.
+#
+# Repository settings:
+#   Variables  DEPLOY_HOST   SSH host serving relvia.drakai.xyz
+#              DEPLOY_USER   the account the manifest is uploaded as
+#              DEPLOY_PORT   optional, default 22
+#              QT_VERSION_WINDOWS  optional, the Qt for the installer (default 6.8.3)
+#   Secrets    DEPLOY_SSH_KEY      private key (ed25519) for DEPLOY_USER
+#              DEPLOY_KNOWN_HOSTS  the server's host key line(s), as in known_hosts
+# The secrets belong to the "release" environment, so only this job sees them.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      stable: ${{ steps.v.outputs.stable }}
+    steps:
+      - id: v
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          if printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})$'; then
+            stable=true
+          elif printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9A-Za-z.]+$'; then
+            stable=false
+          else
+            echo "::error::$GITHUB_REF_NAME isn't a version tag (v1.2.3 or v1.2.3-rc1)"
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "stable=$stable" >>"$GITHUB_OUTPUT"
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  daemon:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.26-trixie
+    steps:
+      - name: Install zip
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends zip
+      - uses: actions/checkout@v4
+      - run: sh scripts/release/daemon.sh "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daemon
+          path: |
+            packaging/out/*.tar.gz
+            packaging/out/*.zip
+            packaging/out/*.deb
+            packaging/out/*.rpm
+          if-no-files-found: error
+
+  gui-deb:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/release/gui-deb.sh "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gui-deb
+          path: packaging/out/*.deb
+          if-no-files-found: error
+
+  appimage:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/release/appimage.sh "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: packaging/out/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    needs: [version, ci]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Install Qt, its MinGW and Ninja
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ vars.QT_VERSION_WINDOWS || '6.8.3' }}
+          arch: win64_mingw
+          tools: tools_mingw1310 tools_ninja
+          dir: ${{ runner.temp }}
+          cache: true
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build the installer
+        shell: pwsh
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+          MINGW_DIR: ${{ runner.temp }}\Qt\Tools\mingw1310_64
+          NINJA_DIR: ${{ runner.temp }}\Qt\Tools\Ninja
+        run: ./scripts/release/windows.ps1 -Version "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: packaging/out/*-setup.exe
+          if-no-files-found: error
+
+  docker:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          STABLE: ${{ needs.version.outputs.stable }}
+        run: |
+          image=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/relvia
+          tags="-t $image:$VERSION"
+          # latest follows releases only, never a release candidate.
+          if [ "$STABLE" = true ]; then tags="$tags -t $image:latest"; fi
+          docker buildx build --pull --push -f packaging/docker/Dockerfile \
+            --platform linux/amd64,linux/arm64,linux/arm/v7 \
+            --build-arg VERSION="$VERSION" $tags .
+
+  publish:
+    needs: [version, daemon, gui-deb, appimage, windows, docker]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      STABLE: ${{ needs.version.outputs.stable }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the annotated tag
+        # checkout turns an annotated tag into a lightweight one.
+        run: git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        # A draft first: the release appears, with every file, at once.
+        run: |
+          prerelease=
+          if [ "$STABLE" != true ]; then prerelease=--prerelease; fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --notes-from-tag \
+            --title "Relvia $VERSION" $prerelease dist/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false
+      - name: Write the update manifest
+        if: needs.version.outputs.stable == 'true'
+        run: |
+          security=
+          if git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" | grep -qF '[security]'; then
+            security=security
+          fi
+          sh scripts/release/manifest.sh "$VERSION" $security
+      - name: Publish the update manifest
+        # Last: daemons start announcing the release once this is up.
+        if: needs.version.outputs.stable == 'true'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+        run: |
+          for v in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER; do
+            eval "[ -n \"\${$v}\" ]" || { echo "::error::$v isn't set (see the top of release.yml)"; exit 1; }
+          done
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" >~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >~/.ssh/known_hosts
+          # The server's key restricts it to writing this one folder
+          # (rrsync -wo, see packaging/README.md), so the path is relative.
+          rsync --checksum --chmod=F644 \
+            -e "ssh -i ~/.ssh/deploy -p $DEPLOY_PORT -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes" \
+            packaging/out/v1.json "$DEPLOY_USER@$DEPLOY_HOST:v1.json"
+          rm -f ~/.ssh/deploy

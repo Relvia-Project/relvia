@@ -6,7 +6,8 @@
 #   scripts\release\windows.ps1 -Version 1.2.3
 #
 # Environment: QT_DIR (e.g. C:\Qt\6.12.0\mingw_64) and MINGW_DIR (e.g.
-# C:\Qt\Tools\mingw1310_64), as for scripts\ci\windows.ps1. Inno Setup's
+# C:\Qt\Tools\mingw1310_64), as for scripts\ci\windows.ps1, and optionally
+# NINJA_DIR (default C:\Qt\Tools\Ninja). Inno Setup's
 # ISCC.exe is used if it is on PATH or in its default folder; otherwise
 # the amake/innosetup:innosetup6 Docker image runs it.
 param([Parameter(Mandatory)][string]$Version)
@@ -22,7 +23,8 @@ function Invoke-Checked([scriptblock]$Block) {
 }
 
 if (-not $env:QT_DIR -or -not $env:MINGW_DIR) { throw 'QT_DIR and MINGW_DIR must be set' }
-$env:PATH = "$env:QT_DIR\bin;$env:MINGW_DIR\bin;C:\Qt\Tools\Ninja;" + $env:PATH
+$ninja = if ($env:NINJA_DIR) { $env:NINJA_DIR } else { 'C:\Qt\Tools\Ninja' }
+$env:PATH = "$env:QT_DIR\bin;$env:MINGW_DIR\bin;$ninja;" + $env:PATH
 
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null

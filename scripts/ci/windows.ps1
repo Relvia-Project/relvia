@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Windows CI: daemon tests, then GUI build and tests with the Qt MinGW kit.
 #
-# Environment (set as Forgejo variables or on the runner):
+# Environment (the GitHub workflow sets them after installing Qt):
 #   QT_DIR     Qt kit, e.g. C:\Qt\6.12.0\mingw_64
 #   MINGW_DIR  Qt's MinGW, e.g. C:\Qt\Tools\mingw1310_64
 #   NINJA_DIR  optional, e.g. C:\Qt\Tools\Ninja (if ninja isn't on PATH)

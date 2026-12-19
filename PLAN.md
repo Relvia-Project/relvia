@@ -1313,8 +1313,11 @@ won't go looking.
   end up on the manifest's own scheme and host, or it is replaced with
   `https://relvia.drakai.xyz/download`. The site's release pages redirect to GitHub, so
   clients only ever link to our domain, and a redirect after the manifest was fetched doesn't
-  change which host is allowed. The release script writes the manifest, and publishing it is
-  the last step of a release, after every asset is up.
+  change which host is allowed. `scripts/release/manifest.sh` writes the manifest, and the
+  release workflow (`.github/workflows/release.yml`) uploads it as its very last step, after
+  the GitHub release and every file in it are public. The upload is `rsync` over SSH with a
+  key that the server confines to the manifest's folder (`rrsync -wo`); details in
+  `packaging/README.md`.
 - **The daemon checks, the GUI shows.** A NAS daemon has no GUI, and a GUI-only install has no
   daemon of its own, so the one side that always exists does the fetch (new package
   `internal/update`).
@@ -1390,8 +1393,10 @@ won't go looking.
   `relvia_client` (`client/Updates.h`), the `UpdateBar` above the main window with its tray
   notification, the question on the setup wizard's network page (unticked), Settings ▸
   General ▸ Updates, and the mark for friends on a newer release (`tst_updates`, including a
-  real daemon reading a local manifest). Left: the release script that writes and publishes
-  the manifest, and the site's `/download` and `/releases/<version>` pages.
+  real daemon reading a local manifest). Releases: `.github/workflows/release.yml` builds
+  every package, publishes the GitHub release, then the manifest. Left: the site's
+  `/download` and `/releases/<version>` pages and its deploy account, and a first release to
+  try the workflow on.
 
 ---
 
@@ -1451,5 +1456,6 @@ won't go looking.
    (self-hosted Forgejo). How commits are made is in [AGENTS.md](AGENTS.md).
 7. ~~Public distribution~~ **Decided (2026-12-19):** releases on GitHub (a mirror of the
    Forgejo repository; Docker image on GHCR), which covers hosting and downloads for free.
-   Development stays on Forgejo. Clients learn about releases from a manifest on
+   Development stays on Forgejo; CI and releases run on GitHub Actions
+   (`.github/workflows/`). Clients learn about releases from a manifest on
    `relvia.drakai.xyz`, never from the GitHub API, so hosting can move (Phase 7b).

@@ -20,7 +20,7 @@ protocols, security model and the phase-by-phase record. This file says how to w
 | `packaging/`, `scripts/release/` | Installers, AppImage, .deb, Docker image, systemd units. |
 | `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed. |
 | `docs/` | User documentation (headless/NAS setup). |
-| `.forgejo/workflows/ci.yml` | CI (Forgejo Actions). |
+| `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. |
 
 ## Building and testing
 
