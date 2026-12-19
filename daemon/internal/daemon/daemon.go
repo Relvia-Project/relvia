@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -114,6 +115,19 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		return false, err
 	}
 	defer db.Close()
+	// Whatever gets started is stopped when run returns, on every path:
+	// the context is cancelled, then each stop runs, in reverse order, so
+	// nothing still writes to the database when it closes (deferred
+	// above, so it runs after this). Each stop is registered once its
+	// component exists, and is safe to call even if it never started.
+	var stops []func()
+	defer func() {
+		cancel()
+		for i := len(stops) - 1; i >= 0; i-- {
+			stops[i]()
+		}
+	}()
+	onStop := func(f func()) { stops = append(stops, f) }
 
 	cert, err := tlsutil.LoadOrCreate(
 		filepath.Join(opts.Paths.DataDir, "control-cert.pem"),
@@ -130,6 +144,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 
 	d := &daemon{opts: opts, started: time.Now(), stop: cancel}
 	srv := control.NewServer(opts.Log.With("component", "control"))
+	onStop(srv.Wait) // last: handlers may use everything else
 	d.register(srv)
 	if err := d.registerLog(ctx, srv, db); err != nil {
 		return false, err
@@ -153,6 +168,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	// see them.
 	var fl *filelist.Service
 	dl := &downloads{db: db, srv: srv, fr: fr, log: opts.Log.With("component", "transfer")}
+	onStop(func() { fr.pm.Stop() })
 	fr.pm = peer.New(peer.Options{
 		Log:            opts.Log.With("component", "peer"),
 		Identity:       id,
@@ -202,6 +218,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		return false, fmt.Errorf("config: index.rescan_interval: %w", err)
 	}
 	sh := newShares(ctx, db, srv, fr, opts.Log.With("component", "index"), opts.Config.Index.Ignore, opts.Config.Index.MaxWatches, rescan)
+	onStop(sh.stop)
 	sh.register(srv)
 	fl = filelist.New(ctx, filelist.Options{
 		Log:     opts.Log.With("component", "filelist"),
@@ -217,6 +234,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 			}
 		},
 	})
+	onStop(fl.Stop)
 	fr.fl = fl
 	sh.onListChanged = fl.LocalChanged
 
@@ -240,6 +258,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		Limits: dl.limits,
 		Slots:  ts.uploadSlots,
 	})
+	onStop(dl.up.Close)
 	dl.m = transfer.NewManager(ctx, transfer.ManagerOptions{
 		Log:            opts.Log.With("component", "download"),
 		Store:          db,
@@ -254,6 +273,8 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		},
 		Changed: dl.changed,
 	})
+	// Before the shares stop: completed downloads are added to them.
+	onStop(dl.m.Stop)
 	dl.register(srv)
 	registerFileLists(srv, fr, fl, dl)
 	rm := remote.New(remote.Options{
@@ -264,42 +285,40 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		ForcedListen: opts.RemoteListen,
 	})
 	rm.Register(srv)
+	onStop(rm.Stop)
 
 	l, err := control.ListenLocal(opts.Endpoint)
 	if err != nil {
 		return false, err
 	}
+	onStop(func() { l.Close() })
 	if err := rm.Start(ctx); err != nil {
-		l.Close()
 		return false, err
 	}
 	if err := fr.pm.Start(ctx); err != nil {
-		rm.Stop()
-		l.Close()
 		return false, fmt.Errorf("peer network: %w", err)
 	}
 	dl.applyFriendLimits()
 	if err := sh.start(ctx); err != nil {
-		fr.pm.Stop()
-		rm.Stop()
-		l.Close()
 		return false, fmt.Errorf("shares: %w", err)
 	}
 	if err := fl.Start(); err != nil {
-		fr.pm.Stop()
-		rm.Stop()
-		l.Close()
 		return false, fmt.Errorf("file lists: %w", err)
 	}
 	if err := dl.m.Start(); err != nil {
-		fl.Stop()
-		fr.pm.Stop()
-		rm.Stop()
-		l.Close()
 		return false, fmt.Errorf("downloads: %w", err)
 	}
-	go dl.progressLoop(ctx)
-	go dl.scheduleLoop(ctx)
+	var loops sync.WaitGroup
+	loops.Add(2)
+	go func() {
+		defer loops.Done()
+		dl.progressLoop(ctx)
+	}()
+	go func() {
+		defer loops.Done()
+		dl.scheduleLoop(ctx)
+	}()
+	onStop(loops.Wait)
 	opts.Log.Info("relviad started",
 		"version", buildinfo.Version, "pid", os.Getpid(),
 		"endpoint", opts.Endpoint, "dataDir", opts.Paths.DataDir,
@@ -309,12 +328,6 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	}
 
 	err = srv.Serve(ctx, l, control.ServeOptions{})
-	rm.Stop()
-	dl.m.Stop()
-	dl.up.Close()
-	fl.Stop()
-	fr.pm.Stop()
-	srv.Wait()
 	if err != nil {
 		return false, fmt.Errorf("control server: %w", err)
 	}

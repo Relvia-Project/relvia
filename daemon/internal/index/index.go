@@ -80,7 +80,10 @@ type Indexer struct {
 	gate   *gate
 	ctx    context.Context
 
+	wg sync.WaitGroup // running share jobs, which wait for their hashing
+
 	mu      sync.Mutex
+	closed  bool // Wait was called: no new scans
 	jobs    map[int64]*shareJob
 	vols    map[string]chan struct{}
 	errs    map[int64]string
@@ -150,7 +153,7 @@ func (ix *Indexer) Scan(sh store.Share, subdir string) {
 	}
 	j.share = sh
 	j.pending[subdir] = true
-	if j.running {
+	if j.running || ix.closed {
 		return
 	}
 	j.running = true
@@ -160,7 +163,21 @@ func (ix *Indexer) Scan(sh store.Share, subdir string) {
 		ix.resetCounters()
 	}
 	ix.active++
-	go ix.runJob(ctx, sh.ID, j)
+	ix.wg.Add(1)
+	go func() {
+		defer ix.wg.Done()
+		ix.runJob(ctx, sh.ID, j)
+	}()
+}
+
+// Wait stops new scans from starting and waits for running ones to end,
+// their hashing and database writes included. Cancel the indexer's
+// context first, or this waits for the scans to finish.
+func (ix *Indexer) Wait() {
+	ix.mu.Lock()
+	ix.closed = true
+	ix.mu.Unlock()
+	ix.wg.Wait()
 }
 
 // Forget cancels any scan of a share and drops its queued work.

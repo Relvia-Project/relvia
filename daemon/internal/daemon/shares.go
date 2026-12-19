@@ -45,6 +45,8 @@ type shares struct {
 	// files indexed or removed, or share settings.
 	onListChanged func()
 
+	wg sync.WaitGroup // the loops start runs
+
 	mu       sync.Mutex
 	cache    map[int64]store.Share
 	lastFull map[int64]time.Time // last periodic full scan (or when added)
@@ -221,9 +223,17 @@ func (s *shares) start(ctx context.Context) error {
 		}
 		s.ix.Scan(sh, "")
 	}
-	go s.w.Run(ctx)
-	go s.progressLoop(ctx)
+	s.wg.Add(3)
 	go func() {
+		defer s.wg.Done()
+		s.w.Run(ctx)
+	}()
+	go func() {
+		defer s.wg.Done()
+		s.progressLoop(ctx)
+	}()
+	go func() {
+		defer s.wg.Done()
 		t := time.NewTicker(rescanCheck)
 		defer t.Stop()
 		for {
@@ -236,6 +246,14 @@ func (s *shares) start(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// stop waits for the watcher, the loops and any scans to end, after the
+// context given to newShares and start is cancelled. Nothing writes to
+// the database for the shares afterwards.
+func (s *shares) stop() {
+	s.wg.Wait()
+	s.ix.Wait()
 }
 
 // rescanInterval is a share's full-rescan interval (0 = never).

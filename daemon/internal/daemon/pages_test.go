@@ -16,8 +16,8 @@ import (
 // TestBigLists: downloads.list and browse.list of 30,000 entries come in
 // pages that stay under the message cap, and fit together.
 func TestBigLists(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow")
+	if testing.Short() || raceEnabled {
+		t.Skip("slow (and far slower with -race)")
 	}
 	const n = 30_000
 	alice, bob := startDaemon(t, ""), startDaemon(t, "")

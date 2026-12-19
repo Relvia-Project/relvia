@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -278,5 +279,94 @@ func TestSubdirScanSkipsIgnoredAncestors(t *testing.T) {
 	got := e.files()
 	if len(got) != 1 || got["ok/a.txt"].Size != 1 {
 		t.Fatalf("indexed %v", got)
+	}
+}
+
+// afterWait is a Store that holds the first PutFiles until released, and
+// fails the test if used once done is set.
+type afterWait struct {
+	*store.Store
+	t        *testing.T
+	done     atomic.Bool
+	entered  chan struct{} // closed when the first PutFiles starts
+	release  chan struct{}
+	holdOnce sync.Once
+}
+
+func (s *afterWait) check(op string) {
+	if s.done.Load() {
+		s.t.Errorf("%s after Wait returned", op)
+	}
+}
+
+func (s *afterWait) DirFileStats(ctx context.Context, id int64, dir string) (map[string]store.FileStat, error) {
+	s.check("DirFileStats")
+	return s.Store.DirFileStats(ctx, id, dir)
+}
+
+func (s *afterWait) IndexedDirs(ctx context.Context, id int64, under string) ([]string, error) {
+	s.check("IndexedDirs")
+	return s.Store.IndexedDirs(ctx, id, under)
+}
+
+func (s *afterWait) RemoveDirs(ctx context.Context, id int64, dirs []string) (int64, error) {
+	s.check("RemoveDirs")
+	return s.Store.RemoveDirs(ctx, id, dirs)
+}
+
+func (s *afterWait) PutFiles(ctx context.Context, files []store.IndexedFile) (int64, error) {
+	s.check("PutFiles")
+	s.holdOnce.Do(func() {
+		close(s.entered)
+		<-s.release
+	})
+	defer s.check("PutFiles (finishing)")
+	return s.Store.PutFiles(ctx, files)
+}
+
+func (s *afterWait) RemoveFiles(ctx context.Context, id int64, paths []string) (int64, error) {
+	s.check("RemoveFiles")
+	return s.Store.RemoveFiles(ctx, id, paths)
+}
+
+// TestWait: after the context is cancelled, Wait returns only once scans
+// have ended, a database write in progress included, and nothing touches
+// the store after, not even a scan asked for later.
+func TestWait(t *testing.T) {
+	e := newEnv(t)
+	for i := range 5 {
+		e.write(strings.Repeat("x", i+1)+".bin", "data")
+	}
+	st := &afterWait{Store: e.db, t: t, entered: make(chan struct{}), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	ix := New(ctx, Options{Store: st, NoLowPriority: true})
+	ix.Scan(e.sh, "")
+	select {
+	case <-st.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no files committed")
+	}
+	cancel()
+	waited := make(chan struct{})
+	go func() {
+		ix.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("Wait returned during a database write")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(st.release)
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Wait didn't return")
+	}
+	st.done.Store(true)
+	ix.Scan(e.sh, "")
+	time.Sleep(100 * time.Millisecond)
+	if s := ix.Status(); s.State != "idle" {
+		t.Fatalf("a scan runs after Wait: %+v", s)
 	}
 }
