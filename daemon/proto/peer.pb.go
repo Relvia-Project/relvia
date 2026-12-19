@@ -218,6 +218,7 @@ type Envelope struct {
 	//	*Envelope_FileListHeader
 	//	*Envelope_FileListDir
 	//	*Envelope_FileListEnd
+	//	*Envelope_FileListBusy
 	//	*Envelope_HaveQuery
 	//	*Envelope_HaveMap
 	//	*Envelope_HaveUpdate
@@ -355,6 +356,15 @@ func (x *Envelope) GetFileListEnd() *FileListEnd {
 	if x != nil {
 		if x, ok := x.Msg.(*Envelope_FileListEnd); ok {
 			return x.FileListEnd
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFileListBusy() *FileListBusy {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FileListBusy); ok {
+			return x.FileListBusy
 		}
 	}
 	return nil
@@ -572,6 +582,10 @@ type Envelope_FileListEnd struct {
 	FileListEnd *FileListEnd `protobuf:"bytes,20,opt,name=file_list_end,json=fileListEnd,proto3,oneof"`
 }
 
+type Envelope_FileListBusy struct {
+	FileListBusy *FileListBusy `protobuf:"bytes,21,opt,name=file_list_busy,json=fileListBusy,proto3,oneof"`
+}
+
 type Envelope_HaveQuery struct {
 	// 32-47: availability.
 	HaveQuery *HaveQuery `protobuf:"bytes,32,opt,name=have_query,json=haveQuery,proto3,oneof"`
@@ -668,6 +682,8 @@ func (*Envelope_FileListHeader) isEnvelope_Msg() {}
 func (*Envelope_FileListDir) isEnvelope_Msg() {}
 
 func (*Envelope_FileListEnd) isEnvelope_Msg() {}
+
+func (*Envelope_FileListBusy) isEnvelope_Msg() {}
 
 func (*Envelope_HaveQuery) isEnvelope_Msg() {}
 
@@ -1341,6 +1357,53 @@ func (x *FileListEnd) GetFiles() uint64 {
 	return 0
 }
 
+// FileListBusy, instead of a FileListHeader, refuses a request for now:
+// the sender serves as many lists as it will (or isn't ready yet). Ask
+// again after retry_after_ms; this isn't a failure.
+type FileListBusy struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RetryAfterMs  uint32                 `protobuf:"varint,1,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FileListBusy) Reset() {
+	*x = FileListBusy{}
+	mi := &file_peer_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FileListBusy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FileListBusy) ProtoMessage() {}
+
+func (x *FileListBusy) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FileListBusy.ProtoReflect.Descriptor instead.
+func (*FileListBusy) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *FileListBusy) GetRetryAfterMs() uint32 {
+	if x != nil {
+		return x.RetryAfterMs
+	}
+	return 0
+}
+
 // HashListRequest asks for a file's chunk hashes. A TRANSFER_OK reply is
 // followed by 32 bytes per chunk; the requester checks them against the
 // root hash before using them.
@@ -1354,7 +1417,7 @@ type HashListRequest struct {
 
 func (x *HashListRequest) Reset() {
 	*x = HashListRequest{}
-	mi := &file_peer_proto_msgTypes[12]
+	mi := &file_peer_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1366,7 +1429,7 @@ func (x *HashListRequest) String() string {
 func (*HashListRequest) ProtoMessage() {}
 
 func (x *HashListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[12]
+	mi := &file_peer_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1379,7 +1442,7 @@ func (x *HashListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HashListRequest.ProtoReflect.Descriptor instead.
 func (*HashListRequest) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{12}
+	return file_peer_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *HashListRequest) GetRootHash() []byte {
@@ -1406,7 +1469,7 @@ type HashListReply struct {
 
 func (x *HashListReply) Reset() {
 	*x = HashListReply{}
-	mi := &file_peer_proto_msgTypes[13]
+	mi := &file_peer_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1418,7 +1481,7 @@ func (x *HashListReply) String() string {
 func (*HashListReply) ProtoMessage() {}
 
 func (x *HashListReply) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[13]
+	mi := &file_peer_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1431,7 +1494,7 @@ func (x *HashListReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HashListReply.ProtoReflect.Descriptor instead.
 func (*HashListReply) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{13}
+	return file_peer_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *HashListReply) GetStatus() TransferStatus {
@@ -1461,7 +1524,7 @@ type ChunkRequest struct {
 
 func (x *ChunkRequest) Reset() {
 	*x = ChunkRequest{}
-	mi := &file_peer_proto_msgTypes[14]
+	mi := &file_peer_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1473,7 +1536,7 @@ func (x *ChunkRequest) String() string {
 func (*ChunkRequest) ProtoMessage() {}
 
 func (x *ChunkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[14]
+	mi := &file_peer_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1486,7 +1549,7 @@ func (x *ChunkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChunkRequest.ProtoReflect.Descriptor instead.
 func (*ChunkRequest) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{14}
+	return file_peer_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ChunkRequest) GetRootHash() []byte {
@@ -1519,7 +1582,7 @@ type ChunkReply struct {
 
 func (x *ChunkReply) Reset() {
 	*x = ChunkReply{}
-	mi := &file_peer_proto_msgTypes[15]
+	mi := &file_peer_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1531,7 +1594,7 @@ func (x *ChunkReply) String() string {
 func (*ChunkReply) ProtoMessage() {}
 
 func (x *ChunkReply) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[15]
+	mi := &file_peer_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1544,7 +1607,7 @@ func (x *ChunkReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChunkReply.ProtoReflect.Descriptor instead.
 func (*ChunkReply) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{15}
+	return file_peer_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ChunkReply) GetStatus() TransferStatus {
@@ -1567,7 +1630,7 @@ type HaveQuery struct {
 
 func (x *HaveQuery) Reset() {
 	*x = HaveQuery{}
-	mi := &file_peer_proto_msgTypes[16]
+	mi := &file_peer_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1579,7 +1642,7 @@ func (x *HaveQuery) String() string {
 func (*HaveQuery) ProtoMessage() {}
 
 func (x *HaveQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[16]
+	mi := &file_peer_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1592,7 +1655,7 @@ func (x *HaveQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HaveQuery.ProtoReflect.Descriptor instead.
 func (*HaveQuery) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{16}
+	return file_peer_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *HaveQuery) GetRootHash() []byte {
@@ -1624,7 +1687,7 @@ type HaveMap struct {
 
 func (x *HaveMap) Reset() {
 	*x = HaveMap{}
-	mi := &file_peer_proto_msgTypes[17]
+	mi := &file_peer_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1636,7 +1699,7 @@ func (x *HaveMap) String() string {
 func (*HaveMap) ProtoMessage() {}
 
 func (x *HaveMap) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[17]
+	mi := &file_peer_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1649,7 +1712,7 @@ func (x *HaveMap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HaveMap.ProtoReflect.Descriptor instead.
 func (*HaveMap) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{17}
+	return file_peer_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *HaveMap) GetRootHash() []byte {
@@ -1693,7 +1756,7 @@ type HaveUpdate struct {
 
 func (x *HaveUpdate) Reset() {
 	*x = HaveUpdate{}
-	mi := &file_peer_proto_msgTypes[18]
+	mi := &file_peer_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1705,7 +1768,7 @@ func (x *HaveUpdate) String() string {
 func (*HaveUpdate) ProtoMessage() {}
 
 func (x *HaveUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[18]
+	mi := &file_peer_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1781,7 @@ func (x *HaveUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HaveUpdate.ProtoReflect.Descriptor instead.
 func (*HaveUpdate) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{18}
+	return file_peer_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *HaveUpdate) GetRootHash() []byte {
@@ -1760,7 +1823,7 @@ type HaveCancel struct {
 
 func (x *HaveCancel) Reset() {
 	*x = HaveCancel{}
-	mi := &file_peer_proto_msgTypes[19]
+	mi := &file_peer_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1772,7 +1835,7 @@ func (x *HaveCancel) String() string {
 func (*HaveCancel) ProtoMessage() {}
 
 func (x *HaveCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[19]
+	mi := &file_peer_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1785,7 +1848,7 @@ func (x *HaveCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HaveCancel.ProtoReflect.Descriptor instead.
 func (*HaveCancel) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{19}
+	return file_peer_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *HaveCancel) GetRootHash() []byte {
@@ -1817,7 +1880,7 @@ type Reachability struct {
 
 func (x *Reachability) Reset() {
 	*x = Reachability{}
-	mi := &file_peer_proto_msgTypes[20]
+	mi := &file_peer_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1829,7 +1892,7 @@ func (x *Reachability) String() string {
 func (*Reachability) ProtoMessage() {}
 
 func (x *Reachability) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[20]
+	mi := &file_peer_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1842,7 +1905,7 @@ func (x *Reachability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reachability.ProtoReflect.Descriptor instead.
 func (*Reachability) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{20}
+	return file_peer_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Reachability) GetClass() ReachClass {
@@ -1880,7 +1943,7 @@ type DialBackRequest struct {
 
 func (x *DialBackRequest) Reset() {
 	*x = DialBackRequest{}
-	mi := &file_peer_proto_msgTypes[21]
+	mi := &file_peer_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1892,7 +1955,7 @@ func (x *DialBackRequest) String() string {
 func (*DialBackRequest) ProtoMessage() {}
 
 func (x *DialBackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[21]
+	mi := &file_peer_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1905,7 +1968,7 @@ func (x *DialBackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DialBackRequest.ProtoReflect.Descriptor instead.
 func (*DialBackRequest) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{21}
+	return file_peer_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *DialBackRequest) GetNonce() uint64 {
@@ -1934,7 +1997,7 @@ type DialBackResult struct {
 
 func (x *DialBackResult) Reset() {
 	*x = DialBackResult{}
-	mi := &file_peer_proto_msgTypes[22]
+	mi := &file_peer_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1946,7 +2009,7 @@ func (x *DialBackResult) String() string {
 func (*DialBackResult) ProtoMessage() {}
 
 func (x *DialBackResult) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[22]
+	mi := &file_peer_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1959,7 +2022,7 @@ func (x *DialBackResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DialBackResult.ProtoReflect.Descriptor instead.
 func (*DialBackResult) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{22}
+	return file_peer_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *DialBackResult) GetNonce() uint64 {
@@ -2001,7 +2064,7 @@ type DialBackProbe struct {
 
 func (x *DialBackProbe) Reset() {
 	*x = DialBackProbe{}
-	mi := &file_peer_proto_msgTypes[23]
+	mi := &file_peer_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2013,7 +2076,7 @@ func (x *DialBackProbe) String() string {
 func (*DialBackProbe) ProtoMessage() {}
 
 func (x *DialBackProbe) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[23]
+	mi := &file_peer_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2026,7 +2089,7 @@ func (x *DialBackProbe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DialBackProbe.ProtoReflect.Descriptor instead.
 func (*DialBackProbe) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{23}
+	return file_peer_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *DialBackProbe) GetNonce() uint64 {
@@ -2048,7 +2111,7 @@ type IntroRequest struct {
 
 func (x *IntroRequest) Reset() {
 	*x = IntroRequest{}
-	mi := &file_peer_proto_msgTypes[24]
+	mi := &file_peer_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2060,7 +2123,7 @@ func (x *IntroRequest) String() string {
 func (*IntroRequest) ProtoMessage() {}
 
 func (x *IntroRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[24]
+	mi := &file_peer_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2073,7 +2136,7 @@ func (x *IntroRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntroRequest.ProtoReflect.Descriptor instead.
 func (*IntroRequest) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{24}
+	return file_peer_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *IntroRequest) GetNonce() uint64 {
@@ -2114,7 +2177,7 @@ type IntroOffer struct {
 
 func (x *IntroOffer) Reset() {
 	*x = IntroOffer{}
-	mi := &file_peer_proto_msgTypes[25]
+	mi := &file_peer_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2126,7 +2189,7 @@ func (x *IntroOffer) String() string {
 func (*IntroOffer) ProtoMessage() {}
 
 func (x *IntroOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[25]
+	mi := &file_peer_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2139,7 +2202,7 @@ func (x *IntroOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntroOffer.ProtoReflect.Descriptor instead.
 func (*IntroOffer) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{25}
+	return file_peer_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *IntroOffer) GetNonce() uint64 {
@@ -2182,7 +2245,7 @@ type IntroAnswer struct {
 
 func (x *IntroAnswer) Reset() {
 	*x = IntroAnswer{}
-	mi := &file_peer_proto_msgTypes[26]
+	mi := &file_peer_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2194,7 +2257,7 @@ func (x *IntroAnswer) String() string {
 func (*IntroAnswer) ProtoMessage() {}
 
 func (x *IntroAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[26]
+	mi := &file_peer_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2207,7 +2270,7 @@ func (x *IntroAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntroAnswer.ProtoReflect.Descriptor instead.
 func (*IntroAnswer) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{26}
+	return file_peer_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *IntroAnswer) GetNonce() uint64 {
@@ -2245,7 +2308,7 @@ type IntroReply struct {
 
 func (x *IntroReply) Reset() {
 	*x = IntroReply{}
-	mi := &file_peer_proto_msgTypes[27]
+	mi := &file_peer_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2257,7 +2320,7 @@ func (x *IntroReply) String() string {
 func (*IntroReply) ProtoMessage() {}
 
 func (x *IntroReply) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[27]
+	mi := &file_peer_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2270,7 +2333,7 @@ func (x *IntroReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntroReply.ProtoReflect.Descriptor instead.
 func (*IntroReply) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{27}
+	return file_peer_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *IntroReply) GetNonce() uint64 {
@@ -2311,7 +2374,7 @@ type RelayRequest struct {
 
 func (x *RelayRequest) Reset() {
 	*x = RelayRequest{}
-	mi := &file_peer_proto_msgTypes[28]
+	mi := &file_peer_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2323,7 +2386,7 @@ func (x *RelayRequest) String() string {
 func (*RelayRequest) ProtoMessage() {}
 
 func (x *RelayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[28]
+	mi := &file_peer_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2336,7 +2399,7 @@ func (x *RelayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayRequest.ProtoReflect.Descriptor instead.
 func (*RelayRequest) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{28}
+	return file_peer_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RelayRequest) GetTarget() []byte {
@@ -2356,7 +2419,7 @@ type RelayOffer struct {
 
 func (x *RelayOffer) Reset() {
 	*x = RelayOffer{}
-	mi := &file_peer_proto_msgTypes[29]
+	mi := &file_peer_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2368,7 +2431,7 @@ func (x *RelayOffer) String() string {
 func (*RelayOffer) ProtoMessage() {}
 
 func (x *RelayOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[29]
+	mi := &file_peer_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2381,7 +2444,7 @@ func (x *RelayOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayOffer.ProtoReflect.Descriptor instead.
 func (*RelayOffer) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{29}
+	return file_peer_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RelayOffer) GetFrom() []byte {
@@ -2402,7 +2465,7 @@ type RelayAnswer struct {
 
 func (x *RelayAnswer) Reset() {
 	*x = RelayAnswer{}
-	mi := &file_peer_proto_msgTypes[30]
+	mi := &file_peer_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2414,7 +2477,7 @@ func (x *RelayAnswer) String() string {
 func (*RelayAnswer) ProtoMessage() {}
 
 func (x *RelayAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_peer_proto_msgTypes[30]
+	mi := &file_peer_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2427,7 +2490,7 @@ func (x *RelayAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RelayAnswer.ProtoReflect.Descriptor instead.
 func (*RelayAnswer) Descriptor() ([]byte, []int) {
-	return file_peer_proto_rawDescGZIP(), []int{30}
+	return file_peer_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RelayAnswer) GetOk() bool {
@@ -2442,7 +2505,7 @@ var File_peer_proto protoreflect.FileDescriptor
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xd2\r\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\x93\x0e\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
@@ -2452,7 +2515,8 @@ const file_peer_proto_rawDesc = "" +
 	"\x11file_list_request\x18\x11 \x01(\v2\x1a.relvia.v1.FileListRequestH\x00R\x0ffileListRequest\x12E\n" +
 	"\x10file_list_header\x18\x12 \x01(\v2\x19.relvia.v1.FileListHeaderH\x00R\x0efileListHeader\x12<\n" +
 	"\rfile_list_dir\x18\x13 \x01(\v2\x16.relvia.v1.FileListDirH\x00R\vfileListDir\x12<\n" +
-	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEnd\x125\n" +
+	"\rfile_list_end\x18\x14 \x01(\v2\x16.relvia.v1.FileListEndH\x00R\vfileListEnd\x12?\n" +
+	"\x0efile_list_busy\x18\x15 \x01(\v2\x17.relvia.v1.FileListBusyH\x00R\ffileListBusy\x125\n" +
 	"\n" +
 	"have_query\x18  \x01(\v2\x14.relvia.v1.HaveQueryH\x00R\thaveQuery\x12/\n" +
 	"\bhave_map\x18! \x01(\v2\x12.relvia.v1.HaveMapH\x00R\ahaveMap\x128\n" +
@@ -2479,7 +2543,7 @@ const file_peer_proto_rawDesc = "" +
 	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
 	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
 	"chunkReplyB\x05\n" +
-	"\x03msgJ\x04\b\x15\x10 J\x04\b$\x100J\x04\b;\x10@\"\xe2\x01\n" +
+	"\x03msgJ\x04\b\x16\x10 J\x04\b$\x100J\x04\b;\x10@\"\xe2\x01\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
@@ -2518,7 +2582,9 @@ const file_peer_proto_rawDesc = "" +
 	"\x05mtime\x18\x03 \x01(\x03R\x05mtime\x12\x1b\n" +
 	"\troot_hash\x18\x04 \x01(\fR\brootHash\"#\n" +
 	"\vFileListEnd\x12\x14\n" +
-	"\x05files\x18\x01 \x01(\x04R\x05files\"B\n" +
+	"\x05files\x18\x01 \x01(\x04R\x05files\"4\n" +
+	"\fFileListBusy\x12$\n" +
+	"\x0eretry_after_ms\x18\x01 \x01(\rR\fretryAfterMs\"B\n" +
 	"\x0fHashListRequest\x12\x1b\n" +
 	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\"a\n" +
@@ -2626,7 +2692,7 @@ func file_peer_proto_rawDescGZIP() []byte {
 }
 
 var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_peer_proto_goTypes = []any{
 	(ReachClass)(0),         // 0: relvia.v1.ReachClass
 	(PortStatus)(0),         // 1: relvia.v1.PortStatus
@@ -2643,26 +2709,27 @@ var file_peer_proto_goTypes = []any{
 	(*FileListDir)(nil),     // 12: relvia.v1.FileListDir
 	(*FileEntry)(nil),       // 13: relvia.v1.FileEntry
 	(*FileListEnd)(nil),     // 14: relvia.v1.FileListEnd
-	(*HashListRequest)(nil), // 15: relvia.v1.HashListRequest
-	(*HashListReply)(nil),   // 16: relvia.v1.HashListReply
-	(*ChunkRequest)(nil),    // 17: relvia.v1.ChunkRequest
-	(*ChunkReply)(nil),      // 18: relvia.v1.ChunkReply
-	(*HaveQuery)(nil),       // 19: relvia.v1.HaveQuery
-	(*HaveMap)(nil),         // 20: relvia.v1.HaveMap
-	(*HaveUpdate)(nil),      // 21: relvia.v1.HaveUpdate
-	(*HaveCancel)(nil),      // 22: relvia.v1.HaveCancel
-	(*Reachability)(nil),    // 23: relvia.v1.Reachability
-	(*DialBackRequest)(nil), // 24: relvia.v1.DialBackRequest
-	(*DialBackResult)(nil),  // 25: relvia.v1.DialBackResult
-	(*DialBackProbe)(nil),   // 26: relvia.v1.DialBackProbe
-	(*IntroRequest)(nil),    // 27: relvia.v1.IntroRequest
-	(*IntroOffer)(nil),      // 28: relvia.v1.IntroOffer
-	(*IntroAnswer)(nil),     // 29: relvia.v1.IntroAnswer
-	(*IntroReply)(nil),      // 30: relvia.v1.IntroReply
-	(*RelayRequest)(nil),    // 31: relvia.v1.RelayRequest
-	(*RelayOffer)(nil),      // 32: relvia.v1.RelayOffer
-	(*RelayAnswer)(nil),     // 33: relvia.v1.RelayAnswer
-	(*Address)(nil),         // 34: relvia.v1.Address
+	(*FileListBusy)(nil),    // 15: relvia.v1.FileListBusy
+	(*HashListRequest)(nil), // 16: relvia.v1.HashListRequest
+	(*HashListReply)(nil),   // 17: relvia.v1.HashListReply
+	(*ChunkRequest)(nil),    // 18: relvia.v1.ChunkRequest
+	(*ChunkReply)(nil),      // 19: relvia.v1.ChunkReply
+	(*HaveQuery)(nil),       // 20: relvia.v1.HaveQuery
+	(*HaveMap)(nil),         // 21: relvia.v1.HaveMap
+	(*HaveUpdate)(nil),      // 22: relvia.v1.HaveUpdate
+	(*HaveCancel)(nil),      // 23: relvia.v1.HaveCancel
+	(*Reachability)(nil),    // 24: relvia.v1.Reachability
+	(*DialBackRequest)(nil), // 25: relvia.v1.DialBackRequest
+	(*DialBackResult)(nil),  // 26: relvia.v1.DialBackResult
+	(*DialBackProbe)(nil),   // 27: relvia.v1.DialBackProbe
+	(*IntroRequest)(nil),    // 28: relvia.v1.IntroRequest
+	(*IntroOffer)(nil),      // 29: relvia.v1.IntroOffer
+	(*IntroAnswer)(nil),     // 30: relvia.v1.IntroAnswer
+	(*IntroReply)(nil),      // 31: relvia.v1.IntroReply
+	(*RelayRequest)(nil),    // 32: relvia.v1.RelayRequest
+	(*RelayOffer)(nil),      // 33: relvia.v1.RelayOffer
+	(*RelayAnswer)(nil),     // 34: relvia.v1.RelayAnswer
+	(*Address)(nil),         // 35: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
 	4,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
@@ -2674,45 +2741,46 @@ var file_peer_proto_depIdxs = []int32{
 	10, // 6: relvia.v1.Envelope.file_list_header:type_name -> relvia.v1.FileListHeader
 	12, // 7: relvia.v1.Envelope.file_list_dir:type_name -> relvia.v1.FileListDir
 	14, // 8: relvia.v1.Envelope.file_list_end:type_name -> relvia.v1.FileListEnd
-	19, // 9: relvia.v1.Envelope.have_query:type_name -> relvia.v1.HaveQuery
-	20, // 10: relvia.v1.Envelope.have_map:type_name -> relvia.v1.HaveMap
-	21, // 11: relvia.v1.Envelope.have_update:type_name -> relvia.v1.HaveUpdate
-	22, // 12: relvia.v1.Envelope.have_cancel:type_name -> relvia.v1.HaveCancel
-	23, // 13: relvia.v1.Envelope.reachability:type_name -> relvia.v1.Reachability
-	24, // 14: relvia.v1.Envelope.dial_back_request:type_name -> relvia.v1.DialBackRequest
-	25, // 15: relvia.v1.Envelope.dial_back_result:type_name -> relvia.v1.DialBackResult
-	26, // 16: relvia.v1.Envelope.dial_back_probe:type_name -> relvia.v1.DialBackProbe
-	27, // 17: relvia.v1.Envelope.intro_request:type_name -> relvia.v1.IntroRequest
-	28, // 18: relvia.v1.Envelope.intro_offer:type_name -> relvia.v1.IntroOffer
-	29, // 19: relvia.v1.Envelope.intro_answer:type_name -> relvia.v1.IntroAnswer
-	30, // 20: relvia.v1.Envelope.intro_reply:type_name -> relvia.v1.IntroReply
-	31, // 21: relvia.v1.Envelope.relay_request:type_name -> relvia.v1.RelayRequest
-	32, // 22: relvia.v1.Envelope.relay_offer:type_name -> relvia.v1.RelayOffer
-	33, // 23: relvia.v1.Envelope.relay_answer:type_name -> relvia.v1.RelayAnswer
-	15, // 24: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
-	16, // 25: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
-	17, // 26: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
-	18, // 27: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
-	34, // 28: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	34, // 29: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	34, // 30: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	11, // 31: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
-	13, // 32: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
-	2,  // 33: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
-	2,  // 34: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
-	0,  // 35: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
-	1,  // 36: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
-	34, // 37: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
-	34, // 38: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
-	34, // 39: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
-	34, // 40: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
-	34, // 41: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
-	34, // 42: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
-	43, // [43:43] is the sub-list for method output_type
-	43, // [43:43] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	15, // 9: relvia.v1.Envelope.file_list_busy:type_name -> relvia.v1.FileListBusy
+	20, // 10: relvia.v1.Envelope.have_query:type_name -> relvia.v1.HaveQuery
+	21, // 11: relvia.v1.Envelope.have_map:type_name -> relvia.v1.HaveMap
+	22, // 12: relvia.v1.Envelope.have_update:type_name -> relvia.v1.HaveUpdate
+	23, // 13: relvia.v1.Envelope.have_cancel:type_name -> relvia.v1.HaveCancel
+	24, // 14: relvia.v1.Envelope.reachability:type_name -> relvia.v1.Reachability
+	25, // 15: relvia.v1.Envelope.dial_back_request:type_name -> relvia.v1.DialBackRequest
+	26, // 16: relvia.v1.Envelope.dial_back_result:type_name -> relvia.v1.DialBackResult
+	27, // 17: relvia.v1.Envelope.dial_back_probe:type_name -> relvia.v1.DialBackProbe
+	28, // 18: relvia.v1.Envelope.intro_request:type_name -> relvia.v1.IntroRequest
+	29, // 19: relvia.v1.Envelope.intro_offer:type_name -> relvia.v1.IntroOffer
+	30, // 20: relvia.v1.Envelope.intro_answer:type_name -> relvia.v1.IntroAnswer
+	31, // 21: relvia.v1.Envelope.intro_reply:type_name -> relvia.v1.IntroReply
+	32, // 22: relvia.v1.Envelope.relay_request:type_name -> relvia.v1.RelayRequest
+	33, // 23: relvia.v1.Envelope.relay_offer:type_name -> relvia.v1.RelayOffer
+	34, // 24: relvia.v1.Envelope.relay_answer:type_name -> relvia.v1.RelayAnswer
+	16, // 25: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
+	17, // 26: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
+	18, // 27: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
+	19, // 28: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
+	35, // 29: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	35, // 30: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	35, // 31: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	11, // 32: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	13, // 33: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	2,  // 34: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
+	2,  // 35: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
+	0,  // 36: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
+	1,  // 37: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
+	35, // 38: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
+	35, // 39: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
+	35, // 40: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
+	35, // 41: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
+	35, // 42: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
+	35, // 43: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
+	44, // [44:44] is the sub-list for method output_type
+	44, // [44:44] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -2731,6 +2799,7 @@ func file_peer_proto_init() {
 		(*Envelope_FileListHeader)(nil),
 		(*Envelope_FileListDir)(nil),
 		(*Envelope_FileListEnd)(nil),
+		(*Envelope_FileListBusy)(nil),
 		(*Envelope_HaveQuery)(nil),
 		(*Envelope_HaveMap)(nil),
 		(*Envelope_HaveUpdate)(nil),
@@ -2757,7 +2826,7 @@ func file_peer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   31,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

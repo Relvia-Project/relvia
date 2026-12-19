@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -26,8 +28,18 @@ const (
 	ioTimeout = time.Minute
 	// announceEvery throttles FileListUpdate messages.
 	announceEvery = 2 * time.Second
-	// streamBusy resets a stream refused because too many are served.
+	// maxServing caps the lists we send at once, to all friends together;
+	// each friend gets one at a time.
+	maxServing = 4
+	// A friend refused as busy asks again after busyRetry plus up to
+	// busyJitter, so those waiting don't all come back at once.
+	busyRetry  = 3 * time.Second
+	busyJitter = 5 * time.Second
+	// streamBusy is how older daemons refused a request when busy (before
+	// sending anything; they reset failed transfers with it too).
 	streamBusy quic.StreamErrorCode = 2
+	// streamFailed resets a stream whose transfer failed.
+	streamFailed quic.StreamErrorCode = 3
 )
 
 // HandleStream serves a stream a friend opened, if it's a file-list
@@ -37,29 +49,69 @@ func (s *Service) HandleStream(p identity.PeerID, first *pb.Envelope, st *quic.S
 	if req == nil {
 		return false
 	}
-	if !s.ready.Load() {
-		st.CancelRead(streamBusy)
-		st.CancelWrite(streamBusy)
-		return true
-	}
-	select {
-	case s.serving <- struct{}{}:
-	default:
-		st.CancelRead(streamBusy)
-		st.CancelWrite(streamBusy)
+	if !s.ready.Load() || !s.acquire(p) {
+		s.refuse(st)
+		if s.opts.OnServe != nil {
+			s.opts.OnServe(p, true)
+		}
 		return true
 	}
 	s.wg.Add(1)
 	defer func() {
-		<-s.serving
+		s.mu.Lock()
+		delete(s.serving, p)
+		s.mu.Unlock()
 		s.wg.Done()
 	}()
+	if s.opts.OnServe != nil {
+		s.opts.OnServe(p, false)
+	}
 	if err := s.serve(p, req, st); err != nil && s.ctx.Err() == nil {
 		s.log.Debug("serving file list failed", "peer", p.Fingerprint(), "err", err)
-		st.CancelWrite(streamBusy)
+		st.CancelWrite(streamFailed)
 	}
 	st.CancelRead(0)
 	return true
+}
+
+// acquire takes a slot to send our list to p: at most maxServing at once,
+// and one per friend (a second request from the same friend is refused,
+// so a friend reading slowly holds one slot at most).
+func (s *Service) acquire(p identity.PeerID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.serving[p] || len(s.serving) >= maxServing {
+		return false
+	}
+	s.serving[p] = true
+	return true
+}
+
+// busyEncoder compresses FileListBusy replies (EncodeAll is safe for
+// concurrent use).
+var busyEncoder = sync.OnceValue(func() *zstd.Encoder {
+	enc, _ := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(zstd.MinWindowSize))
+	return enc
+})
+
+// refuse answers a request with FileListBusy: the friend asks again later
+// without counting it as a failure.
+func (s *Service) refuse(st *quic.Stream) {
+	st.CancelRead(0)
+	after := busyRetry + rand.N(busyJitter)
+	var frame bytes.Buffer
+	env := &pb.Envelope{Msg: &pb.Envelope_FileListBusy{FileListBusy: &pb.FileListBusy{
+		RetryAfterMs: uint32(after.Milliseconds())}}}
+	if err := peer.WriteFrame(&frame, env); err != nil {
+		st.CancelWrite(streamFailed)
+		return
+	}
+	st.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if _, err := st.Write(busyEncoder().EncodeAll(frame.Bytes(), nil)); err != nil {
+		st.CancelWrite(streamFailed)
+		return
+	}
+	st.Close()
 }
 
 // deadlineWriter sets a write deadline before each write, so a stalled

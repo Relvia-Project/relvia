@@ -68,6 +68,9 @@ type Options struct {
 	// beforeChunk, if set, is called before each chunk request from a
 	// friend is served: tests hold uploads with it.
 	beforeChunk func()
+	// listServe, if set, is called when a friend asks for our file list:
+	// before it's served (holding its slot), or once refused as busy.
+	listServe func(busy bool)
 }
 
 type daemon struct {
@@ -240,6 +243,11 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 			srv.Broadcast("filelist.changed", api.FileListChanged{Friend: p.String()})
 			if st, ok := fr.pm.Friend(p); ok {
 				srv.Broadcast("friend.status", fr.toAPI(st))
+			}
+		},
+		OnServe: func(_ identity.PeerID, busy bool) {
+			if opts.listServe != nil {
+				opts.listServe(busy)
 			}
 		},
 	})

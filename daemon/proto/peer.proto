@@ -23,6 +23,7 @@ message Envelope {
     FileListHeader file_list_header = 18;
     FileListDir file_list_dir = 19;
     FileListEnd file_list_end = 20;
+    FileListBusy file_list_busy = 21;
 
     // 32-47: availability.
     HaveQuery have_query = 32;
@@ -49,9 +50,9 @@ message Envelope {
     ChunkRequest chunk_request = 66;
     ChunkReply chunk_reply = 67;
   }
-  // 21-31: more file-list messages. 36-47: more availability messages.
+  // 22-31: more file-list messages. 36-47: more availability messages.
   // 59-63: more reachability and relay messages.
-  reserved 21 to 31, 36 to 47, 59 to 63;
+  reserved 22 to 31, 36 to 47, 59 to 63;
 }
 
 // Hello is the first message each side sends on the control stream.
@@ -90,6 +91,7 @@ message ProfileUpdate {
 // with this receiver (which folders, under which names) and which index it
 // comes from. A request for a different view than the current one gets a
 // full snapshot; otherwise it gets the changes since the given revision.
+// A sender serving too many lists replies with just a FileListBusy frame.
 
 // FileListUpdate, on the control stream, says the sender's list for the
 // receiver changed. The receiver fetches the changes when it likes.
@@ -137,6 +139,13 @@ message FileEntry {
 
 message FileListEnd {
   uint64 files = 1; // FileEntry count sent, as a check
+}
+
+// FileListBusy, instead of a FileListHeader, refuses a request for now:
+// the sender serves as many lists as it will (or isn't ready yet). Ask
+// again after retry_after_ms; this isn't a failure.
+message FileListBusy {
+  uint32 retry_after_ms = 1;
 }
 
 // --- Transfers ---------------------------------------------------------------

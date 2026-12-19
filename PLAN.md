@@ -326,6 +326,9 @@ list** (names, directory structure, sizes, mtimes, root hashes; no chunk hashes)
 - Sync is **incremental**: each node keeps a revision number. On connect, a peer asks "changes
   since rev N" and gets a zstd-compressed delta, or a full snapshot if N is too old.
 - Lists are filtered per friend by share permissions before sending.
+- **(added)** A node sends at most four lists at once, one per friend. A request beyond that
+  gets `FileListBusy {retry_after_ms}` (also while the node is still starting up); the
+  requester shows the list as syncing and asks again then, without counting it as a failure.
 
 ### Fuzzy search
 Goal: `The Avengers` matches `The.Avengers.2012.1080p.mkv`; `avngers` still finds it.

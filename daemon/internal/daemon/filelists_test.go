@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
@@ -264,5 +266,70 @@ func TestFileListsEndToEnd(t *testing.T) {
 				t.Fatalf("location from removed friend: %+v", l)
 			}
 		}
+	}
+}
+
+// TestFileListsBusy: six friends fetch Alice's list at once, more than she
+// sends at a time. Those refused as busy aren't failed: they ask again a
+// little later, and all six end synced.
+func TestFileListsBusy(t *testing.T) {
+	var hold atomic.Bool
+	var served, refused atomic.Int32
+	gate := make(chan struct{})
+	alice, _ := startDaemonWith(t, t.TempDir(), "", func(o *Options) {
+		o.listServe = func(busy bool) {
+			switch {
+			case !hold.Load():
+			case busy:
+				refused.Add(1)
+			default:
+				served.Add(1)
+				<-gate
+			}
+		}
+	})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release) // before Alice stops, or she waits for the held ones
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"a.txt": "a", "b/c.txt": "c"})
+	sh := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: dir, Name: "Music"})
+	eventually(t, "Alice indexed", func() bool { s, _ := shareByID(t, alice, sh.ID); return s.Files == 2 })
+	const n, slots = 6, 4 // slots: filelist's maxServing
+	friends := make([]*control.Client, n)
+	var aID api.Identity
+	for i := range friends {
+		friends[i] = startDaemon(t, "")
+		aID, _ = befriend(t, alice, friends[i])
+	}
+	for _, f := range friends {
+		eventually(t, "a friend has Alice's list", func() bool {
+			st, _ := friendState(t, f, aID.ID)
+			return st.ListState == "synced" && st.SharedFiles == 2
+		})
+	}
+
+	// A rename: everyone needs a new snapshot, at once. Alice holds the
+	// ones she serves until the others have been refused.
+	hold.Store(true)
+	name := "Albums"
+	call[api.Share](t, alice, "shares.update", api.ShareUpdateParams{ID: sh.ID, Name: &name})
+	eventually(t, "four served, the others refused", func() bool {
+		return served.Load() == slots && refused.Load() >= n-slots
+	})
+	for _, f := range friends {
+		if st, _ := friendState(t, f, aID.ID); st.ListState == "error" {
+			t.Fatalf("busy counted as a failure: %+v", st)
+		}
+	}
+	release()
+	for _, f := range friends {
+		eventually(t, "a friend has the new list", func() bool {
+			st, _ := friendState(t, f, aID.ID)
+			if st.ListState != "synced" {
+				return false
+			}
+			top := browse(t, f, aID.ID, 0, "")
+			return len(top.Folders) == 1 && top.Folders[0].Name == "Albums"
+		})
 	}
 }

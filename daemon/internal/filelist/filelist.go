@@ -57,6 +57,10 @@ type Options struct {
 	Friends func() []identity.PeerID
 	// OnChange is called when a friend's list (or its sync state) changes.
 	OnChange func(peer identity.PeerID)
+	// OnServe, if set, is called when a friend asks for our list: before
+	// it's served (holding its slot meanwhile), or after the request was
+	// refused as busy. For tests.
+	OnServe func(peer identity.PeerID, busy bool)
 }
 
 // Sync states of a friend's list.
@@ -79,10 +83,10 @@ type Service struct {
 	wg     sync.WaitGroup
 	ready  atomic.Bool // stored lists are loaded
 
-	serving chan struct{} // bounds concurrent serves
-	notify  chan struct{} // our list changed
+	notify chan struct{} // our list changed
 
 	mu       sync.Mutex
+	serving  map[identity.PeerID]bool // friends we're sending our list to
 	owners   map[identity.PeerID]uint32
 	ownerIDs []identity.PeerID
 	lists    map[identity.PeerID]*list
@@ -132,7 +136,7 @@ func New(ctx context.Context, opts Options) *Service {
 		opts:    opts,
 		log:     opts.Log,
 		ix:      search.New(),
-		serving: make(chan struct{}, 4),
+		serving: map[identity.PeerID]bool{},
 		notify:  make(chan struct{}, 1),
 		owners:  map[identity.PeerID]uint32{},
 		lists:   map[identity.PeerID]*list{},

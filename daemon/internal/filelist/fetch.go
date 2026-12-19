@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,9 +28,18 @@ const (
 	fetchTimeout  = 2 * time.Hour
 	retryAttempts = 3
 	retryDelay    = 10 * time.Second
+	// A busy friend's retry_after_ms is kept within these.
+	minBusyWait = time.Second
+	maxBusyWait = 5 * time.Minute
 )
 
 var errForgotten = errors.New("list was deleted during the transfer")
+
+// busyError: the friend serves as many lists as it will; ask again after
+// a while. It isn't a failure.
+type busyError struct{ after time.Duration }
+
+func (e busyError) Error() string { return fmt.Sprintf("busy; asking again in %v", e.after) }
 
 // HandleMessage handles a control-stream message about file lists.
 func (s *Service) HandleMessage(p identity.PeerID, env *pb.Envelope) {
@@ -94,6 +104,28 @@ func (s *Service) syncLoop(l *list) {
 		if s.ctx.Err() != nil {
 			return
 		}
+		var busy busyError
+		if errors.As(err, &busy) {
+			// Still syncing, in line. The next try fetches everything
+			// changed meanwhile; a new connection or update doesn't
+			// make room sooner.
+			s.log.Debug("friend busy serving file lists", "peer", l.peer.Fingerprint(), "retry", busy.after)
+			t := time.NewTimer(busy.after)
+			select {
+			case <-s.ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			s.mu.Lock()
+			l.again = false
+			select {
+			case <-l.wake:
+			default:
+			}
+			s.mu.Unlock()
+			continue
+		}
 		s.mu.Lock()
 		if err != nil && !errors.Is(err, errForgotten) {
 			s.log.Info("fetching file list failed", "peer", l.peer.Fingerprint(), "err", err)
@@ -135,12 +167,20 @@ func (s *Service) syncLoop(l *list) {
 	}
 }
 
-// deadlineReader sets a read deadline before each read.
-type deadlineReader struct{ st *quic.Stream }
+// deadlineReader sets a read deadline before each read, and keeps the
+// stream's error.
+type deadlineReader struct {
+	st  *quic.Stream
+	err error
+}
 
-func (r deadlineReader) Read(b []byte) (int, error) {
+func (r *deadlineReader) Read(b []byte) (int, error) {
 	r.st.SetReadDeadline(time.Now().Add(ioTimeout))
-	return r.st.Read(b)
+	n, err := r.st.Read(b)
+	if err != nil && r.err == nil {
+		r.err = err
+	}
+	return n, err
 }
 
 // validName accepts a file or folder name from a friend: not empty, no
@@ -206,7 +246,8 @@ func (s *Service) fetch(l *list) error {
 	}
 	st.Close()
 
-	zr, err := zstd.NewReader(deadlineReader{st}, zstd.WithDecoderConcurrency(1),
+	dr := &deadlineReader{st: st}
+	zr, err := zstd.NewReader(dr, zstd.WithDecoderConcurrency(1),
 		zstd.WithDecoderMaxMemory(256<<20), zstd.WithDecoderMaxWindow(8<<20))
 	if err != nil {
 		return err
@@ -214,7 +255,16 @@ func (s *Service) fetch(l *list) error {
 	defer zr.Close()
 	env, err := peer.ReadFrame(zr)
 	if err != nil {
+		// An older daemon refuses with a reset when busy.
+		var se *quic.StreamError
+		if errors.As(dr.err, &se) && se.Remote && se.ErrorCode == streamBusy {
+			return busyError{after: busyRetry + rand.N(busyJitter)}
+		}
 		return err
+	}
+	if b := env.GetFileListBusy(); b != nil {
+		after := time.Duration(b.RetryAfterMs) * time.Millisecond
+		return busyError{after: min(max(after, minBusyWait), maxBusyWait)}
 	}
 	hdr := env.GetFileListHeader()
 	if hdr == nil {
