@@ -75,6 +75,15 @@ func admitRequest(pending []store.FriendRequest, addr string) (evict *store.Frie
 func (m *Manager) saveRequest(ctx context.Context, r store.FriendRequest) (saved, isNew bool, err error) {
 	m.reqMu.Lock()
 	defer m.reqMu.Unlock()
+	// add and Block hold reqMu while they change these, so the answer
+	// holds until the request is saved.
+	m.mu.Lock()
+	_, isFriend := m.friends[r.ID]
+	refused := isFriend || m.blocked[r.ID]
+	m.mu.Unlock()
+	if refused {
+		return false, false, nil
+	}
 	if _, err := m.expireRequests(ctx, r.ReceivedAt); err != nil {
 		return false, false, err
 	}

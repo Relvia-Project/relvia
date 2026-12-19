@@ -232,6 +232,12 @@ type Manager struct {
 	ln        *quic.Listener
 	listenErr error
 
+	// opMu serializes changes to who is a friend or blocked (add, remove,
+	// block, ...), so they can write the store without holding mu: mu
+	// guards memory only and is never held across a database write, which
+	// can wait seconds behind another writer. Under opMu, a friend found
+	// in m.friends stays there. Lock order: opMu, reqMu, mu.
+	opMu sync.Mutex
 	// reqMu orders changes to the friend-request list (requests.go).
 	reqMu sync.Mutex
 	// floodLogged is when noteRequestFlood last logged (UnixNano).
@@ -848,27 +854,38 @@ func (m *Manager) AcceptRequest(ctx context.Context, id identity.PeerID) (Friend
 }
 
 func (m *Manager) add(ctx context.Context, rec store.Friend) (FriendStatus, error) {
-	m.mu.Lock()
-	if _, ok := m.friends[rec.ID]; ok {
-		m.mu.Unlock()
-		return FriendStatus{}, ErrExists
-	}
-	err := m.opts.Store.AddFriend(ctx, rec)
-	if errors.Is(err, store.ErrExists) {
-		err = ErrExists
-	}
+	var st FriendStatus
+	var wasBlocked bool
+	err := func() error {
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
+		if m.IsFriend(rec.ID) {
+			return ErrExists
+		}
+		// Under reqMu until the friend is in memory, so a connection from
+		// them in between doesn't leave a request behind (saveRequest
+		// checks).
+		m.reqMu.Lock()
+		defer m.reqMu.Unlock()
+		if err := m.opts.Store.AddFriend(ctx, rec); err != nil {
+			if errors.Is(err, store.ErrExists) {
+				return ErrExists
+			}
+			return err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		wasBlocked = m.blocked[rec.ID]
+		delete(m.blocked, rec.ID)
+		f := &friend{rec: rec, wake: make(chan struct{}, 1)}
+		m.friends[rec.ID] = f
+		m.startLoopLocked(f)
+		st = m.statusLocked(f)
+		return nil
+	}()
 	if err != nil {
-		m.mu.Unlock()
 		return FriendStatus{}, err
 	}
-	wasBlocked := m.blocked[rec.ID]
-	delete(m.blocked, rec.ID)
-	f := &friend{rec: rec, wake: make(chan struct{}, 1)}
-	m.friends[rec.ID] = f
-	m.startLoopLocked(f)
-	st := m.statusLocked(f)
-	m.mu.Unlock()
-
 	m.log.Info("friend added", "peer", rec.ID.Fingerprint(), "name", rec.Name)
 	m.emit(Event{Kind: FriendsChanged, ID: rec.ID})
 	m.emit(Event{Kind: RequestsChanged, ID: rec.ID}) // a request for this key is gone
@@ -880,18 +897,24 @@ func (m *Manager) add(ctx context.Context, rec store.Friend) (FriendStatus, erro
 
 // RemoveFriend stops trusting a friend and drops their connection at once.
 func (m *Manager) RemoveFriend(ctx context.Context, id identity.PeerID) error {
-	m.mu.Lock()
-	f, ok := m.friends[id]
-	if !ok {
+	var s *session
+	err := func() error {
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
+		if !m.IsFriend(id) {
+			return ErrNotFound
+		}
+		if err := m.opts.Store.DeleteFriend(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		m.mu.Lock()
+		s = m.dropLocked(m.friends[id])
 		m.mu.Unlock()
-		return ErrNotFound
-	}
-	if err := m.opts.Store.DeleteFriend(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
-		m.mu.Unlock()
+		return nil
+	}()
+	if err != nil {
 		return err
 	}
-	s := m.dropLocked(f)
-	m.mu.Unlock()
 	closeSession(s, codeNotFriends)
 	m.log.Info("friend removed", "peer", id.Fingerprint())
 	m.emit(Event{Kind: FriendsChanged, ID: id})
@@ -915,75 +938,90 @@ func closeSession(s *session, code quic.ApplicationErrorCode) {
 	}
 }
 
+// updateFriend saves a change to a friend with write, then applies it in
+// memory with apply (called under mu).
+func (m *Manager) updateFriend(id identity.PeerID, write func() error, apply func(*friend)) error {
+	err := func() error {
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
+		if !m.IsFriend(id) {
+			return ErrNotFound
+		}
+		if err := write(); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		apply(m.friends[id])
+		m.mu.Unlock()
+		return nil
+	}()
+	if err == nil {
+		m.emit(Event{Kind: FriendChanged, ID: id})
+	}
+	return err
+}
+
 // RenameFriend sets our local nickname for a friend ("" clears it).
 func (m *Manager) RenameFriend(ctx context.Context, id identity.PeerID, nickname string) error {
 	nickname = identity.CleanName(nickname)
-	m.mu.Lock()
-	f, ok := m.friends[id]
-	if !ok {
-		m.mu.Unlock()
-		return ErrNotFound
-	}
-	if err := m.opts.Store.SetFriendNickname(ctx, id, nickname); err != nil {
-		m.mu.Unlock()
-		return err
-	}
-	f.rec.Nickname = nickname
-	m.mu.Unlock()
-	m.emit(Event{Kind: FriendChanged, ID: id})
-	return nil
+	return m.updateFriend(id,
+		func() error { return m.opts.Store.SetFriendNickname(ctx, id, nickname) },
+		func(f *friend) { f.rec.Nickname = nickname })
 }
 
 // SetFriendLimits sets a friend's speed limits, bytes per second (0:
 // none). Applying them is up to the caller.
 func (m *Manager) SetFriendLimits(ctx context.Context, id identity.PeerID, upload, download int64) error {
-	m.mu.Lock()
-	f, ok := m.friends[id]
-	if !ok {
-		m.mu.Unlock()
-		return ErrNotFound
-	}
-	if err := m.opts.Store.SetFriendLimits(ctx, id, upload, download); err != nil {
-		m.mu.Unlock()
-		return err
-	}
-	f.rec.UploadLimit, f.rec.DownloadLimit = upload, download
-	m.mu.Unlock()
-	m.emit(Event{Kind: FriendChanged, ID: id})
-	return nil
+	return m.updateFriend(id,
+		func() error { return m.opts.Store.SetFriendLimits(ctx, id, upload, download) },
+		func(f *friend) { f.rec.UploadLimit, f.rec.DownloadLimit = upload, download })
 }
 
 // Block puts a friend or requester on the deny list: they are removed and
 // their future requests are silently dropped.
 func (m *Manager) Block(ctx context.Context, id identity.PeerID) error {
-	m.mu.Lock()
-	var b store.BlockedPeer
-	f, isFriend := m.friends[id]
-	if isFriend {
-		b = store.BlockedPeer{ID: id, PublicKey: f.rec.PublicKey, Name: f.rec.Name}
-	} else {
-		r, err := m.opts.Store.FriendRequest(ctx, id)
-		if errors.Is(err, store.ErrNotFound) {
-			m.mu.Unlock()
-			return ErrNotFound
+	var sess *session
+	var isFriend bool
+	err := func() error {
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
+		// Under reqMu until the block is in memory, so a request from them
+		// in between isn't saved after Store.Block removed theirs.
+		m.reqMu.Lock()
+		defer m.reqMu.Unlock()
+		var b store.BlockedPeer
+		m.mu.Lock()
+		f, ok := m.friends[id]
+		if ok {
+			b = store.BlockedPeer{ID: id, PublicKey: f.rec.PublicKey, Name: f.rec.Name}
 		}
-		if err != nil {
-			m.mu.Unlock()
+		m.mu.Unlock()
+		isFriend = ok
+		if !isFriend {
+			r, err := m.opts.Store.FriendRequest(ctx, id)
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			b = store.BlockedPeer{ID: id, PublicKey: r.PublicKey, Name: r.Name}
+		}
+		b.BlockedAt = time.Now().UTC()
+		if err := m.opts.Store.Block(ctx, b); err != nil {
 			return err
 		}
-		b = store.BlockedPeer{ID: id, PublicKey: r.PublicKey, Name: r.Name}
-	}
-	b.BlockedAt = time.Now().UTC()
-	if err := m.opts.Store.Block(ctx, b); err != nil {
+		m.mu.Lock()
+		m.blocked[id] = true
+		if isFriend {
+			sess = m.dropLocked(f)
+		}
 		m.mu.Unlock()
+		return nil
+	}()
+	if err != nil {
 		return err
 	}
-	m.blocked[id] = true
-	var sess *session
-	if isFriend {
-		sess = m.dropLocked(f)
-	}
-	m.mu.Unlock()
 	closeSession(sess, codeNotFriends)
 	m.log.Info("peer blocked", "peer", id.Fingerprint())
 	if isFriend {
@@ -997,12 +1035,14 @@ func (m *Manager) Block(ctx context.Context, id identity.PeerID) error {
 
 // Unblock removes a key from the deny list.
 func (m *Manager) Unblock(ctx context.Context, id identity.PeerID) error {
-	m.mu.Lock()
+	m.opMu.Lock()
 	err := m.opts.Store.Unblock(ctx, id)
 	if err == nil {
+		m.mu.Lock()
 		delete(m.blocked, id)
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
+	m.opMu.Unlock()
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	}

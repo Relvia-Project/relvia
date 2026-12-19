@@ -170,3 +170,23 @@ func TestRejectAllRequests(t *testing.T) {
 		}
 	})
 }
+
+// A request isn't saved for a key that became a friend or was blocked after
+// its connection was let in.
+func TestNoRequestFromFriendOrBlocked(t *testing.T) {
+	b := newNode(t, "Bob", true)
+	ids := b.addStrangers(t, 2)
+	if err := b.m.Block(context.Background(), ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		r := fakeRequest(t, publicAddr(1), 0)
+		r.ID = id
+		if saved, _, err := b.m.saveRequest(context.Background(), r); saved || err != nil {
+			t.Errorf("saved %v, %v", saved, err)
+		}
+	}
+	if n := len(b.requests()); n != 0 {
+		t.Fatalf("%d requests", n)
+	}
+}
