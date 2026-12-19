@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,6 +50,9 @@ func startServer(t *testing.T) (*Server, *Client, string) {
 	})
 	srv.Register("test.nil", func(context.Context, *Session, json.RawMessage) (any, error) {
 		return nil, nil
+	})
+	srv.Register("test.big", func(context.Context, *Session, json.RawMessage) (any, error) {
+		return strings.Repeat("x", MaxMessageSize), nil
 	})
 	srv.Register("subscribe", func(_ context.Context, s *Session, p json.RawMessage) (any, error) {
 		var req struct{ Topics []string }
@@ -133,6 +137,32 @@ func TestErrors(t *testing.T) {
 	// The session survives handler panics.
 	if err := c.Call(ctx5(t), "test.nil", nil, nil); err != nil {
 		t.Fatalf("session broken after errors: %v", err)
+	}
+}
+
+// TestResultTooLarge: a result over MaxMessageSize, which the client would
+// refuse, becomes an error, and the session carries on.
+func TestResultTooLarge(t *testing.T) {
+	srv, c, _ := startServer(t)
+	var rpcErr *Error
+	if err := c.Call(ctx5(t), "test.big", nil, nil); !errors.As(err, &rpcErr) || rpcErr.Code != CodeInternalError {
+		t.Fatalf("got %v", err)
+	}
+	if err := c.Call(ctx5(t), "subscribe", map[string]any{"topics": []string{"t"}}, nil); err != nil {
+		t.Fatalf("session broken: %v", err)
+	}
+	// An oversized notification isn't sent; the next one is.
+	got := make(chan string, 2)
+	c.OnNotification(func(method string, _ json.RawMessage) { got <- method })
+	srv.Broadcast("t.big", strings.Repeat("x", MaxMessageSize))
+	srv.Broadcast("t.small", 1)
+	select {
+	case m := <-got:
+		if m != "t.small" {
+			t.Fatalf("got %s", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no notification")
 	}
 }
 

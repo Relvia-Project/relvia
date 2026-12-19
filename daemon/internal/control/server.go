@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -144,6 +145,11 @@ func (s *Server) Broadcast(method string, params any) {
 	line, err := encodeLine(outNotification{JSONRPC: "2.0", Method: method, Params: params})
 	if err != nil {
 		s.log.Error("encode notification", "method", method, "err", err)
+		return
+	}
+	if len(line) > MaxMessageSize {
+		// Clients drop the connection over a line this long.
+		s.log.Error("notification too large, not sent", "method", method, "bytes", len(line))
 		return
 	}
 	for _, sess := range targets {
@@ -389,6 +395,15 @@ func (s *Session) respond(id json.RawMessage, result json.RawMessage, rpcErr *Er
 	line, err := encodeLine(outResponse{JSONRPC: "2.0", ID: id, Result: result, Error: rpcErr})
 	if err != nil {
 		return
+	}
+	if len(line) > MaxMessageSize {
+		// The client would drop the connection over a line this long,
+		// then likely ask again: a reconnect loop. Send an error instead.
+		line, err = encodeLine(outResponse{JSONRPC: "2.0", ID: id, Error: &Error{
+			Code: CodeInternalError, Message: fmt.Sprintf("result too large (%d bytes)", len(line))}})
+		if err != nil {
+			return
+		}
 	}
 	s.enqueue(line, true)
 }
