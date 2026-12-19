@@ -217,6 +217,9 @@ type Manager struct {
 	tr        *quic.Transport
 	ln        *quic.Listener
 	listenErr error
+	// listenOn is the address to listen on: opts.Listen until Rebind
+	// changes it. Under mu.
+	listenOn string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -273,6 +276,7 @@ func New(opts Options) *Manager {
 	features = append(features, FeatureReach, FeatureIntro)
 	return &Manager{
 		opts:       opts,
+		listenOn:   opts.Listen,
 		log:        opts.Log,
 		features:   features,
 		isPublic:   opts.isPublic,
@@ -344,7 +348,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.mu.Lock()
 		m.listenErr = err
 		m.mu.Unlock()
-		m.log.Error("cannot open the peer port; friends can't connect", "listen", m.opts.Listen, "err", err)
+		m.log.Error("cannot open the peer port; friends can't connect", "listen", m.listenSpec(), "err", err)
 		return nil
 	}
 	m.log.Info("peer endpoint listening", "address", m.ListenAddress(),
@@ -373,8 +377,15 @@ func (m *Manager) startEndpoint() {
 	m.reachChanged()
 }
 
+// listenSpec is the address the endpoint is to listen on.
+func (m *Manager) listenSpec() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listenOn
+}
+
 func (m *Manager) listen() error {
-	udp, tr, ln, err := m.open(m.opts.Listen)
+	udp, tr, ln, err := m.open(m.listenSpec())
 	if err != nil {
 		return err
 	}
@@ -428,7 +439,7 @@ func (m *Manager) Rebind(listen string) error {
 	m.mu.Lock()
 	oldUDP, oldTR, oldLN := m.udp, m.tr, m.ln
 	m.udp, m.tr, m.ln, m.listenErr = udp, tr, ln, nil
-	m.opts.Listen = listen
+	m.listenOn = listen
 	var sessions []*session
 	for _, f := range m.friends {
 		if f.stop != nil {
