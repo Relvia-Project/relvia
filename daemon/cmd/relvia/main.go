@@ -89,10 +89,12 @@ Commands:
   net set [--port N | --listen ADDR] [--upnp on|off] [--lan on|off]
           [--intros on|off] [--address HOST:PORT]... [--clear-addresses]
           [--stun on|off] [--stun-server HOST:PORT]... [--default-stun-servers]
+          [--relay on|off] [--relay-limit RATE]
                                 change the peer port, automatic port mapping,
                                 LAN discovery, introductions, the extra
-                                addresses in your friend code (e.g. a DDNS name)
-                                and the STUN servers asked for your address
+                                addresses in your friend code (e.g. a DDNS name),
+                                the STUN servers asked for your address, and
+                                relaying for friends who can't reach each other
   setup [--name NAME] [--download-dir DIR] [--share-downloads on|off]
         [--share DIR]... [--yes]
                                 first-run setup: name, download folder,

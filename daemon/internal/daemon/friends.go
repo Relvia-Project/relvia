@@ -155,6 +155,9 @@ func toAPIFriend(st peer.FriendStatus) api.Friend {
 	if st.IntroducedBy != (identity.PeerID{}) {
 		out.IntroducedBy = st.IntroducedBy.String()
 	}
+	if st.RelayedBy != (identity.PeerID{}) {
+		out.RelayedBy = st.RelayedBy.String()
+	}
 	if out.Addresses == nil {
 		out.Addresses = []string{}
 	}

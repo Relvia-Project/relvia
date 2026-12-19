@@ -31,6 +31,8 @@ const (
 	settingNetAddresses     = "net.addresses"
 	settingNetSTUN          = "net.stun"
 	settingNetSTUNServers   = "net.stunServers"
+	settingNetRelay         = "net.relay"
+	settingNetRelayLimit    = "net.relayLimit"
 )
 
 // maxSTUNServers is how many STUN servers may be listed.
@@ -49,6 +51,8 @@ type netSettings struct {
 	introductions bool
 	stun          bool
 	stunServers   []string // nil: the defaults
+	relay         bool
+	relayLimit    int64 // bytes per second, 0: no cap
 }
 
 func boolSetting(ctx context.Context, db *store.Store, key string, def *bool) (bool, error) {
@@ -112,6 +116,26 @@ func loadNetSettings(ctx context.Context, db *store.Store, cfg config.PeerConfig
 	}
 	if len(ns.stunServers) == 0 {
 		ns.stunServers = nil
+	}
+	// Relaying costs the relaying friend bandwidth: off unless asked for.
+	relayDef := cfg.Relay
+	if relayDef == nil {
+		relayDef = new(bool)
+	}
+	if ns.relay, err = boolSetting(ctx, db, settingNetRelay, relayDef); err != nil {
+		return ns, err
+	}
+	ns.relayLimit = peer.DefaultRelayLimit
+	if cfg.RelayLimit != nil {
+		ns.relayLimit = max(*cfg.RelayLimit, 0)
+	}
+	switch v, ok, e := db.Setting(ctx, settingNetRelayLimit); {
+	case e != nil:
+		return ns, e
+	case ok:
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 0 {
+			ns.relayLimit = n
+		}
 	}
 	return ns, nil
 }
@@ -190,6 +214,7 @@ func (n *netsvc) apiSettings() api.NetSettings {
 		ListenPort: &port, ListenAddress: &ns.listen, ListenManaged: ns.managed,
 		PortMapping: &ns.portMapping, LANDiscovery: &ns.lanDiscovery, Introductions: &ns.introductions,
 		Addresses: &addrs, STUN: &ns.stun, STUNServers: &servers,
+		Relay: &ns.relay, RelayLimit: &ns.relayLimit,
 	}
 }
 
@@ -268,6 +293,15 @@ func (n *netsvc) status() api.NetStatus {
 			ans.Mapped = a.Mapped.String()
 		}
 		out.STUN.Answers = append(out.STUN.Answers, ans)
+	}
+	rs := r.Relay
+	out.Relay = api.RelayStatus{Enabled: rs.Enabled, Limit: rs.Limit, Circuits: []api.RelayCircuit{}}
+	for _, c := range rs.Circuits {
+		out.Relay.Circuits = append(out.Relay.Circuits, api.RelayCircuit{
+			From: c.From.String(), FromName: n.friendName(c.From),
+			To: c.To.String(), ToName: n.friendName(c.To),
+			Since: c.Since.UTC(), Bytes: c.Bytes,
+		})
 	}
 	mp := r.Mapping
 	out.PortMapping = api.PortMapping{State: string(mp.State), Protocol: string(mp.Protocol),
@@ -363,6 +397,9 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 			return nil, control.InvalidParams("at most %d STUN servers", maxSTUNServers)
 		}
 	}
+	if req.RelayLimit != nil && *req.RelayLimit < 0 {
+		return nil, control.InvalidParams("the relay limit can't be negative")
+	}
 
 	if listen != cur.listen {
 		if err := pm.Rebind(listen); err != nil {
@@ -411,6 +448,18 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 	if err := setBool(req.STUN, settingNetSTUN, &cur.stun, pm.SetSTUN); err != nil {
 		return nil, err
 	}
+	if req.RelayLimit != nil {
+		if err := n.db.SetSetting(ctx, settingNetRelayLimit, strconv.FormatInt(*req.RelayLimit, 10)); err != nil {
+			return nil, err
+		}
+		if cur.relayLimit != *req.RelayLimit {
+			cur.relayLimit = *req.RelayLimit
+			pm.SetRelayLimit(cur.relayLimit)
+		}
+	}
+	if err := setBool(req.Relay, settingNetRelay, &cur.relay, pm.SetRelay); err != nil {
+		return nil, err
+	}
 	if req.Addresses != nil {
 		b, _ := json.Marshal(addrs)
 		if addrs == nil {
@@ -432,6 +481,6 @@ func (n *netsvc) setSettings(ctx context.Context, _ *control.Session, p json.Raw
 
 // String forms for logs.
 func (ns netSettings) String() string {
-	return fmt.Sprintf("listen=%s mapping=%v lan=%v intros=%v stun=%v %v addresses=%v",
-		ns.listen, ns.portMapping, ns.lanDiscovery, ns.introductions, ns.stun, ns.stunServers, ns.addresses)
+	return fmt.Sprintf("listen=%s mapping=%v lan=%v intros=%v stun=%v %v relay=%v limit=%d addresses=%v",
+		ns.listen, ns.portMapping, ns.lanDiscovery, ns.introductions, ns.stun, ns.stunServers, ns.relay, ns.relayLimit, ns.addresses)
 }

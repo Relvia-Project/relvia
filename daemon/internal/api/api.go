@@ -275,10 +275,12 @@ type Friend struct {
 	// NetStatus.Class), reachPort a port state.
 	Reach     string `json:"reach"`
 	ReachPort string `json:"reachPort"`
-	// Via says how the live connection was made: direct, incoming, lan or
-	// introduced (by introducedBy, a friend's ID).
+	// Via says how the live connection was made: direct, incoming, lan,
+	// introduced (by introducedBy, a friend's ID) or relayed (through
+	// relayedBy, a friend's ID).
 	Via          string `json:"via,omitempty"`
 	IntroducedBy string `json:"introducedBy,omitempty"`
+	RelayedBy    string `json:"relayedBy,omitempty"`
 	// Unreachable explains why a direct connection to an offline friend
 	// doesn't work ("" when there's nothing specific to say), and
 	// failedAttempts counts attempts in a row that failed every method.
@@ -885,6 +887,30 @@ type NetSettings struct {
 	// STUNServers are the servers asked, as host:port. Setting an empty
 	// list restores the defaults.
 	STUNServers *[]string `json:"stunServers,omitempty"`
+	// Relay carries connections between friends who can't reach each other
+	// otherwise; RelayLimit caps them all together, bytes per second (0:
+	// no cap).
+	Relay      *bool  `json:"relay,omitempty"`
+	RelayLimit *int64 `json:"relayLimit,omitempty"`
+}
+
+// RelayStatus is net.status.relay: whether we relay for friends and the
+// connections we carry now.
+type RelayStatus struct {
+	Enabled  bool           `json:"enabled"`
+	Limit    int64          `json:"limit"` // bytes per second, 0: no cap
+	Circuits []RelayCircuit `json:"circuits"`
+}
+
+// RelayCircuit is a connection between two friends we relay: from asked
+// for it, to is the friend they reach.
+type RelayCircuit struct {
+	From     string    `json:"from"`
+	FromName string    `json:"fromName"`
+	To       string    `json:"to"`
+	ToName   string    `json:"toName"`
+	Since    time.Time `json:"since"`
+	Bytes    int64     `json:"bytes"`
 }
 
 // PortMapping is the state of automatic port mapping.
@@ -969,6 +995,7 @@ type NetStatus struct {
 	PortMapping  PortMapping   `json:"portMapping"`
 	PortTest     PortTest      `json:"portTest"`
 	STUN         STUNStatus    `json:"stun"`
+	Relay        RelayStatus   `json:"relay"`
 	// Plain-language diagnosis.
 	Summary     string   `json:"summary"`
 	Explanation string   `json:"explanation"`

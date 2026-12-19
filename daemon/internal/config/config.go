@@ -88,6 +88,11 @@ type PeerConfig struct {
 	// "host:port".
 	STUN        *bool    `toml:"stun"`
 	STUNServers []string `toml:"stun_servers"`
+	// Relay carries connections between friends who can't reach each other
+	// any other way (default false), within RelayLimit bytes per second
+	// over all of them (default 1 MiB/s; 0: no cap).
+	Relay      *bool  `toml:"relay"`
+	RelayLimit *int64 `toml:"relay_limit"`
 }
 
 // DefaultPeerListen is the default peer address (UDP, all interfaces).
@@ -134,6 +139,11 @@ listen = ":47530"
 # daemon at. They learn your IP address, nothing else.
 # stun = true
 # stun_servers = ["stun.l.google.com:19302", "stun.cloudflare.com:3478"]
+# Relay connections between friends of yours who can't reach each other any
+# other way. The traffic stays encrypted end to end; you see only how much
+# passes. relay_limit caps it, in bytes per second over all of them (0: no cap).
+# relay = false
+# relay_limit = 1048576
 
 [index]
 # How often shares are fully rescanned in case filesystem events were missed

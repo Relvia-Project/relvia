@@ -153,3 +153,37 @@ func TestNetSTUN(t *testing.T) {
 		t.Fatalf("defaults %v", *got.STUNServers)
 	}
 }
+
+// TestNetRelay covers the relay settings: off by default, a negative cap
+// refused, both kept across a restart and shown in net.status.
+func TestNetRelay(t *testing.T) {
+	dir := t.TempDir()
+	c, stop := startDaemonIn(t, dir, "")
+	st := call[api.NetStatus](t, c, "net.status", nil)
+	if s := st.Settings; s.Relay == nil || *s.Relay || s.RelayLimit == nil || *s.RelayLimit != peer.DefaultRelayLimit {
+		t.Fatalf("default settings %+v", s)
+	}
+	if st.Relay.Enabled || st.Relay.Limit != peer.DefaultRelayLimit || st.Relay.Circuits == nil {
+		t.Fatalf("default status %+v", st.Relay)
+	}
+	var out api.NetSettings
+	neg := int64(-1)
+	if err := c.Call(ctxT(t), "net.setSettings", api.NetSettings{RelayLimit: &neg}, &out); err == nil {
+		t.Fatal("negative relay limit accepted")
+	}
+	on, limit := true, int64(256<<10)
+	out = call[api.NetSettings](t, c, "net.setSettings", api.NetSettings{Relay: &on, RelayLimit: &limit})
+	if !*out.Relay || *out.RelayLimit != limit {
+		t.Fatalf("settings %+v", out)
+	}
+	st = call[api.NetStatus](t, c, "net.status", nil)
+	if !st.Relay.Enabled || st.Relay.Limit != limit {
+		t.Fatalf("status %+v", st.Relay)
+	}
+	stop()
+	c, _ = startDaemonIn(t, dir, "")
+	got := call[api.NetSettings](t, c, "net.getSettings", nil)
+	if !*got.Relay || *got.RelayLimit != limit {
+		t.Fatalf("after restart %+v", got)
+	}
+}

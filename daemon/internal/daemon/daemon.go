@@ -184,6 +184,8 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		Introductions:  ns.introductions,
 		STUN:           ns.stun,
 		STUNServers:    ns.stunServers,
+		Relay:          ns.relay,
+		RelayLimit:     ns.relayLimit,
 		Name:           name,
 		AcceptRequests: acceptRequests,
 		Features:       []string{filelist.Feature, transfer.Feature, transfer.SwarmFeature},

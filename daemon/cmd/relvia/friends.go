@@ -155,6 +155,12 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 					} else {
 						status += ", introduced"
 					}
+				case "relayed":
+					if by := names[f.RelayedBy]; by != "" {
+						status += ", relayed by " + by
+					} else {
+						status += ", relayed"
+					}
 				}
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", f.Fingerprint, displayName(f), status,
 					reachText(f), sharedText(f), addr)

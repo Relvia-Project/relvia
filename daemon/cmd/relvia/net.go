@@ -142,6 +142,11 @@ func printNetStatus(out io.Writer, st api.NetStatus) error {
 	s := st.Settings
 	fmt.Fprintf(tw, "LAN discovery:\t%s\n", onOffText(s.LANDiscovery))
 	fmt.Fprintf(tw, "Introductions:\t%s\n", onOffText(s.Introductions))
+	fmt.Fprintf(tw, "Relay for friends:\t%s\n", relayText(st.Relay))
+	for _, c := range st.Relay.Circuits {
+		fmt.Fprintf(tw, "\t%s <-> %s, %s since %s\n", c.FromName, c.ToName, formatBytes(c.Bytes),
+			c.Since.Local().Format(time.Kitchen))
+	}
 	if st.UnreachableFriends > 0 {
 		fmt.Fprintf(tw, "Unreachable friends:\t%d (no method worked in their last attempts; see relvia friends)\n", st.UnreachableFriends)
 	}
@@ -215,12 +220,15 @@ func cmdNet(g globals, args []string, out io.Writer) error {
 		var stunServers multiFlag
 		fs.Var(&stunServers, "stun-server", "STUN server to ask, host:port (repeatable; replaces the list)")
 		stunDefaults := fs.Bool("default-stun-servers", false, "go back to the default STUN servers")
+		relay := fs.String("relay", "", "relay connections between friends who can't reach each other: on or off")
+		relayLimit := fs.String("relay-limit", "", "speed cap over everything relayed, e.g. 1MiB/s, 500KB/s or none")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
 			return errors.New("usage: relvia net set [--port N | --listen ADDR] [--upnp on|off] [--lan on|off] [--intros on|off] " +
-				"[--address HOST:PORT]... [--clear-addresses] [--stun on|off] [--stun-server HOST:PORT]... [--default-stun-servers]")
+				"[--address HOST:PORT]... [--clear-addresses] [--stun on|off] [--stun-server HOST:PORT]... [--default-stun-servers] " +
+				"[--relay on|off] [--relay-limit RATE]")
 		}
 		var p api.NetSettings
 		var err error
@@ -241,6 +249,16 @@ func cmdNet(g globals, args []string, out io.Writer) error {
 		}
 		if p.STUN, err = parseOnOff("stun", *stunFlag); err != nil {
 			return err
+		}
+		if p.Relay, err = parseOnOff("relay", *relay); err != nil {
+			return err
+		}
+		if *relayLimit != "" {
+			n, err := parseRate(*relayLimit)
+			if err != nil {
+				return fmt.Errorf("--relay-limit: %w", err)
+			}
+			p.RelayLimit = &n
 		}
 		if *stunDefaults || len(stunServers) > 0 {
 			list := []string(stunServers)
@@ -279,9 +297,30 @@ func cmdNet(g globals, args []string, out io.Writer) error {
 			servers = " (" + strings.Join(*out2.STUNServers, ", ") + ")"
 		}
 		fmt.Fprintf(tw, "STUN:\t%s%s\n", onOffText(out2.STUN), servers)
+		var limit int64
+		if out2.RelayLimit != nil {
+			limit = *out2.RelayLimit
+		}
+		fmt.Fprintf(tw, "Relay for friends:\t%s (limit %s)\n", onOffText(out2.Relay), limitText(limit))
 		return tw.Flush()
 	}
 	return fmt.Errorf("unknown net command %q (want status, check or set)", args[0])
+}
+
+// relayText describes whether we relay, with the cap and what we carry.
+func relayText(r api.RelayStatus) string {
+	if !r.Enabled {
+		return "off"
+	}
+	s := "on, limit " + limitText(r.Limit)
+	switch n := len(r.Circuits); n {
+	case 0:
+	case 1:
+		s += ", relaying 1 connection now:"
+	default:
+		s += fmt.Sprintf(", relaying %d connections now:", n)
+	}
+	return s
 }
 
 // multiFlag collects a repeated flag.
