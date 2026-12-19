@@ -10,8 +10,10 @@ import "time"
 
 // Status is the result of daemon.status.
 type Status struct {
-	Version       string    `json:"version"`
-	APIVersion    int       `json:"apiVersion"`
+	Version    string `json:"version"`
+	APIVersion int    `json:"apiVersion"` // bumped for breaking changes only
+	// Features added to the API since APIVersion (buildinfo.APIFeatures).
+	Features      []string  `json:"features"`
 	OS            string    `json:"os"`   // GOOS: windows, linux, ...
 	Arch          string    `json:"arch"` // GOARCH: amd64, arm64, ...
 	Hostname      string    `json:"hostname"`

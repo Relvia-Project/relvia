@@ -76,6 +76,27 @@ protocols, security model and the phase-by-phase record. This file says how to w
 
 ## Control API (daemon ↔ GUI and CLI)
 
+GUIs and daemons are updated separately (a desktop GUI controlling a NAS, a Docker image that
+follows `latest`), so mixed versions are normal. The API is versioned:
+
+- **Additions are the normal case and don't change `APIVersion`.**
+  - A new field in a result: clients default it when it's absent, as for `total` in paged
+    lists and `setupDone` in `daemon.status`.
+  - A new method, parameter, event or accepted value: add a name to
+    `buildinfo.APIFeatures`, which `daemon.status` reports as `features`. The GUI checks
+    `DaemonStatus::has()` before using it and hides or disables what the daemon lacks (with a
+    hint that the daemon needs an update), rather than letting calls fail with "method not
+    found". Feature names are never removed or reused.
+- **A breaking change bumps `buildinfo.APIVersion`**: removing or renaming anything, or
+  changing what a field or parameter means. Avoid it; prefer adding a new method or field
+  beside the old one. A bump resets `APIFeatures` to empty.
+- **Clients refuse versions they don't support.** The GUI's range is
+  `DaemonStatus::MinApiVersion`–`MaxApiVersion`; outside it, it shows which side to update and
+  never treats the daemon as connected. The CLI needs exactly its own `APIVersion`
+  (`relvia status` still works, and warns).
+- `daemon.status` (its `version`, `apiVersion` and `features` fields) and `auth.login` never
+  change: the check depends on them.
+
 - The API never assumes the GUI and daemon share a filesystem. Every path in it is a
   daemon-side path; the GUI translates to local paths only through path mappings (PLAN.md §9a).
 - Friends can never use the control API, and controllers are never peers: separate trust

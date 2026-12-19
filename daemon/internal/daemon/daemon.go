@@ -382,6 +382,7 @@ func (d *daemon) status() api.Status {
 	return api.Status{
 		Version:       buildinfo.Version,
 		APIVersion:    buildinfo.APIVersion,
+		Features:      append([]string{}, buildinfo.APIFeatures...), // [] rather than null
 		OS:            runtime.GOOS,
 		Arch:          runtime.GOARCH,
 		Hostname:      host,

@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -153,6 +154,13 @@ void DaemonClient::requestStatus()
                 m_rpc->disconnectFromServer();
                 return;
             }
+            if (!m_status.isCompatible()) {
+                // Between us lies a breaking change: don't guess.
+                const DaemonStatus st = std::exchange(m_status, {});
+                fail(incompatibleMessage(st), Problem::IncompatibleVersion);
+                m_rpc->disconnectFromServer();
+                return;
+            }
             m_lastError.clear();
             m_problem = Problem::None;
             setState(State::Connected);
@@ -228,11 +236,30 @@ void DaemonClient::onConnectError(JsonRpcConnection::ConnectError error, const Q
     }
 }
 
+QString DaemonClient::incompatibleMessage(const DaemonStatus &st) const
+{
+    const QString app = QCoreApplication::applicationVersion();
+    if (st.apiVersion < DaemonStatus::MinApiVersion) {
+        if (m_profile.isLocal())
+            return tr("It runs Relvia %1, which is too old for this app (Relvia %2). Update the "
+                      "Relvia daemon on this computer.")
+                .arg(st.version, app);
+        return tr("It runs Relvia %1, which is too old for this app (Relvia %2). Update Relvia "
+                  "on %3.")
+            .arg(st.version, app, m_profile.name);
+    }
+    return tr("It runs Relvia %1, which is newer than this app (Relvia %2) can work with. Update "
+              "Relvia on this computer.")
+        .arg(st.version, app);
+}
+
 void DaemonClient::fail(const QString &message, Problem problem)
 {
     m_lastError = message;
     m_problem = problem;
-    if (problem == Problem::None) {
+    // A version mismatch goes away when one side is updated: keep checking
+    // (the delay grows to MaxRetryMs).
+    if (problem == Problem::None || problem == Problem::IncompatibleVersion) {
         m_retryTimer.start(m_retryDelayMs);
         m_retryDelayMs = qMin(m_retryDelayMs * 2, MaxRetryMs);
     } else {

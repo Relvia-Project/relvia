@@ -198,7 +198,41 @@ func run(args []string, out io.Writer) error {
 	return fmt.Errorf("unknown command %q (see relvia help)", cmd)
 }
 
+// connect dials the daemon and checks that it speaks this CLI's version of
+// the control API.
 func connect(g globals) (*control.Client, context.Context, context.CancelFunc, error) {
+	c, ctx, cancel, err := connectUnchecked(g)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var st api.Status
+	if err := c.Call(ctx, "daemon.status", nil, &st); err != nil {
+		c.Close()
+		cancel()
+		return nil, nil, nil, err
+	}
+	if err := checkAPI(st); err != nil {
+		c.Close()
+		cancel()
+		return nil, nil, nil, err
+	}
+	return c, ctx, cancel, nil
+}
+
+// checkAPI refuses a daemon with another control API version: a breaking
+// change lies between them (buildinfo.APIVersion).
+func checkAPI(st api.Status) error {
+	if st.APIVersion == buildinfo.APIVersion {
+		return nil
+	}
+	return fmt.Errorf("relviad %s speaks control API %d, but this relvia (%s) speaks API %d: "+
+		"use the relvia that came with the daemon", st.Version, st.APIVersion, buildinfo.Version,
+		buildinfo.APIVersion)
+}
+
+// connectUnchecked dials the daemon without checking its API version (for
+// daemon.status, which every version answers).
+func connectUnchecked(g globals) (*control.Client, context.Context, context.CancelFunc, error) {
 	ep := g.endpoint
 	if ep == "" {
 		paths, err := config.ResolvePaths(g.home)
@@ -227,7 +261,7 @@ func cmdStatus(g globals, args []string, out io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c, ctx, cancel, err := connect(g)
+	c, ctx, cancel, err := connectUnchecked(g) // shows any version
 	if err != nil {
 		return err
 	}
@@ -245,6 +279,9 @@ func cmdStatus(g globals, args []string, out io.Writer) error {
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "Version:\t%s (API %d)\n", st.Version, st.APIVersion)
+	if err := checkAPI(st); err != nil {
+		fmt.Fprintf(tw, "Warning:\t%v\n", err)
+	}
 	fmt.Fprintf(tw, "Host:\t%s (%s/%s)\n", st.Hostname, st.OS, st.Arch)
 	fmt.Fprintf(tw, "PID:\t%d\n", st.PID)
 	fmt.Fprintf(tw, "Uptime:\t%s\n", formatUptime(st.UptimeSeconds))

@@ -36,6 +36,8 @@ public:
         IdentityChanged, // the certificate no longer matches the pin
         NoToken, // a remote profile without its token (the keychain didn't
                  // give it): never logs in with an empty one
+        IncompatibleVersion, // the daemon's API version is outside what we
+                             // support: update one side (retries slowly)
     };
     Q_ENUM(Problem)
 
@@ -97,6 +99,9 @@ private:
     void requestStatus();
     // Schedules a retry unless `problem` needs the user.
     void fail(const QString &message, Problem problem = Problem::None);
+    // Explains a daemon whose API version we don't support, and what to
+    // update.
+    QString incompatibleMessage(const DaemonStatus &st) const;
     bool launchDaemon();
     void setState(State s);
 

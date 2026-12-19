@@ -102,6 +102,9 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
   progress spam; progress is batched at about 4 Hz, which also keeps remote links light.
 - It is human-debuggable, and the `relvia` CLI drives the daemon over the same API for scripting,
   headless setup and testing.
+- GUIs and daemons are updated separately, so the API is versioned: additions are announced
+  as features in `daemon.status`, and only breaking changes bump `apiVersion`, which clients
+  check. The rules are in [AGENTS.md](AGENTS.md).
 - **Design rule:** the API never assumes the GUI and daemon share a filesystem. Every path in the
   API is a *daemon-side* path. Folder pickers browse the daemon's filesystem through the API,
   and the GUI translates paths to local ones only through path mappings (§9a).
@@ -525,7 +528,7 @@ available.
 ## 10. Daemon API (JSON-RPC sketch)
 
 ```
-daemon.status (incl. version, OS, path separator, profile name)
+daemon.status (incl. version, apiVersion, features, OS, path separator, profile name)
 daemon.shutdown / daemon.subscribe(topics)
 remote.status / remote.configure(enabled, listen) / remote.createPairingCode
 controllers.list / controllers.revoke(id) / controllers.rename(id)

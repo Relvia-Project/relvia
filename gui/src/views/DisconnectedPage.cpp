@@ -100,7 +100,10 @@ void DisconnectedPage::refresh()
     const QString keychain = m_profiles->secretStoreName();
     m_retry->setVisible(!busy);
     m_retry->setText(problem == DaemonClient::Problem::NoToken ? tr("&Try Again") : tr("&Retry Now"));
-    m_pairAgain->setVisible(!busy && problem != DaemonClient::Problem::None && !profile.isLocal());
+    m_pairAgain->setVisible(!busy && !profile.isLocal()
+                            && (problem == DaemonClient::Problem::NotAuthorized
+                                || problem == DaemonClient::Problem::IdentityChanged
+                                || problem == DaemonClient::Problem::NoToken));
     // Pairing again won't help while the keychain is merely locked.
     m_pairAgain->setDefault(m_pairAgain->isVisible() && tokenStatus != TokenStatus::Unavailable);
     m_retry->setDefault(!m_pairAgain->isDefault());
@@ -150,6 +153,11 @@ void DisconnectedPage::refresh()
                                    .arg(keychain);
             }
             break;
+        case DaemonClient::Problem::IncompatibleVersion:
+            m_title->setText(profile.isLocal()
+                                 ? tr("The Relvia daemon doesn't match this version of Relvia")
+                                 : tr("%1 doesn't match this version of Relvia").arg(profile.name));
+            break; // lastError says which side to update
         case DaemonClient::Problem::None:
             m_title->setText(profile.isLocal() ? tr("Not connected to the Relvia daemon")
                                                : tr("Not connected to %1").arg(profile.name));

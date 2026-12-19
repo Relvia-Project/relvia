@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -62,6 +63,11 @@ func TestStatusAndShutdown(t *testing.T) {
 	if st.Version != buildinfo.Version || st.APIVersion != buildinfo.APIVersion ||
 		st.OS != runtime.GOOS || st.DataDir != paths.DataDir {
 		t.Fatalf("unexpected status: %+v", st)
+	}
+	// A list even when empty: clients tell "no features" from an old
+	// daemon that doesn't report them.
+	if st.Features == nil || !slices.Equal(st.Features, buildinfo.APIFeatures) {
+		t.Fatalf("features: %#v", st.Features)
 	}
 
 	var sub api.SubscribeResult

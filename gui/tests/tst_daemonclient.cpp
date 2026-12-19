@@ -3,10 +3,13 @@
 #include "client/DaemonClient.h"
 
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+
+using namespace Qt::StringLiterals;
 
 class TestDaemonClient : public QObject
 {
@@ -35,6 +38,55 @@ private Q_SLOTS:
         QCOMPARE(c.status().version, QStringLiteral("9.9.9"));
         QCOMPARE(c.status().hostname, QStringLiteral("nas"));
         QCOMPARE(c.status().startedAt, QDateTime(QDate(2026, 12, 17), QTime(10, 0), QTimeZone::UTC));
+        QVERIFY(c.status().features.isEmpty()); // not reported: none
+    }
+
+    void readsFeatures()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) {
+            QJsonObject st = statusJson();
+            st.insert("features", QJsonArray{"newThing"});
+            return st;
+        });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(c.status().has("newThing"_L1));
+        QVERIFY(!c.status().has("otherThing"_L1));
+    }
+
+    // A daemon whose API version we don't support (a breaking change
+    // between us) is never treated as connected, so no page calls into it.
+    // It's checked again now and then: updating it fixes things.
+    void incompatibleVersionRefused()
+    {
+        int api = DaemonStatus::MaxApiVersion + 1;
+        FakeDaemon d;
+        d.on("daemon.status", [&](const QJsonValue &, bool &) {
+            QJsonObject st = statusJson();
+            st.insert("apiVersion", api);
+            return st;
+        });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        QSignalSpy states(&c, &DaemonClient::stateChanged);
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        c.start();
+        QTRY_COMPARE(c.problem(), DaemonClient::Problem::IncompatibleVersion);
+        QCOMPARE(c.state(), DaemonClient::State::Disconnected);
+        QVERIFY2(c.lastError().contains("9.9.9"_L1) && c.lastError().contains("newer"_L1),
+                 qPrintable(c.lastError()));
+        QVERIFY(!c.status().isValid());
+        QVERIFY(c.secondsUntilRetry() > 0);
+        for (const QList<QVariant> &s : states)
+            QVERIFY(s.first().value<DaemonClient::State>() != DaemonClient::State::Connected);
+
+        api = DaemonStatus::MaxApiVersion; // the daemon was updated
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 5000);
+        QCOMPARE(c.problem(), DaemonClient::Problem::None);
     }
 
     void reconnectsAfterDrop()
