@@ -41,8 +41,9 @@ type UploaderOptions struct {
 	Store *store.Store
 	// Shares returns our shares with their visibility.
 	Shares func() []store.Share
-	// Friends returns the current friends.
-	Friends func() []identity.PeerID
+	// IsFriend reports whether a peer is a friend now. It's asked for
+	// every chunk served, so it must be cheap.
+	IsFriend func(identity.PeerID) bool
 	// Stale is called for an indexed file that changed on disk, so it gets
 	// indexed again.
 	Stale func(shareID int64, relPath string)
@@ -193,7 +194,7 @@ func (u *Uploader) Has(p identity.PeerID, root []byte, size int64) bool {
 // A download of the content in progress is used if there's no indexed
 // copy.
 func (u *Uploader) lookup(p identity.PeerID, root []byte, size int64) (found, pb.TransferStatus) {
-	if len(root) != index.HashSize || size < 0 || size > index.MaxFileSize || !slices.Contains(u.opts.Friends(), p) {
+	if len(root) != index.HashSize || size < 0 || size > index.MaxFileSize || !u.opts.IsFriend(p) {
 		return found{}, pb.TransferStatus_TRANSFER_NOT_FOUND
 	}
 	f, status := u.lookupIndexed(p, root, size)

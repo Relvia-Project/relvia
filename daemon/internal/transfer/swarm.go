@@ -227,7 +227,7 @@ func (s *swarm) refresh(now time.Time) {
 			}
 		}
 	}
-	friends := m.opts.Friends()
+	friends := m.friendSet()
 	m.mu.Lock()
 	stale := now.Sub(j.holdersAt) >= holdersTTL // ListsChanged clears it
 	m.mu.Unlock()
@@ -248,7 +248,7 @@ func (s *swarm) refresh(now time.Time) {
 	m.mu.Unlock()
 
 	for p, h := range cands {
-		if !online[p] || !slices.Contains(friends, p) {
+		if !online[p] || !friends[p] {
 			continue
 		}
 		src := s.sources[p]
@@ -270,7 +270,7 @@ func (s *swarm) refresh(now time.Time) {
 	for p, src := range s.sources {
 		_, cand := cands[p]
 		switch {
-		case !slices.Contains(friends, p):
+		case !friends[p]:
 			s.cancelSource(src)
 			delete(s.sources, p)
 		case !src.dropped && (!online[p] || !cand):
@@ -285,7 +285,7 @@ func (s *swarm) refresh(now time.Time) {
 			}
 		}
 		for _, p := range swarmPeers {
-			if !s.queried[p] && slices.Contains(friends, p) {
+			if !s.queried[p] && friends[p] {
 				s.queried[p] = true
 				m.opts.Peers.Send(p, &pb.Envelope{Msg: &pb.Envelope_HaveQuery{
 					HaveQuery: &pb.HaveQuery{RootHash: s.root, Size: uint64(s.size)}}})

@@ -316,13 +316,7 @@ func resolve(s string, candidates []identity.PeerID) (identity.PeerID, error) {
 	return identity.PeerID{}, control.InvalidParams("%q matches more than one; give more characters", s)
 }
 
-func (f *friends) friendIDs() []identity.PeerID {
-	var ids []identity.PeerID
-	for _, st := range f.pm.Friends() {
-		ids = append(ids, st.ID)
-	}
-	return ids
-}
+func (f *friends) friendIDs() []identity.PeerID { return f.pm.FriendIDs() }
 
 func (f *friends) requestIDs(ctx context.Context) ([]identity.PeerID, error) {
 	reqs, err := f.db.FriendRequests(ctx)

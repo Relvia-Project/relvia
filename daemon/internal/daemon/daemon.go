@@ -264,11 +264,11 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	dl.limits = transfer.NewLimits()
 	dl.applyLimits(time.Now())
 	dl.up = transfer.NewUploader(ctx, transfer.UploaderOptions{
-		Log:     opts.Log.With("component", "upload"),
-		Store:   db,
-		Shares:  sh.all,
-		Friends: fr.friendIDs,
-		Stale:   sh.stale,
+		Log:      opts.Log.With("component", "upload"),
+		Store:    db,
+		Shares:   sh.all,
+		IsFriend: fr.pm.IsFriend,
+		Stale:    sh.stale,
 		Partial: func(p identity.PeerID, root []byte, size int64) (transfer.PartialFile, bool) {
 			return dl.m.Partial(p, root, size)
 		},

@@ -774,6 +774,27 @@ func (m *Manager) Friends() []FriendStatus {
 	return out
 }
 
+// IsFriend reports whether id is a friend. Unlike Friend it builds no
+// status, so paths that ask per request (every chunk served) use it.
+func (m *Manager) IsFriend(id identity.PeerID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.friends[id]
+	return ok
+}
+
+// FriendIDs lists every friend's ID, in no particular order: the cheap
+// form of Friends for code that needs only who they are.
+func (m *Manager) FriendIDs() []identity.PeerID {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]identity.PeerID, 0, len(m.friends))
+	for id := range m.friends {
+		out = append(out, id)
+	}
+	return out
+}
+
 // Friend returns one friend.
 func (m *Manager) Friend(id identity.PeerID) (FriendStatus, bool) {
 	m.mu.Lock()

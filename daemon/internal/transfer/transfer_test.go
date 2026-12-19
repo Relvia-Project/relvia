@@ -92,8 +92,9 @@ func newNode(t testing.TB) *node {
 			defer n.shareMu.Unlock()
 			return []store.Share{n.share}
 		},
-		Friends: n.friends,
-		Stale:   func(int64, string) { n.stale.Add(1) },
+		// n.pm is made below.
+		IsFriend: func(p identity.PeerID) bool { return n.pm.IsFriend(p) },
+		Stale:    func(int64, string) { n.stale.Add(1) },
 		Partial: func(p identity.PeerID, root []byte, size int64) (PartialFile, bool) {
 			return n.mgr.Load().Partial(p, root, size)
 		},
@@ -333,6 +334,15 @@ func TestUploadPermissionsAndStaleFiles(t *testing.T) {
 	if _, err := fetchHashes(ctx, bob.pm, alice.id.ID, f.RootHash, f.Size); err != nil {
 		t.Fatal(err)
 	}
+	// Someone who isn't a friend sees nothing, even of a share for all
+	// friends.
+	stranger, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, status := alice.up.lookup(stranger.ID, f.RootHash, f.Size); status != pb.TransferStatus_TRANSFER_NOT_FOUND {
+		t.Fatalf("stranger: %v", status)
+	}
 	// Unknown content, and a share Bob can't see.
 	if _, err := fetchHashes(ctx, bob.pm, alice.id.ID, make([]byte, 32), 5); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
@@ -352,7 +362,7 @@ func TestUploadPermissionsAndStaleFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 1000)
-	err := fetchChunk(ctx, bob.pm, nil, alice.id.ID, f.RootHash, f.Size, 0, buf, f.ChunkHashes)
+	err = fetchChunk(ctx, bob.pm, nil, alice.id.ID, f.RootHash, f.Size, 0, buf, f.ChunkHashes)
 	if !errors.Is(err, ErrUnavailable) || alice.stale.Load() == 0 {
 		t.Fatalf("changed file: %v (stale %d)", err, alice.stale.Load())
 	}

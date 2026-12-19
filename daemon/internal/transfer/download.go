@@ -905,7 +905,7 @@ func (m *Manager) schedule() {
 			online[p] = true
 		}
 	}
-	friends := m.opts.Friends()
+	friends := m.friendSet()
 	now := time.Now()
 
 	m.mu.Lock()
@@ -980,13 +980,23 @@ func (m *Manager) wakeIn(now time.Time, d time.Duration) {
 	m.wakeAt = at
 }
 
+// friendSet is the current friends, for checks made per holder.
+func (m *Manager) friendSet() map[identity.PeerID]bool {
+	ids := m.opts.Friends()
+	set := make(map[identity.PeerID]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
+}
+
 // hasSource reports whether a friend that has (part of) the file is
 // online.
-func (m *Manager) hasSource(j *job, online map[identity.PeerID]bool, friends []identity.PeerID, now time.Time) bool {
+func (m *Manager) hasSource(j *job, online map[identity.PeerID]bool, friends map[identity.PeerID]bool, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for p := range m.candidates(j) {
-		if online[p] && slices.Contains(friends, p) && !now.Before(j.avoid[p]) {
+		if online[p] && friends[p] && !now.Before(j.avoid[p]) {
 			return true
 		}
 	}

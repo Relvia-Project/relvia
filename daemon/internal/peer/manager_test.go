@@ -20,7 +20,7 @@ import (
 
 // node is one in-process peer for tests.
 type node struct {
-	t      *testing.T
+	t      testing.TB
 	dir    string
 	id     *identity.Identity
 	db     *store.Store
@@ -37,11 +37,11 @@ func testLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func newNode(t *testing.T, name string, acceptRequests bool) *node {
+func newNode(t testing.TB, name string, acceptRequests bool) *node {
 	return newNodeWith(t, name, acceptRequests, nil)
 }
 
-func newNodeWith(t *testing.T, name string, acceptRequests bool, extra func(*Options)) *node {
+func newNodeWith(t testing.TB, name string, acceptRequests bool, extra func(*Options)) *node {
 	t.Helper()
 	dir := t.TempDir()
 	id, err := identity.LoadOrCreate(filepath.Join(dir, "identity-key.pem"))
