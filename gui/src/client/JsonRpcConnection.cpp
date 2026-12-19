@@ -8,6 +8,8 @@
 #include <QSslConfiguration>
 #include <QSslSocket>
 
+#include <algorithm>
+
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 
@@ -90,6 +92,7 @@ void JsonRpcConnection::resetTransport()
     const bool wasReady = m_ready;
     m_ready = false;
     m_buffer.clear();
+    m_scanned = 0;
     m_peerFingerprint.clear();
     for (QIODevice *d : {static_cast<QIODevice *>(m_local), static_cast<QIODevice *>(m_tls)}) {
         if (!d)
@@ -210,6 +213,7 @@ void JsonRpcConnection::setReady()
 {
     m_connectTimer.stop();
     m_buffer.clear();
+    m_scanned = 0;
     m_ready = true;
     Q_EMIT connected();
 }
@@ -285,7 +289,7 @@ void JsonRpcConnection::onReadyRead()
     m_buffer.append(dev->readAll());
     qsizetype start = 0;
     for (;;) {
-        const qsizetype nl = m_buffer.indexOf('\n', start);
+        const qsizetype nl = m_buffer.indexOf('\n', std::max(start, m_scanned));
         if (nl < 0)
             break;
         const QByteArray line = m_buffer.mid(start, nl - start).trimmed();
@@ -297,6 +301,7 @@ void JsonRpcConnection::onReadyRead()
             return;
     }
     m_buffer.remove(0, start);
+    m_scanned = m_buffer.size();
     if (m_buffer.size() > MaxMessageSize) {
         // A peer that never sends a newline: protect our memory.
         resetTransport();

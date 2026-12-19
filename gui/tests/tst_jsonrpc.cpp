@@ -95,6 +95,40 @@ private Q_SLOTS:
         QCOMPARE(spy.at(1).at(0).toString(), QStringLiteral("download.progress"));
     }
 
+    // Messages arriving over several reads, some reads ending one and
+    // starting the next: the newline search picks up where it left off.
+    void messageInPieces()
+    {
+        FakeDaemon d;
+        QVERIFY(d.listen());
+        JsonRpcConnection c;
+        connectTo(c, d);
+        QTRY_COMPARE(d.clientCount(), 1);
+
+        QSignalSpy spy(&c, &JsonRpcConnection::notificationReceived);
+        const QByteArray big(100000, 'x');
+        const QList<QByteArray> pieces{
+            "{\"jsonrpc\":\"2.0\",\"method\":\"one\",\"params\":{\"pad\":\"",
+            big.left(60000),
+            big.mid(60000) + "\"}}",
+            "\n{\"jsonrpc\":\"2.0\",\"method\":\"two\"}\n{\"jsonrpc\":",
+            // Its newline lies within what the long message filled.
+            "\"2.0\",\"method\":\"three\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"four\"}",
+            "\n", // just where the search stopped
+        };
+        for (const QByteArray &p : pieces) {
+            d.sendRawToAll(p);
+            QTest::qWait(50); // read before the next piece comes
+        }
+        QTRY_COMPARE(spy.count(), 4);
+        QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("one"));
+        QCOMPARE(spy.at(0).at(1).toJsonValue().toObject().value("pad").toString().size(), big.size());
+        QCOMPARE(spy.at(1).at(0).toString(), QStringLiteral("two"));
+        QCOMPARE(spy.at(2).at(0).toString(), QStringLiteral("three"));
+        QCOMPARE(spy.at(3).at(0).toString(), QStringLiteral("four"));
+    }
+
     void disconnectFailsPending()
     {
         FakeDaemon d;

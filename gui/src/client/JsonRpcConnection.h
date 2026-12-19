@@ -102,6 +102,9 @@ private:
     QTimer m_connectTimer;
 
     QByteArray m_buffer;
+    // m_buffer has no newline before this: a long message arriving in many
+    // reads is searched once, not from its start on every read.
+    qsizetype m_scanned = 0;
     qint64 m_nextId = 1;
     QHash<qint64, Pending> m_pending;
     QTimer m_timeoutTimer;
