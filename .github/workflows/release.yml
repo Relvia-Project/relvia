@@ -31,6 +31,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # In a container the checkout belongs to another user, so git refuses to
+  # read it and Go's VCS stamping fails ("error obtaining VCS status"). The
+  # version comes from -X, so nothing needs the stamp.
+  GOFLAGS: -buildvcs=false
+
 concurrency:
   group: release
   cancel-in-progress: false

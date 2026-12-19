@@ -23,8 +23,11 @@ Push-Location "$root\daemon"
 Invoke-Checked { go version }
 Invoke-Checked { go vet ./... }
 # The race detector needs cgo, built with Qt's MinGW (on PATH above).
+# -short skips the big-corpus tests (TestBigLists, TestSearchSpeed): they test
+# nothing Windows-specific, the Linux job runs them, and creating tens of
+# thousands of files is far too slow on a Windows runner.
 $env:CGO_ENABLED = '1'
-Invoke-Checked { go test -race -count=1 ./... }
+Invoke-Checked { go test -race -short -count=1 ./... }
 $env:CGO_ENABLED = '0'
 Invoke-Checked { go build -o bin/ ./cmd/... }
 Pop-Location
