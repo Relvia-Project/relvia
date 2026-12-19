@@ -267,9 +267,10 @@ of preference:
    decides whether to reply, and both sides send simultaneous QUIC handshakes to each other (UDP
    hole punch). C controls whether its address is exposed; B never tells anyone anything the
    target didn't agree to.
-6. **(added, later) Relay through a mutual friend**: for symmetric NAT or CGNAT, where hole punching
-   fails. B relays an opaque stream. The A↔C session is still end-to-end encrypted (an inner TLS
-   session over the relayed stream), so B learns nothing. Opt-in per user, bandwidth-capped.
+6. **(added, Phase 6c) Relay through a mutual friend**: for symmetric NAT or CGNAT, where hole
+   punching fails. B relays an opaque stream. The A↔C session is still end-to-end encrypted (a
+   QUIC connection, with its own TLS, inside the relayed stream), so B learns nothing about the
+   content. Opt-in per user, bandwidth-capped.
 
 Reconnect logic: exponential backoff per friend address, with backoff reset when the network
 changes (new local address, wake from sleep) and when we learn a new address via gossip.
@@ -565,7 +566,7 @@ downloads.list(offset, limit) / downloads.add(rootHash, size, name, targetDir) /
 downloads.pause / resume / cancel / setPriority / detail(id)
 uploads.list
 settings.get / settings.set
-net.status / net.check / net.getSettings / net.setSettings(listenPort | listenAddress, addresses, portMapping, lanDiscovery, introductions, stun, stunServers)
+net.status / net.check / net.getSettings / net.setSettings(listenPort | listenAddress, addresses, portMapping, lanDiscovery, introductions, stun, stunServers, relay, relayLimit)
 fs.roots / fs.listDirectory(path)   (remote folder pickers, path-mapping tests)
 log.tail
 Events: friend.status, friend.listChanged, friend.requestsChanged, friend.blockedChanged,
@@ -932,7 +933,7 @@ Each phase ends with something runnable and tested.
     method are counted locally; no telemetry leaves the group.
 - **Exit**: two friends behind typical home NATs with no manual port forwarding connect
   directly when a mutual friend is online, or when UPnP is available.
-- *Stretch*: relay through a mutual friend for symmetric NAT or CGNAT.
+- *Stretch*: relay through a mutual friend for symmetric NAT or CGNAT (now Phase 6c).
 - **Status: done (2026-12-18), without the relay stretch goal.** Protocol: `Reachability`,
   `DialBackRequest` / `DialBackResult` / `DialBackProbe` and `IntroRequest` / `IntroOffer` /
   `IntroAnswer` / `IntroReply` (types 48–55), the `ReachClass` and `PortStatus` enums, and the
@@ -1082,6 +1083,88 @@ from the peer socket itself therefore gives the mapping friends would see.
   - Windows reports ICMP port-unreachable from a dead server as a read error on the shared
     socket. quic-go treats it as temporary and keeps reading; a peer test covers it.
 
+### Phase 6c — Relay through a mutual friend
+Promoted from the Phase 6 stretch goal: in real use, friends behind symmetric NAT or CGNAT
+(and some home routers that refuse hole punching) can't connect at all, even with
+introductions. When every direct method fails, a friend both sides are connected to (B)
+forwards their traffic.
+
+**Design: QUIC inside a relayed stream.** A opens a stream to B, B opens one to C, and B
+splices the two. A and C then run an ordinary QUIC connection over that path. Each side
+wraps its relay stream in a virtual `net.PacketConn` (each packet framed with a 2-byte
+length) and gives it to its own `quic.Transport`. A dials and C listens, with the same
+TLS 1.3 key pinning as a direct connection (C accepts only A's key and A only C's). So:
+- B forwards opaque bytes. It learns that A and C talk, when, and how much, but nothing of
+  what. B can't impersonate either side, because it holds neither key.
+- The result is a normal `*quic.Conn`, so the session, file lists, transfers and swarming
+  work unchanged over a relay. Inner QUIC treats the relay path as one more network path:
+  its congestion control adapts to B's speed cap, and A's virtual socket drops packets
+  rather than queueing without bound (like a full UDP buffer), so the inner connection
+  sees loss rather than an ever-growing delay.
+- Relaying UDP datagrams (QUIC DATAGRAM frames) was considered and rejected: QUIC Initial
+  packets need 1200 bytes, which doesn't reliably fit in a datagram on the outer path.
+
+**Protocol** (types 56–58, feature `relay/1`, which also means "I accept relayed
+connections"):
+- `RelayRequest {target}`: the first frame of a new stream from A to B.
+- `RelayOffer {from}`: the first frame of a new stream from B to C.
+- `RelayAnswer {ok}`: C's answer to B, and B's answer to A, on those streams. After `ok`,
+  both streams carry only framed packets.
+- `Reachability` gains `relays`: whether the sender relays for friends now, so A asks
+  only friends that do and the GUI can say why nobody relayed.
+- B answers A the same way whether C refused, isn't B's friend, or is offline (as for
+  introductions).
+
+**Rules**
+- B relays only between two of its own friends, each over a direct connection (no chains
+  of relays), and only while relaying is on. Limits: 32 circuits at once, 8 per requesting
+  friend, a shared speed cap over all circuits (both directions; default 1 MiB/s, 0 = no
+  cap), a circuit idle for 2 min is closed, and C must answer within 8 s.
+- C accepts an offer only from a friend it isn't connected to, naming a friend of C's. Inner
+  connections that present any other key are refused by TLS. Offers are rate-limited like
+  introductions.
+- A tries relays only after a direct dial and an introduction have failed, at most once per
+  friend every 30 s. It asks helpers that announced `relays`, lowest latency first, one at a
+  time, until one works.
+- **Upgrade**: a relayed session is a fallback. Both sides keep trying direct connections
+  and introductions every 5 min, and at once after a network change. A direct connection
+  always wins over a relayed one (`preferNew`), whoever dialed it. Both sides apply the same
+  rule, so they keep the same connection.
+- Relayed sessions are kept out of reachability: they give no observed address, never help
+  with port tests, introductions or other relays, and don't change the friend's saved last
+  address.
+
+**Settings**: "Relay for friends" is opt-in (it costs the relaying friend bandwidth):
+config `[peer] relay = false` and `relay_limit` (bytes per second), settings keys
+`net.relay` / `net.relayLimit`, fields `relay` / `relayLimit` in `net.getSettings` /
+`net.setSettings`, `relvia net set --relay on|off --relay-limit RATE`. Using relays needs no
+setting: any friend who relays can connect you. Turning relaying off closes the circuits B
+carries.
+
+**Display**
+- Friends: `via = "relayed"` and `relayedBy` (the friend relaying). The address column
+  reads "Relayed by Bob", and the tooltip explains that the connection is end-to-end
+  encrypted but limited by Bob's speed cap. `relvia friends` shows "relayed by Bob".
+- `net.status.relay`: whether we relay, the cap, and the circuits we carry now (the two
+  friends, bytes, since). Settings ▸ Network shows the switch, the cap and "Relaying for
+  N connections now".
+- The reason a friend is unreachable mentions relaying: when no online friend relays, "a
+  friend you both have could relay for you if they turn on relaying in Settings ▸
+  Network".
+
+**Tests**: peer tests on loopback with a test hook that blocks direct dials between A
+and C: connect through B, then transfer data over the relayed session; refused when B
+doesn't relay, when C doesn't know A, and when B doesn't know C; the relay's circuits are
+closed when B turns relaying off; and an upgrade to direct when the block is lifted. Unit
+tests for the framed packet conn (deadlines, drops when full, close) and the speed cap.
+Docker: `scripts/nat/nat-test.sh RELAY=1` puts both NATed friends behind
+`MASQUERADE --random` (symmetric NAT, so the introduction fails) and turns relaying on for
+the public friend. They must connect through it and download a file.
+
+**Exit**: two friends who can't connect by any direct method connect through a mutual
+friend who relays, download from each other at up to that friend's cap, and switch to a
+direct connection by themselves once one becomes possible.
+
 ### Phase 7 — Polish, hardening, packaging
 - Tray, notifications, autostart, settings dialog complete, scheduled limits, sequential mode,
   identity export/import, per-profile window layout.
@@ -1174,7 +1257,7 @@ from the peer socket itself therefore gives the mapping friends would see.
 
 | Risk | Mitigation |
 |---|---|
-| NAT traversal fails for some users (CGNAT, symmetric NAT) | Layered approach (§5), clear diagnostics, relay via friend as a stretch goal. |
+| NAT traversal fails for some users (CGNAT, symmetric NAT) | Layered approach (§5), clear diagnostics, relay through a mutual friend (Phase 6c). |
 | UDP blocked on some networks | Optional TCP+TLS fallback transport later; the protocol is transport-agnostic above the stream layer. |
 | Two toolchains (Go + C++/Qt) complicate builds | Separate build systems, a single CI matrix, the daemon shipped as a sidecar binary, JSON-RPC as the only coupling. Go's cross-compilation keeps the daemon side simple. |
 | Remote control exposes an attack surface | Off by default, TLS with a pinned certificate plus per-controller tokens, single-use pairing codes, rate limits, a VPN recommended for WAN access. |
@@ -1197,6 +1280,8 @@ from the peer socket itself therefore gives the mapping friends would see.
 4. ~~Relay through friends~~ **Decided:** stretch goal after v1. The protocol leaves room for it
    (feature flag in `Hello`, reserved message types). Phase 6 diagnostics must identify CGNAT and
    symmetric NAT precisely, so real deployment data decides whether to build it.
+   **Update (2026-12-18):** friends hit connection problems in practice (as with RetroShare),
+   so relaying was moved forward as Phase 6c.
 5. ~~License~~ **Decided:** **GPL-3.0-or-later**, copyright "DrakiaXYZ". `LICENSE` file at the repo
    root, SPDX headers (`SPDX-License-Identifier: GPL-3.0-or-later`) in source files, Qt's LGPL
    notice and third-party licenses bundled in installers (generated with `go-licenses`).
