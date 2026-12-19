@@ -83,7 +83,8 @@ func (m *Manager) HandleMessage(p identity.PeerID, env *pb.Envelope) bool {
 					h = old.clone()
 				}
 				for _, i := range u.Chunks {
-					if int64(i) < n {
+					// Compare unsigned: an index >= 2^63 is negative as an int64.
+					if i < uint64(n) {
 						h.bits.set(int64(i))
 					}
 				}

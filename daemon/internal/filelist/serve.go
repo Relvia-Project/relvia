@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -84,8 +85,9 @@ func (s *Service) serve(p identity.PeerID, req *pb.FileListRequest, st *quic.Str
 	if err != nil {
 		return err
 	}
+	// Compare before converting: a value >= 2^63 is negative as an int64.
 	since := int64(req.SinceRevision)
-	full := !bytes.Equal(req.View, view) || since < floor || since > rev
+	full := !bytes.Equal(req.View, view) || req.SinceRevision > math.MaxInt64 || since < floor || since > rev
 	if full {
 		since = 0
 	}

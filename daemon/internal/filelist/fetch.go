@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -217,6 +218,9 @@ func (s *Service) fetch(l *list) error {
 	hdr := env.GetFileListHeader()
 	if hdr == nil {
 		return errors.New("expected a file list header")
+	}
+	if hdr.Revision > math.MaxInt64 {
+		return fmt.Errorf("bad revision %d", hdr.Revision)
 	}
 	shares := map[int64]bool{}
 	var shareList []store.RemoteShare

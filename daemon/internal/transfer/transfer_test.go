@@ -36,7 +36,7 @@ func testLog() *slog.Logger {
 // node is an in-process peer with a store, an uploader and a download
 // manager.
 type node struct {
-	t      *testing.T
+	t      testing.TB
 	dir    string
 	id     *identity.Identity
 	db     *store.Store
@@ -60,7 +60,7 @@ type node struct {
 	complete chan string
 }
 
-func newNode(t *testing.T) *node {
+func newNode(t testing.TB) *node {
 	t.Helper()
 	dir := t.TempDir()
 	id, err := identity.LoadOrCreate(filepath.Join(dir, "identity-key.pem"))
@@ -177,7 +177,7 @@ func (n *node) code() *identity.FriendCode {
 }
 
 // connect befriends nodes pairwise and waits until they're online.
-func connect(t *testing.T, a, b *node) {
+func connect(t testing.TB, a, b *node) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := a.pm.AddFriend(ctx, b.code(), ""); err != nil {
@@ -191,7 +191,7 @@ func connect(t *testing.T, a, b *node) {
 	})
 }
 
-func eventually(t *testing.T, what string, cond func() bool) {
+func eventually(t testing.TB, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
