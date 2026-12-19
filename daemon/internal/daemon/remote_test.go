@@ -32,6 +32,13 @@ func startDaemon(t *testing.T, remoteListen string) *control.Client {
 // (also done at the end of the test) so another can start on the same data.
 func startDaemonIn(t *testing.T, dir, remoteListen string) (c *control.Client, stop func()) {
 	t.Helper()
+	return startDaemonWith(t, dir, remoteListen, nil)
+}
+
+// startDaemonWith is startDaemonIn with setup, if not nil, changing the
+// options first.
+func startDaemonWith(t *testing.T, dir, remoteListen string, setup func(*Options)) (c *control.Client, stop func()) {
+	t.Helper()
 	paths, err := config.ResolvePaths(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -43,15 +50,17 @@ func startDaemonIn(t *testing.T, dir, remoteListen string) (c *control.Client, s
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{})
 	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, Options{
-			Paths: paths, Config: config.Default(), Endpoint: endpoint,
-			Log:          testLog(),
-			RemoteListen: remoteListen,
-			PeerListen:   "127.0.0.1:0",
-			Ready:        func() { close(ready) },
-		})
-	}()
+	opts := Options{
+		Paths: paths, Config: config.Default(), Endpoint: endpoint,
+		Log:          testLog(),
+		RemoteListen: remoteListen,
+		PeerListen:   "127.0.0.1:0",
+		Ready:        func() { close(ready) },
+	}
+	if setup != nil {
+		setup(&opts)
+	}
+	go func() { done <- Run(ctx, opts) }()
 	select {
 	case <-ready:
 	case err := <-done:

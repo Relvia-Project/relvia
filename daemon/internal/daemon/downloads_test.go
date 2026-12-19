@@ -8,7 +8,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"git.drakia.xyz/Relvia/slop/daemon/internal/api"
 	"git.drakia.xyz/Relvia/slop/daemon/internal/control"
@@ -227,7 +229,14 @@ func TestDownloadsEndToEnd(t *testing.T) {
 // both at once (their uploads capped so it takes a moment), and the detail
 // shows both sources and a chunk map. Speed limit settings round-trip.
 func TestSwarmEndToEnd(t *testing.T) {
-	alice, bob, carol := startDaemon(t, ""), startDaemon(t, ""), startDaemon(t, "")
+	// Alice's uploads wait at a gate (closed at the end, so none are left
+	// held when the daemons stop): one chunk at a time while it's shut.
+	gate := make(chan struct{})
+	var openGate sync.Once
+	open := func() { openGate.Do(func() { close(gate) }) }
+	defer open()
+	alice, _ := startDaemonWith(t, t.TempDir(), "", func(o *Options) { o.beforeChunk = func() { <-gate } })
+	bob, carol := startDaemon(t, ""), startDaemon(t, "")
 	data := randomBytes(12*1024*1024, 3)
 	for _, c := range []*control.Client{alice, carol} {
 		dir := t.TempDir()
@@ -264,6 +273,21 @@ func TestSwarmEndToEnd(t *testing.T) {
 	bf := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin")
 	d := call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.ID, Hash: bf.Hash,
 		Size: bf.Size, Name: bf.Name})
+	// Both friends must take part: let one of Alice's chunks through, then
+	// hold her until Carol has sent some too. Otherwise Bob can finish
+	// from Alice before Carol becomes a source (under -race, say).
+	uploaded := func(c *control.Client) bool {
+		ups := call[api.UploadsEvent](t, c, "uploads.list", nil)
+		return len(ups.Uploads) == 1 && ups.Uploads[0].Bytes > 0
+	}
+	select {
+	case gate <- struct{}{}:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Bob never asked Alice for a chunk")
+	}
+	eventually(t, "Alice sent a chunk", func() bool { return uploaded(alice) })
+	eventually(t, "Carol sent a chunk", func() bool { return uploaded(carol) })
+	open()
 	var det api.DownloadDetail
 	eventually(t, "two sources", func() bool {
 		det = call[api.DownloadDetail](t, bob, "downloads.detail", api.DownloadDetailParams{ID: d.ID, Cells: 6})

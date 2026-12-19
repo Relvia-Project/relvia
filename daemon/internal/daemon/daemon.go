@@ -64,6 +64,10 @@ type Options struct {
 
 	// Ready, if set, is called once the control endpoint is listening.
 	Ready func()
+
+	// beforeChunk, if set, is called before each chunk request from a
+	// friend is served: tests hold uploads with it.
+	beforeChunk func()
 }
 
 type daemon struct {
@@ -204,6 +208,9 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 			}
 		},
 		OnStream: func(p identity.PeerID, first *pb.Envelope, st *quic.Stream) {
+			if opts.beforeChunk != nil && first.GetChunkRequest() != nil {
+				opts.beforeChunk()
+			}
 			if !fl.HandleStream(p, first, st) && !dl.up.HandleStream(p, first, st) {
 				st.CancelRead(streamUnknown)
 				st.CancelWrite(streamUnknown)
