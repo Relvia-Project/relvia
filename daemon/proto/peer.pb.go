@@ -230,6 +230,9 @@ type Envelope struct {
 	//	*Envelope_IntroOffer
 	//	*Envelope_IntroAnswer
 	//	*Envelope_IntroReply
+	//	*Envelope_RelayRequest
+	//	*Envelope_RelayOffer
+	//	*Envelope_RelayAnswer
 	//	*Envelope_HashListRequest
 	//	*Envelope_HashListReply
 	//	*Envelope_ChunkRequest
@@ -465,6 +468,33 @@ func (x *Envelope) GetIntroReply() *IntroReply {
 	return nil
 }
 
+func (x *Envelope) GetRelayRequest() *RelayRequest {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_RelayRequest); ok {
+			return x.RelayRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRelayOffer() *RelayOffer {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_RelayOffer); ok {
+			return x.RelayOffer
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRelayAnswer() *RelayAnswer {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_RelayAnswer); ok {
+			return x.RelayAnswer
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetHashListRequest() *HashListRequest {
 	if x != nil {
 		if x, ok := x.Msg.(*Envelope_HashListRequest); ok {
@@ -592,6 +622,18 @@ type Envelope_IntroReply struct {
 	IntroReply *IntroReply `protobuf:"bytes,55,opt,name=intro_reply,json=introReply,proto3,oneof"`
 }
 
+type Envelope_RelayRequest struct {
+	RelayRequest *RelayRequest `protobuf:"bytes,56,opt,name=relay_request,json=relayRequest,proto3,oneof"`
+}
+
+type Envelope_RelayOffer struct {
+	RelayOffer *RelayOffer `protobuf:"bytes,57,opt,name=relay_offer,json=relayOffer,proto3,oneof"`
+}
+
+type Envelope_RelayAnswer struct {
+	RelayAnswer *RelayAnswer `protobuf:"bytes,58,opt,name=relay_answer,json=relayAnswer,proto3,oneof"`
+}
+
 type Envelope_HashListRequest struct {
 	// 64-79: transfers.
 	HashListRequest *HashListRequest `protobuf:"bytes,64,opt,name=hash_list_request,json=hashListRequest,proto3,oneof"`
@@ -650,6 +692,12 @@ func (*Envelope_IntroOffer) isEnvelope_Msg() {}
 func (*Envelope_IntroAnswer) isEnvelope_Msg() {}
 
 func (*Envelope_IntroReply) isEnvelope_Msg() {}
+
+func (*Envelope_RelayRequest) isEnvelope_Msg() {}
+
+func (*Envelope_RelayOffer) isEnvelope_Msg() {}
+
+func (*Envelope_RelayAnswer) isEnvelope_Msg() {}
 
 func (*Envelope_HashListRequest) isEnvelope_Msg() {}
 
@@ -1757,9 +1805,12 @@ func (x *HaveCancel) GetSize() uint64 {
 // Reachability tells friends how reachable the sender is. It's sent after
 // Hello and again whenever it changes.
 type Reachability struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Class         ReachClass             `protobuf:"varint,1,opt,name=class,proto3,enum=relvia.v1.ReachClass" json:"class,omitempty"`
-	Port          PortStatus             `protobuf:"varint,2,opt,name=port,proto3,enum=relvia.v1.PortStatus" json:"port,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Class ReachClass             `protobuf:"varint,1,opt,name=class,proto3,enum=relvia.v1.ReachClass" json:"class,omitempty"`
+	Port  PortStatus             `protobuf:"varint,2,opt,name=port,proto3,enum=relvia.v1.PortStatus" json:"port,omitempty"`
+	// The sender relays connections between its friends now (see
+	// RelayRequest).
+	Relays        bool `protobuf:"varint,3,opt,name=relays,proto3" json:"relays,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1806,6 +1857,13 @@ func (x *Reachability) GetPort() PortStatus {
 		return x.Port
 	}
 	return PortStatus_PORT_UNKNOWN
+}
+
+func (x *Reachability) GetRelays() bool {
+	if x != nil {
+		return x.Relays
+	}
+	return false
 }
 
 // DialBackRequest asks a friend to connect to us from a new socket (a new
@@ -2243,12 +2301,148 @@ func (x *IntroReply) GetAddresses() []*Address {
 	return nil
 }
 
+// RelayRequest, the first frame of a stream from A to B: relay me to target.
+type RelayRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Target        []byte                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"` // C's peer ID
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayRequest) Reset() {
+	*x = RelayRequest{}
+	mi := &file_peer_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayRequest) ProtoMessage() {}
+
+func (x *RelayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayRequest.ProtoReflect.Descriptor instead.
+func (*RelayRequest) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *RelayRequest) GetTarget() []byte {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+// RelayOffer, the first frame of a stream from B to C: A wants to connect.
+type RelayOffer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	From          []byte                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"` // A's peer ID
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayOffer) Reset() {
+	*x = RelayOffer{}
+	mi := &file_peer_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayOffer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayOffer) ProtoMessage() {}
+
+func (x *RelayOffer) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayOffer.ProtoReflect.Descriptor instead.
+func (*RelayOffer) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *RelayOffer) GetFrom() []byte {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+// RelayAnswer, from C to B and from B to A, on the stream the offer or
+// request opened.
+type RelayAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayAnswer) Reset() {
+	*x = RelayAnswer{}
+	mi := &file_peer_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayAnswer) ProtoMessage() {}
+
+func (x *RelayAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayAnswer.ProtoReflect.Descriptor instead.
+func (*RelayAnswer) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *RelayAnswer) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
 var File_peer_proto protoreflect.FileDescriptor
 
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\x9b\f\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xd2\r\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
@@ -2275,13 +2469,17 @@ const file_peer_proto_rawDesc = "" +
 	"introOffer\x12;\n" +
 	"\fintro_answer\x186 \x01(\v2\x16.relvia.v1.IntroAnswerH\x00R\vintroAnswer\x128\n" +
 	"\vintro_reply\x187 \x01(\v2\x15.relvia.v1.IntroReplyH\x00R\n" +
-	"introReply\x12H\n" +
+	"introReply\x12>\n" +
+	"\rrelay_request\x188 \x01(\v2\x17.relvia.v1.RelayRequestH\x00R\frelayRequest\x128\n" +
+	"\vrelay_offer\x189 \x01(\v2\x15.relvia.v1.RelayOfferH\x00R\n" +
+	"relayOffer\x12;\n" +
+	"\frelay_answer\x18: \x01(\v2\x16.relvia.v1.RelayAnswerH\x00R\vrelayAnswer\x12H\n" +
 	"\x11hash_list_request\x18@ \x01(\v2\x1a.relvia.v1.HashListRequestH\x00R\x0fhashListRequest\x12B\n" +
 	"\x0fhash_list_reply\x18A \x01(\v2\x18.relvia.v1.HashListReplyH\x00R\rhashListReply\x12>\n" +
 	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
 	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
 	"chunkReplyB\x05\n" +
-	"\x03msgJ\x04\b\x15\x10 J\x04\b$\x100J\x04\b8\x10@\"\xe2\x01\n" +
+	"\x03msgJ\x04\b\x15\x10 J\x04\b$\x100J\x04\b;\x10@\"\xe2\x01\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
@@ -2352,10 +2550,11 @@ const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"HaveCancel\x12\x1b\n" +
 	"\troot_hash\x18\x01 \x01(\fR\brootHash\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x04R\x04size\"f\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\"~\n" +
 	"\fReachability\x12+\n" +
 	"\x05class\x18\x01 \x01(\x0e2\x15.relvia.v1.ReachClassR\x05class\x12)\n" +
-	"\x04port\x18\x02 \x01(\x0e2\x15.relvia.v1.PortStatusR\x04port\"Y\n" +
+	"\x04port\x18\x02 \x01(\x0e2\x15.relvia.v1.PortStatusR\x04port\x12\x16\n" +
+	"\x06relays\x18\x03 \x01(\bR\x06relays\"Y\n" +
 	"\x0fDialBackRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x120\n" +
 	"\taddresses\x18\x02 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"z\n" +
@@ -2385,7 +2584,14 @@ const file_peer_proto_rawDesc = "" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\fR\x06target\x12\x0e\n" +
 	"\x02ok\x18\x03 \x01(\bR\x02ok\x120\n" +
-	"\taddresses\x18\x04 \x03(\v2\x12.relvia.v1.AddressR\taddresses*x\n" +
+	"\taddresses\x18\x04 \x03(\v2\x12.relvia.v1.AddressR\taddresses\"&\n" +
+	"\fRelayRequest\x12\x16\n" +
+	"\x06target\x18\x01 \x01(\fR\x06target\" \n" +
+	"\n" +
+	"RelayOffer\x12\x12\n" +
+	"\x04from\x18\x01 \x01(\fR\x04from\"\x1d\n" +
+	"\vRelayAnswer\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok*x\n" +
 	"\n" +
 	"ReachClass\x12\x11\n" +
 	"\rREACH_UNKNOWN\x10\x00\x12\x10\n" +
@@ -2420,7 +2626,7 @@ func file_peer_proto_rawDescGZIP() []byte {
 }
 
 var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_peer_proto_goTypes = []any{
 	(ReachClass)(0),         // 0: relvia.v1.ReachClass
 	(PortStatus)(0),         // 1: relvia.v1.PortStatus
@@ -2453,7 +2659,10 @@ var file_peer_proto_goTypes = []any{
 	(*IntroOffer)(nil),      // 28: relvia.v1.IntroOffer
 	(*IntroAnswer)(nil),     // 29: relvia.v1.IntroAnswer
 	(*IntroReply)(nil),      // 30: relvia.v1.IntroReply
-	(*Address)(nil),         // 31: relvia.v1.Address
+	(*RelayRequest)(nil),    // 31: relvia.v1.RelayRequest
+	(*RelayOffer)(nil),      // 32: relvia.v1.RelayOffer
+	(*RelayAnswer)(nil),     // 33: relvia.v1.RelayAnswer
+	(*Address)(nil),         // 34: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
 	4,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
@@ -2477,30 +2686,33 @@ var file_peer_proto_depIdxs = []int32{
 	28, // 18: relvia.v1.Envelope.intro_offer:type_name -> relvia.v1.IntroOffer
 	29, // 19: relvia.v1.Envelope.intro_answer:type_name -> relvia.v1.IntroAnswer
 	30, // 20: relvia.v1.Envelope.intro_reply:type_name -> relvia.v1.IntroReply
-	15, // 21: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
-	16, // 22: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
-	17, // 23: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
-	18, // 24: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
-	31, // 25: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	31, // 26: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	31, // 27: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	11, // 28: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
-	13, // 29: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
-	2,  // 30: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
-	2,  // 31: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
-	0,  // 32: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
-	1,  // 33: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
-	31, // 34: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
-	31, // 35: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
-	31, // 36: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
-	31, // 37: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
-	31, // 38: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
-	31, // 39: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
-	40, // [40:40] is the sub-list for method output_type
-	40, // [40:40] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	31, // 21: relvia.v1.Envelope.relay_request:type_name -> relvia.v1.RelayRequest
+	32, // 22: relvia.v1.Envelope.relay_offer:type_name -> relvia.v1.RelayOffer
+	33, // 23: relvia.v1.Envelope.relay_answer:type_name -> relvia.v1.RelayAnswer
+	15, // 24: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
+	16, // 25: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
+	17, // 26: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
+	18, // 27: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
+	34, // 28: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	34, // 29: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	34, // 30: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	11, // 31: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	13, // 32: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	2,  // 33: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
+	2,  // 34: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
+	0,  // 35: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
+	1,  // 36: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
+	34, // 37: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
+	34, // 38: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
+	34, // 39: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
+	34, // 40: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
+	34, // 41: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
+	34, // 42: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -2531,6 +2743,9 @@ func file_peer_proto_init() {
 		(*Envelope_IntroOffer)(nil),
 		(*Envelope_IntroAnswer)(nil),
 		(*Envelope_IntroReply)(nil),
+		(*Envelope_RelayRequest)(nil),
+		(*Envelope_RelayOffer)(nil),
+		(*Envelope_RelayAnswer)(nil),
 		(*Envelope_HashListRequest)(nil),
 		(*Envelope_HashListReply)(nil),
 		(*Envelope_ChunkRequest)(nil),
@@ -2542,7 +2757,7 @@ func file_peer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   28,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

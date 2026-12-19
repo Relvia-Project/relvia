@@ -39,6 +39,9 @@ message Envelope {
     IntroOffer intro_offer = 53;
     IntroAnswer intro_answer = 54;
     IntroReply intro_reply = 55;
+    RelayRequest relay_request = 56;
+    RelayOffer relay_offer = 57;
+    RelayAnswer relay_answer = 58;
 
     // 64-79: transfers.
     HashListRequest hash_list_request = 64;
@@ -47,8 +50,8 @@ message Envelope {
     ChunkReply chunk_reply = 67;
   }
   // 21-31: more file-list messages. 36-47: more availability messages.
-  // 56-63: more reachability messages and relaying through a friend.
-  reserved 21 to 31, 36 to 47, 56 to 63;
+  // 59-63: more reachability and relay messages.
+  reserved 21 to 31, 36 to 47, 59 to 63;
 }
 
 // Hello is the first message each side sends on the control stream.
@@ -219,6 +222,9 @@ message HaveCancel {
 message Reachability {
   ReachClass class = 1;
   PortStatus port = 2;
+  // The sender relays connections between its friends now (see
+  // RelayRequest).
+  bool relays = 3;
 }
 
 enum ReachClass {
@@ -312,6 +318,35 @@ message IntroReply {
   bytes target = 2;
   bool ok = 3;
   repeated Address addresses = 4;
+}
+
+// --- Relays ------------------------------------------------------------------
+//
+// When no direct method connects A and its friend C, a friend of both (B)
+// that relays for friends can carry their traffic. A opens a stream to B
+// with a RelayRequest; B opens a stream to C with a RelayOffer; C answers
+// B and B answers A with a RelayAnswer. After ok, B copies bytes between
+// the two streams, and each carries QUIC packets, each preceded by its
+// length (2 bytes, big-endian). A dials C over that path with the usual
+// TLS key pinning, so B sees only encrypted packets. B answers A the same
+// way whether C refused, isn't B's friend or is offline. The feature
+// relay/1 says the sender understands these messages; Reachability.relays
+// says it relays for friends now.
+
+// RelayRequest, the first frame of a stream from A to B: relay me to target.
+message RelayRequest {
+  bytes target = 1; // C's peer ID
+}
+
+// RelayOffer, the first frame of a stream from B to C: A wants to connect.
+message RelayOffer {
+  bytes from = 1; // A's peer ID
+}
+
+// RelayAnswer, from C to B and from B to A, on the stream the offer or
+// request opened.
+message RelayAnswer {
+  bool ok = 1;
 }
 
 enum TransferStatus {
