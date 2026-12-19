@@ -3,6 +3,7 @@
 package transfer
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -133,7 +134,8 @@ type Manager struct {
 
 	mu        sync.Mutex
 	jobs      map[int64]*job
-	order     []int64 // queue order
+	order     []int64        // queue order
+	running   map[int64]*job // jobs with a run going (start to ended)
 	groups    map[int64]store.DownloadGroup
 	maxActive int
 
@@ -197,7 +199,7 @@ func NewManager(ctx context.Context, opts ManagerOptions) *Manager {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	m := &Manager{opts: opts, log: opts.Log, ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1),
-		jobs: map[int64]*job{}, groups: map[int64]store.DownloadGroup{}, maxActive: opts.MaxActive,
+		jobs: map[int64]*job{}, running: map[int64]*job{}, groups: map[int64]store.DownloadGroup{}, maxActive: opts.MaxActive,
 		subs: map[ContentKey]map[identity.PeerID]bool{}, subCount: map[identity.PeerID]int{},
 		pending: map[ContentKey][]uint64{}}
 	m.bufs.New = func() any { b := make([]byte, index.ChunkSize); return &b }
@@ -425,6 +427,22 @@ func (m *Manager) List() []Info {
 	for _, id := range m.order {
 		out = append(out, m.infoLocked(m.jobs[id]))
 	}
+	return out
+}
+
+// Active returns the downloads being fetched, by ID. Unlike List, it
+// costs only as much as the few running downloads.
+func (m *Manager) Active() []Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Info, 0, len(m.running))
+	for id, j := range m.running {
+		if m.jobs[id] != j || j.rec.State != StateQueued {
+			continue
+		}
+		out = append(out, m.infoLocked(j))
+	}
+	slices.SortFunc(out, func(a, b Info) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 
@@ -950,6 +968,7 @@ func (m *Manager) start(j *job) bool {
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	j.cancel, j.done, j.stopped = cancel, make(chan struct{}), false
+	m.running[j.rec.ID] = j
 	j.status = StatusConnecting
 	select {
 	case <-j.wake: // drop a stale wake-up
@@ -981,6 +1000,9 @@ var errBadSource = errors.New("the friend sent damaged data repeatedly")
 func (m *Manager) ended(j *job, err error) {
 	m.mu.Lock()
 	j.cancel = nil
+	if m.running[j.rec.ID] == j {
+		delete(m.running, j.rec.ID)
+	}
 	close(j.done)
 	stopped := j.stopped
 	if !stopped && err != nil && j.rec.State == StateQueued {

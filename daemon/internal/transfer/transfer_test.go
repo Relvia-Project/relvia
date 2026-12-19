@@ -545,6 +545,9 @@ func TestQueue(t *testing.T) {
 	if bob.info(ids[1]).State != StateQueued || bob.info(ids[2]).State != StateQueued {
 		t.Fatal("more than one running")
 	}
+	if a := bob.m.Active(); len(a) != 1 || a[0].ID != ids[0] || a[0].State != StateActive {
+		t.Fatalf("Active while one runs: %+v", a)
+	}
 	if err := bob.m.Move([]int64{ids[2]}, MoveTop); err != nil {
 		t.Fatal(err)
 	}
@@ -556,6 +559,7 @@ func TestQueue(t *testing.T) {
 	for i, id := range ids {
 		checkFile(t, bob.waitState(id, StateCompleted).Path, files[i])
 	}
+	eventually(t, "nothing active", func() bool { return len(bob.m.Active()) == 0 })
 }
 
 // TestWaitingForSource: a download from an offline friend waits, and

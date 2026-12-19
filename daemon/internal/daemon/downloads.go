@@ -828,10 +828,7 @@ func (d *downloads) progressLoop(ctx context.Context) {
 			return
 		case <-dt.C:
 			ev := api.DownloadProgressEvent{Downloads: []api.DownloadProgress{}}
-			for _, in := range d.m.List() {
-				if in.State != transfer.StateActive {
-					continue
-				}
+			for _, in := range d.m.Active() {
 				pr := api.DownloadProgress{ID: in.ID, Status: in.Status, DoneBytes: in.DoneBytes,
 					ChunksDone: in.ChunksDone, BytesPerSec: in.BytesPerSec,
 					EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec), Sources: in.Sources}
