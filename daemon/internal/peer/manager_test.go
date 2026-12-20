@@ -138,6 +138,44 @@ func (n *node) state(of *node) FriendStatus {
 	return st
 }
 
+// connected waits until a and b share one settled session. "Online" on
+// both sides isn't enough when both dialed: each side can briefly hold a
+// different connection, and whatever is opened on the one that loses the
+// duplicate race is closed with it. Settled means both sessions are the
+// same live connection, neither side is still dialing, and that holds for
+// a few polls (a dial loop may be about to start).
+func connected(t *testing.T, a, b *node) {
+	t.Helper()
+	settled := func() bool {
+		sa, dialingA := a.session(b)
+		sb, dialingB := b.session(a)
+		return sa != nil && sb != nil && !dialingA && !dialingB &&
+			sa.conn.Context().Err() == nil && sb.conn.Context().Err() == nil &&
+			sa.conn.LocalAddr().String() == sb.conn.RemoteAddr().String() &&
+			sa.conn.RemoteAddr().String() == sb.conn.LocalAddr().String()
+	}
+	stable := 0
+	waitFor(t, a.m.opts.Name+" and "+b.m.opts.Name+" on one connection", 10*time.Second, func() bool {
+		if !settled() {
+			stable = 0
+			return false
+		}
+		stable++
+		return stable >= 10 // 200 ms
+	})
+}
+
+// session returns n's session with a friend and whether n is dialing them.
+func (n *node) session(of *node) (*session, bool) {
+	n.m.mu.Lock()
+	defer n.m.mu.Unlock()
+	f := n.m.friends[of.id.ID]
+	if f == nil {
+		return nil, false
+	}
+	return f.sess, f.dialing
+}
+
 func (n *node) requests() []store.FriendRequest {
 	r, err := n.db.FriendRequests(context.Background())
 	if err != nil {

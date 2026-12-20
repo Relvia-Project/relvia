@@ -207,7 +207,8 @@ func relayTrio(t *testing.T, relay bool, limit int64) (a, b, c *node, blk *dialB
 	b.add(a)
 	b.add(c)
 	c.add(b)
-	waitFor(t, "both online with Bob", 10*time.Second, func() bool { return online(a, b) && online(b, c) })
+	connected(t, a, b)
+	connected(t, b, c)
 	a.addNoAddr(c)
 	c.addNoAddr(a)
 	return a, b, c, blk
@@ -378,7 +379,8 @@ func TestRelayStranger(t *testing.T) {
 	b.add(a)
 	b.add(c)
 	c.add(b)
-	waitFor(t, "both online with Bob", 10*time.Second, func() bool { return online(a, b) && online(b, c) })
+	connected(t, a, b)
+	connected(t, b, c)
 	a.addNoAddr(c) // Carol hasn't added Alice
 	waitFor(t, "relay tried", 30*time.Second, func() bool {
 		a.m.mu.Lock()

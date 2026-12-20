@@ -38,9 +38,7 @@ func TestStreamsAndMessages(t *testing.T) {
 	}
 	a.add(b)
 	b.add(a)
-	waitFor(t, "online", 10*time.Second, func() bool {
-		return a.state(b).State == Online && b.state(a).State == Online
-	})
+	connected(t, a, b)
 	if !a.m.HasFeature(b.id.ID, "echo/1") || a.m.HasFeature(b.id.ID, "other") || b.m.HasFeature(a.id.ID, "echo/1") {
 		t.Fatal("features")
 	}
@@ -130,7 +128,7 @@ func TestHandlerPanics(t *testing.T) {
 	a.add(b)
 	b.add(a)
 	online := func() bool { return a.state(b).State == Online && b.state(a).State == Online }
-	waitFor(t, "online", 10*time.Second, online)
+	connected(t, a, b)
 	first := a.state(b).ConnectedAt
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -180,9 +178,7 @@ func TestHelloFirst(t *testing.T) {
 	}
 	a.add(b)
 	b.add(a)
-	waitFor(t, "online", 10*time.Second, func() bool {
-		return a.state(b).State == Online && b.state(a).State == Online
-	})
+	connected(t, a, b)
 	if injected.Load() == 0 {
 		t.Fatal("no incoming connection went through the hook")
 	}
@@ -209,9 +205,7 @@ func TestStopWaitsForStreamHandlers(t *testing.T) {
 	a := newNode(t, "Alice", false)
 	a.add(b)
 	b.add(a)
-	waitFor(t, "online", 10*time.Second, func() bool {
-		return a.state(b).State == Online && b.state(a).State == Online
-	})
+	connected(t, a, b)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	st, err := a.m.OpenStream(ctx, b.id.ID)
