@@ -27,6 +27,9 @@ $ninja = if ($env:NINJA_DIR) { $env:NINJA_DIR } else { 'C:\Qt\Tools\Ninja' }
 $env:PATH = "$env:QT_DIR\bin;$env:MINGW_DIR\bin;$ninja;" + $env:PATH
 
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+# A build left from another Qt keeps that Qt in its CMake cache whatever
+# QT_DIR says, and windeployqt would then ship DLLs it wasn't linked with.
+if (Test-Path $build) { Remove-Item -Recurse -Force $build }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 Write-Host '== daemon'
