@@ -134,8 +134,11 @@ func (m *Manager) SetRelay(on bool) {
 	m.relayOn = on
 	var stop []*circuit
 	if !on {
+		// Gone from the status now; each handler's own delete, as it
+		// winds down, then finds nothing to do.
 		for c := range m.circuits {
 			stop = append(stop, c)
+			delete(m.circuits, c)
 		}
 	}
 	m.mu.Unlock()

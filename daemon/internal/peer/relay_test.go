@@ -277,12 +277,13 @@ func TestRelay(t *testing.T) {
 		t.Fatalf("last address %q", la)
 	}
 
-	// Bob stops relaying: the circuit closes, and so does the session.
+	// Bob stops relaying: his status drops the circuits at once (their
+	// handlers wind down after), and the session closes.
 	b.m.SetRelay(false)
-	waitFor(t, "relay closed", 10*time.Second, func() bool { return !online(a, c) && !online(c, a) })
 	if n := len(b.m.RelayStatus().Circuits); n != 0 {
 		t.Fatalf("%d circuits left", n)
 	}
+	waitFor(t, "relay closed", 10*time.Second, func() bool { return !online(a, c) && !online(c, a) })
 	// Next attempt now, not relayEvery after the last one.
 	a.m.mu.Lock()
 	fc := a.m.friends[c.id.ID]
