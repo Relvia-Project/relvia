@@ -2,31 +2,41 @@
 #pragma once
 
 #include "client/FileLists.h"
+#include "client/RpcError.h"
 
 #include <QWidget>
+
+#include <functional>
 
 class DownloadActions;
 class FileListService;
 class FriendsService;
+struct Friend;
+class SharesService;
 class QComboBox;
 class QLabel;
 class QSortFilterProxyModel;
 class QStackedWidget;
 class QStandardItem;
 class QStandardItemModel;
+class QTimer;
 class QToolButton;
 class QTreeView;
 
 // The Browse page: a friend's shared folders as a tree, and the contents of
 // the selected folder. Works from the last list received, so it shows
-// offline friends' files too.
+// offline friends' files too. "My Shares" browses our own list instead, all
+// of it or as one friend gets it, to check what we share.
 class BrowsePage : public QWidget
 {
     Q_OBJECT
 
 public:
-    BrowsePage(FriendsService *friends, FileListService *lists, DownloadActions *downloads,
-               QWidget *parent = nullptr);
+    BrowsePage(FriendsService *friends, FileListService *lists, SharesService *shares,
+               DownloadActions *downloads, QWidget *parent = nullptr);
+
+    // The Friend list's entry for our own shares.
+    static const QString OwnId;
 
     // Shows a friend's shares.
     void showFriend(const QString &friendId);
@@ -43,19 +53,32 @@ private:
     };
 
     void rebuildFriends();
+    // Fills the Show list; true if the friend it was set to is gone.
+    bool rebuildViewers(const QList<const Friend *> &sorted);
     void updateFriendNames();
     void onFriendChosen();
+    void onViewerChosen();
     void setFriend(const QString &friendId);
+    bool isOwn() const { return m_friendId == OwnId; }
+    // Gets a listing of the friend's shares, or of ours.
+    void fetch(const Place &place, std::function<void(const BrowseListing &)> onResult,
+               std::function<void(const RpcError &)> onError = {});
     void loadRoots();
     void navigate(const Place &place, const QString &select = {});
     void load(const Place &place, const QString &select);
     void showListing(const BrowseListing &listing, const QString &select);
     void showMessage(const QString &title, const QString &text = {});
     void updateStatus();
+    // My Shares: the totals in the status, from a top-level listing.
+    void updateOwnTotals(const BrowseListing &top);
     void updateBreadcrumb();
     void goUp();
     void openIndex(const QModelIndex &proxyIndex);
+    // The daemon path of a file in My Shares (empty otherwise).
+    QString ownFilePath(const QModelIndex &proxyIndex) const;
     void onListChanged(const QString &friendId);
+    // Reloads the open folder; the tree reloads as it's expanded.
+    void refresh();
 
     // Folder tree.
     QStandardItem *treeItem(const Place &place, bool create);
@@ -75,9 +98,13 @@ private:
 
     FriendsService *m_friends;
     FileListService *m_lists;
+    SharesService *m_shares;
     DownloadActions *m_downloads;
 
     QComboBox *m_friendCombo;
+    QLabel *m_viewerLabel;
+    QComboBox *m_viewerCombo; // My Shares: all, or as a friend sees them
+    QTimer *m_ownRefresh;
     QLabel *m_status;
     QToolButton *m_up;
     QLabel *m_breadcrumb;
@@ -91,7 +118,12 @@ private:
     QLabel *m_messageTitle;
     QLabel *m_messageText;
 
-    QString m_friendId;
+    QString m_friendId; // or OwnId
+    QString m_viewer;   // My Shares as this friend sees them (empty: all)
+    int m_generation = 0; // changes with what's browsed; ignores stale replies
+    qint64 m_ownFiles = -1; // My Shares totals, once the top is listed
+    qint64 m_ownBytes = 0;
+    qint64 m_ownRevision = -1;
     Place m_place;
     BrowseListing m_listing;
     bool m_haveListing = false;

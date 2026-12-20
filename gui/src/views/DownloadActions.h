@@ -54,6 +54,8 @@ public:
     // Double-click on a file: show its download, offer our copy, or
     // download it.
     void activateFile(const File &file, QWidget *parent);
+    // The daemon path of a file in one of our shares (empty: no such share).
+    QString sharePath(const LocalCopy &copy) const;
 
 Q_SIGNALS:
     void message(const QString &text);
@@ -61,7 +63,6 @@ Q_SIGNALS:
     void showGroup(qint64 id);
 
 private:
-    QString sharePath(const LocalCopy &copy) const;
     bool connected(QWidget *parent) const;
 
     TransfersService *m_transfers;

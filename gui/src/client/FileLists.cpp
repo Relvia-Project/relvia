@@ -193,7 +193,8 @@ void FileListService::onClientState()
 
 struct FileListService::BrowseLoad
 {
-    QString friendId;
+    QString friendId; // own: the friend asked as
+    bool own = false; // shares.browse
     qint64 shareId = 0;
     QString path;
     QObject *context = nullptr;
@@ -209,32 +210,64 @@ void FileListService::browse(const QString &friendId, qint64 shareId, const QStr
                              QObject *context, std::function<void(const BrowseListing &)> onResult,
                              std::function<void(const RpcError &)> onError)
 {
+    auto load = std::make_shared<BrowseLoad>();
+    load->friendId = friendId;
+    load->shareId = shareId;
+    load->path = path;
+    startBrowse(load, context, std::move(onResult), std::move(onError));
+}
+
+void FileListService::browseOwn(const QString &asFriend, qint64 shareId, const QString &path,
+                                QObject *context, std::function<void(const BrowseListing &)> onResult,
+                                std::function<void(const RpcError &)> onError)
+{
+    auto load = std::make_shared<BrowseLoad>();
+    load->friendId = asFriend;
+    load->own = true;
+    load->shareId = shareId;
+    load->path = path;
+    startBrowse(load, context, std::move(onResult), std::move(onError));
+}
+
+bool FileListService::canBrowseOwn() const
+{
+    return m_connected && m_client->status().has("shares.browse"_L1);
+}
+
+void FileListService::startBrowse(const std::shared_ptr<BrowseLoad> &load, QObject *context,
+                                  std::function<void(const BrowseListing &)> onResult,
+                                  std::function<void(const RpcError &)> onError)
+{
     if (!m_connected) {
         if (onError)
             onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
         return;
     }
-    auto load = std::make_shared<BrowseLoad>();
-    load->friendId = friendId;
-    load->shareId = shareId;
-    load->path = path;
     load->context = context;
     load->onResult = std::move(onResult);
     load->onError = std::move(onError);
     // A change to the friend's list between pages: they may not fit
-    // together, so start over. Tied to context, so it goes with it.
-    load->watch = connect(this, &FileListService::listChanged, context ? context : this,
-                          [load](const QString &id) {
-                              if (id.isEmpty() || id == load->friendId)
-                                  load->changed = true;
-                          });
+    // together, so start over. Tied to context, so it goes with it. (Our
+    // own list has no such event; a change between pages shows on the
+    // caller's next refresh.)
+    if (!load->own) {
+        load->watch = connect(this, &FileListService::listChanged, context ? context : this,
+                              [load](const QString &id) {
+                                  if (id.isEmpty() || id == load->friendId)
+                                      load->changed = true;
+                              });
+    }
     browsePage(load);
 }
 
 void FileListService::browsePage(const std::shared_ptr<BrowseLoad> &load)
 {
     const auto finish = [this, load] { disconnect(load->watch); };
-    QJsonObject p{{u"friend"_s, load->friendId}};
+    QJsonObject p;
+    if (!load->own)
+        p.insert(u"friend"_s, load->friendId);
+    else if (!load->friendId.isEmpty())
+        p.insert(u"asFriend"_s, load->friendId);
     if (load->shareId != 0) {
         p.insert(u"shareId"_s, load->shareId);
         p.insert(u"path"_s, load->path);
@@ -243,7 +276,7 @@ void FileListService::browsePage(const std::shared_ptr<BrowseLoad> &load)
     if (have > 0)
         p.insert(u"offset"_s, have);
     m_client->rpc()->call(
-        u"browse.list"_s, p, load->context,
+        load->own ? u"shares.browse"_s : u"browse.list"_s, p, load->context,
         [this, load, finish](const QJsonValue &v) {
             BrowseListing page = BrowseListing::fromJson(v.toObject());
             BrowseListing &l = load->listing;

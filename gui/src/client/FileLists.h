@@ -67,6 +67,8 @@ struct BrowseFile
 };
 
 // browse.list result. shareId 0 is the top (the friend's shares).
+// shares.browse returns one for our own shares, with friendId the friend
+// it was asked as (empty: all of them).
 struct BrowseListing
 {
     QString friendId;
@@ -148,8 +150,8 @@ QStringList all();
 QString label(const QString &kind);
 } // namespace FileKinds
 
-// Wraps browse.list and search.query, and reports when a friend's file list
-// changes (filelist.changed).
+// Wraps browse.list, shares.browse and search.query, and reports when a
+// friend's file list changes (filelist.changed).
 class FileListService : public QObject
 {
     Q_OBJECT
@@ -164,6 +166,13 @@ public:
     void browse(const QString &friendId, qint64 shareId, const QString &path, QObject *context,
                 std::function<void(const BrowseListing &)> onResult,
                 std::function<void(const RpcError &)> onError = {});
+    // Our own shares as friends get them: all of them (empty asFriend) or
+    // the ones that friend can see. Needs canBrowseOwn().
+    void browseOwn(const QString &asFriend, qint64 shareId, const QString &path, QObject *context,
+                   std::function<void(const BrowseListing &)> onResult,
+                   std::function<void(const RpcError &)> onError = {});
+    // Whether the daemon has shares.browse.
+    bool canBrowseOwn() const;
     void search(const SearchParams &params, QObject *context,
                 std::function<void(const SearchResults &)> onResult,
                 std::function<void(const RpcError &)> onError = {});
@@ -176,6 +185,9 @@ Q_SIGNALS:
 
 private:
     struct BrowseLoad;
+    void startBrowse(const std::shared_ptr<BrowseLoad> &load, QObject *context,
+                     std::function<void(const BrowseListing &)> onResult,
+                     std::function<void(const RpcError &)> onError);
     void browsePage(const std::shared_ptr<BrowseLoad> &load);
     void onClientState();
 

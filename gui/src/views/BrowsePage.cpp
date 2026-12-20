@@ -2,9 +2,11 @@
 #include "views/BrowsePage.h"
 
 #include "client/FriendsService.h"
+#include "client/SharesService.h"
 #include "client/TransfersService.h"
 #include "views/AppSettings.h"
 #include "views/DownloadActions.h"
+#include "views/FileActions.h"
 #include "models/StatusIcon.h"
 #include "views/UiHelpers.h"
 
@@ -23,6 +25,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStandardItemModel>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -92,13 +95,19 @@ bool isDummy(const QStandardItem *item)
 
 } // namespace
 
-BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, DownloadActions *downloads,
-                       QWidget *parent)
+const QString BrowsePage::OwnId = u":own"_s;
+
+BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesService *shares,
+                       DownloadActions *downloads, QWidget *parent)
     : QWidget(parent)
     , m_friends(friends)
     , m_lists(lists)
+    , m_shares(shares)
     , m_downloads(downloads)
     , m_friendCombo(new QComboBox(this))
+    , m_viewerLabel(new QLabel(tr("S&how:"), this))
+    , m_viewerCombo(new QComboBox(this))
+    , m_ownRefresh(new QTimer(this))
     , m_status(new QLabel(this))
     , m_up(new QToolButton(this))
     , m_breadcrumb(new QLabel(this))
@@ -112,9 +121,6 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
     , m_messageTitle(new QLabel(this))
     , m_messageText(new QLabel(this))
 {
-    auto *heading = new QLabel(tr("Browse"), this);
-    Ui::makeHeading(heading);
-
     m_friendCombo->setMinimumContentsLength(18);
     m_friendCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_friendCombo->setAccessibleName(tr("Friend"));
@@ -122,12 +128,23 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
     connect(m_friendCombo, &QComboBox::activated, this, &BrowsePage::onFriendChosen);
     auto *friendLabel = new QLabel(tr("&Friend:"), this);
     friendLabel->setBuddy(m_friendCombo);
+    m_viewerCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    m_viewerCombo->setAccessibleName(tr("Show"));
+    m_viewerCombo->setToolTip(tr("Everything you share, or only what one friend gets in your file list"));
+    m_viewerLabel->setBuddy(m_viewerCombo);
+    m_viewerLabel->hide();
+    m_viewerCombo->hide();
+    m_viewer = QSettings().value(AppSettings::instance()->layoutKey(u"browseViewer"_s)).toString();
+    connect(m_viewerCombo, &QComboBox::activated, this, &BrowsePage::onViewerChosen);
     Ui::makeSecondary(m_status);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     auto *top = new QHBoxLayout;
     top->addWidget(friendLabel);
     top->addWidget(m_friendCombo);
+    top->addSpacing(8);
+    top->addWidget(m_viewerLabel);
+    top->addWidget(m_viewerCombo);
     top->addSpacing(8);
     top->addWidget(m_status, 1);
 
@@ -136,6 +153,10 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
     m_up->setToolTip(tr("Up one folder (Alt+Up)"));
     m_up->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
     m_up->setAutoRaise(true);
+    // A smaller arrow in a button of the usual size.
+    const QSize upSize = m_up->sizeHint();
+    m_up->setIconSize(m_up->iconSize() * 3 / 4);
+    m_up->setFixedSize(upSize);
     connect(m_up, &QToolButton::clicked, this, &BrowsePage::goUp);
     m_breadcrumb->setTextFormat(Qt::RichText);
     m_breadcrumb->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
@@ -203,15 +224,45 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
                     QAction *open = menu.addAction(tr("&Open"), this, [this, index] { openIndex(index); });
                     menu.setDefaultAction(open);
                 }
-                const qsizetype count = m_view->selectionModel()->selectedRows(NameColumn).size();
-                QAction *download = menu.addAction(
-                    QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
-                    folder && count == 1 ? tr("&Download Folder") : tr("&Download"), this,
-                    [this] { downloadSelected(false); });
-                if (!folder)
-                    menu.setDefaultAction(download);
-                menu.addAction(tr("Download &To…"), this, [this] { downloadSelected(true); });
-                menu.addSeparator();
+                if (isOwn() && !folder) {
+                    // Our own file: open it here, through a path mapping if
+                    // the daemon is on another computer.
+                    FileActions *files = m_downloads->files();
+                    const QString path = ownFilePath(index);
+                    if (!path.isEmpty()) {
+                        menu.setToolTipsVisible(true);
+                        const bool mapped = files->isMapped(path);
+                        QAction *open = menu.addAction(tr("&Open"), this,
+                                                       [this, files, path] { files->open(path, this); });
+                        QAction *show = menu.addAction(tr("Show in &Folder"), this, [this, files, path] {
+                            files->showInFolder(path, this);
+                        });
+                        for (QAction *a : {open, show}) {
+                            a->setEnabled(mapped);
+                            if (!mapped)
+                                a->setToolTip(files->unmappedReason(path));
+                        }
+                        if (mapped)
+                            menu.setDefaultAction(open);
+                        if (files->canSetUpMapping(path))
+                            menu.addAction(tr("Set Up Path &Mapping…"), this,
+                                           [files, path] { Q_EMIT files->pathMappingRequested(path); });
+                        menu.addAction(tr("Copy &Daemon Path"), this,
+                                       [files, path] { files->copyDaemonPath(path); });
+                    }
+                }
+                if (!isOwn()) { // nothing to download from ourselves
+                    const qsizetype count = m_view->selectionModel()->selectedRows(NameColumn).size();
+                    QAction *download = menu.addAction(
+                        QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+                        folder && count == 1 ? tr("&Download Folder") : tr("&Download"), this,
+                        [this] { downloadSelected(false); });
+                    if (!folder)
+                        menu.setDefaultAction(download);
+                    menu.addAction(tr("Download &To…"), this, [this] { downloadSelected(true); });
+                }
+                if (!menu.isEmpty())
+                    menu.addSeparator();
                 menu.addAction(copyName);
                 copyHash->setEnabled(std::ranges::any_of(
                     m_view->selectionModel()->selectedRows(NameColumn),
@@ -244,7 +295,6 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
     splitter->setCollapsible(1, false);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(heading);
     layout->addLayout(top);
     layout->addLayout(pathBar);
     layout->addWidget(splitter, 1);
@@ -262,8 +312,36 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, Download
     connect(transfers, &TransfersService::downloadsReset, this, &BrowsePage::updateFileStates);
     connect(transfers, &TransfersService::downloadChanged, this, &BrowsePage::updateFileStates);
     connect(m_lists, &FileListService::connectedChanged, this, [this](bool connected) {
-        if (connected && !m_friendId.isEmpty())
-            setFriend(m_friendId); // reload after a reconnect
+        if (!connected)
+            return;
+        // Reload after a reconnect, perhaps to another daemon (which may
+        // or may not have shares.browse).
+        m_haveListing = false;
+        rebuildFriends();
+    });
+
+    // My Shares follows the index and the shares' settings, at most about
+    // once a second while indexing.
+    m_ownRefresh->setSingleShot(true);
+    m_ownRefresh->setInterval(1000);
+    connect(m_ownRefresh, &QTimer::timeout, this, [this] {
+        if (isOwn())
+            refresh();
+    });
+    connect(m_shares, &SharesService::sharesReset, this, [this] {
+        if (isOwn())
+            m_ownRefresh->start();
+    });
+    connect(m_shares, &SharesService::indexStatusChanged, this, [this] {
+        if (!isOwn())
+            return;
+        updateStatus();
+        const qint64 revision = m_shares->indexStatus().revision;
+        if (revision != m_ownRevision) {
+            m_ownRevision = revision;
+            if (!m_ownRefresh->isActive())
+                m_ownRefresh->start();
+        }
     });
     rebuildFriends();
 }
@@ -278,25 +356,49 @@ void BrowsePage::rebuildFriends()
     std::ranges::sort(list, [](const Friend *a, const Friend *b) {
         return QString::localeAwareCompare(a->displayName(), b->displayName()) < 0;
     });
+    const bool own = m_lists->canBrowseOwn();
     const QSignalBlocker block(m_friendCombo);
     m_friendCombo->clear();
+    if (own) {
+        m_friendCombo->addItem(tr("My Shares"), OwnId);
+        m_friendCombo->setItemData(0, tr("Your own shares, as friends get them"), Qt::ToolTipRole);
+        if (!list.isEmpty())
+            m_friendCombo->insertSeparator(1);
+    }
     for (const Friend *f : list)
         m_friendCombo->addItem(f->displayName(), f->id);
-    m_friendCombo->setEnabled(!list.isEmpty());
+    m_friendCombo->setEnabled(m_friendCombo->count() > 0);
+    const bool viewerGone = rebuildViewers(list);
 
     QString want = m_friendId;
     if (want.isEmpty() || m_friendCombo->findData(want) < 0)
         want = QSettings().value(AppSettings::instance()->layoutKey(u"browseFriend"_s)).toString();
     int row = m_friendCombo->findData(want);
     if (row < 0 && m_friendCombo->count() > 0)
-        row = 0;
+        row = own && !list.isEmpty() ? 2 : 0; // a friend first, if there are any
     m_friendCombo->setCurrentIndex(row);
     updateFriendNames();
     const QString id = row >= 0 ? m_friendCombo->itemData(row).toString() : QString();
-    if (id != m_friendId || !m_haveListing)
+    if (id != m_friendId || !m_haveListing || (viewerGone && id == OwnId))
         setFriend(id);
     else
         updateStatus();
+}
+
+bool BrowsePage::rebuildViewers(const QList<const Friend *> &sorted)
+{
+    const QSignalBlocker block(m_viewerCombo);
+    m_viewerCombo->clear();
+    m_viewerCombo->addItem(tr("All my shares"), QString());
+    for (const Friend *f : sorted)
+        m_viewerCombo->addItem(tr("What %1 sees").arg(f->displayName()), f->id);
+    int row = m_viewerCombo->findData(m_viewer);
+    // Not while the friends are still loading: they may be there yet.
+    const bool gone = row < 0 && m_friends->isLoaded();
+    if (gone)
+        m_viewer.clear();
+    m_viewerCombo->setCurrentIndex(std::max(row, 0));
+    return gone;
 }
 
 void BrowsePage::updateFriendNames()
@@ -310,6 +412,9 @@ void BrowsePage::updateFriendNames()
             i, Ui::statusDot(f->isOnline() ? QColor(0x2e, 0x9d, 0x4e)
                                            : palette().color(QPalette::PlaceholderText)));
     }
+    for (int i = 1; i < m_viewerCombo->count(); ++i)
+        if (const Friend *f = m_friends->findFriend(m_viewerCombo->itemData(i).toString()))
+            m_viewerCombo->setItemText(i, tr("What %1 sees").arg(f->displayName()));
 }
 
 void BrowsePage::onFriendChosen()
@@ -318,6 +423,17 @@ void BrowsePage::onFriendChosen()
     QSettings().setValue(AppSettings::instance()->layoutKey(u"browseFriend"_s), id);
     if (id != m_friendId)
         setFriend(id);
+}
+
+void BrowsePage::onViewerChosen()
+{
+    const QString id = m_viewerCombo->currentData().toString();
+    QSettings().setValue(AppSettings::instance()->layoutKey(u"browseViewer"_s), id);
+    if (id == m_viewer)
+        return;
+    m_viewer = id;
+    if (isOwn())
+        setFriend(OwnId);
 }
 
 void BrowsePage::showFriend(const QString &friendId)
@@ -341,6 +457,11 @@ void BrowsePage::showLocation(const QString &friendId, qint64 shareId, const QSt
 void BrowsePage::setFriend(const QString &friendId)
 {
     m_friendId = friendId;
+    ++m_generation;
+    m_ownFiles = -1;
+    m_ownRefresh->stop();
+    m_viewerLabel->setVisible(isOwn());
+    m_viewerCombo->setVisible(isOwn());
     m_treeModel->clear();
     m_model->removeRows(0, m_model->rowCount());
     m_haveListing = false;
@@ -358,19 +479,55 @@ void BrowsePage::setFriend(const QString &friendId)
     navigate({});
 }
 
+void BrowsePage::fetch(const Place &place, std::function<void(const BrowseListing &)> onResult,
+                       std::function<void(const RpcError &)> onError)
+{
+    if (isOwn())
+        m_lists->browseOwn(m_viewer, place.shareId, place.path, this, std::move(onResult),
+                           std::move(onError));
+    else
+        m_lists->browse(m_friendId, place.shareId, place.path, this, std::move(onResult),
+                        std::move(onError));
+}
+
 void BrowsePage::loadRoots()
 {
-    const QString friendId = m_friendId;
-    m_lists->browse(friendId, 0, {}, this, [this, friendId](const BrowseListing &l) {
-        if (friendId != m_friendId)
+    const int generation = m_generation;
+    fetch({}, [this, generation](const BrowseListing &l) {
+        if (generation != m_generation)
             return;
         fillTreeChildren(m_treeModel->invisibleRootItem(), l.folders);
         selectInTree(m_place);
+        updateOwnTotals(l);
     });
+}
+
+void BrowsePage::updateOwnTotals(const BrowseListing &top)
+{
+    if (!isOwn() || top.shareId != 0)
+        return;
+    m_ownFiles = m_ownBytes = 0;
+    for (const BrowseFolder &f : top.folders) {
+        m_ownFiles += f.files;
+        m_ownBytes += f.bytes;
+    }
+    updateStatus();
 }
 
 void BrowsePage::updateStatus()
 {
+    if (isOwn()) {
+        QStringList parts;
+        const Friend *viewer = m_friends->findFriend(m_viewer);
+        parts << (viewer ? tr("What %1 gets in your file list").arg(viewer->displayName())
+                         : tr("Everything you share, whoever can see it"));
+        if (m_ownFiles >= 0)
+            parts << tr("%1, %2").arg(filesText(m_ownFiles), sizeText(m_ownBytes));
+        if (!m_shares->indexStatus().isIdle())
+            parts << (m_shares->indexStatus().isPaused() ? tr("indexing paused") : tr("indexing…"));
+        m_status->setText(parts.join(u"  ·  "_s));
+        return;
+    }
     const Friend *f = m_friends->findFriend(m_friendId);
     if (!f) {
         m_status->clear();
@@ -411,9 +568,8 @@ void BrowsePage::navigate(const Place &place, const QString &select)
 void BrowsePage::load(const Place &place, const QString &select)
 {
     const int request = ++m_request;
-    const QString friendId = m_friendId;
-    m_lists->browse(
-        friendId, place.shareId, place.path, this,
+    fetch(
+        place,
         [this, request, select](const BrowseListing &l) {
             if (request == m_request)
                 showListing(l, select);
@@ -507,6 +663,8 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         m_view->setFocus();
     }
 
+    updateOwnTotals(l);
+
     // Keep the tree in step with what this listing says.
     QStandardItem *item = l.shareId == 0 ? m_treeModel->invisibleRootItem()
                                          : treeItem({l.shareId, l.path}, true);
@@ -515,6 +673,20 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
 
     if (m_model->rowCount() > 0) {
         m_contentStack->setCurrentWidget(m_view);
+        return;
+    }
+    if (isOwn()) {
+        const Friend *viewer = m_friends->findFriend(m_viewer);
+        if (!m_shares->indexStatus().isIdle() && !m_shares->indexStatus().isPaused())
+            showMessage(tr("Nothing here yet"), tr("Relvia is still indexing your shares."));
+        else if (l.shareId != 0)
+            showMessage(tr("This folder is empty"));
+        else if (viewer)
+            showMessage(tr("Nothing shared"),
+                        tr("You don't share any folders with %1.").arg(viewer->displayName()));
+        else
+            showMessage(tr("Nothing shared"),
+                        tr("You don't share any folders yet. Share one on the My Shares page."));
         return;
     }
     const Friend *f = m_friends->findFriend(m_friendId);
@@ -546,8 +718,12 @@ void BrowsePage::showMessage(const QString &title, const QString &text)
 void BrowsePage::updateBreadcrumb()
 {
     m_up->setEnabled(!m_friendId.isEmpty() && m_place.shareId != 0);
-    const Friend *f = m_friends->findFriend(m_friendId);
-    if (!f) {
+    QString friendName;
+    if (isOwn()) {
+        friendName = tr("My Shares");
+    } else if (const Friend *f = m_friends->findFriend(m_friendId)) {
+        friendName = f->displayName();
+    } else {
         m_breadcrumb->clear();
         return;
     }
@@ -555,7 +731,6 @@ void BrowsePage::updateBreadcrumb()
         return u"<a href=\"share:%1/%2\">%3</a>"_s.arg(share).arg(path.toHtmlEscaped(), text.toHtmlEscaped());
     };
     QStringList crumbs;
-    const QString friendName = f->displayName();
     const bool atTop = m_place.shareId == 0;
     crumbs << (atTop ? u"<b>%1</b>"_s.arg(friendName.toHtmlEscaped()) : link(0, {}, friendName));
     if (!atTop) {
@@ -589,10 +764,34 @@ void BrowsePage::goUp()
     navigate({m_place.shareId, slash < 0 ? QString() : m_place.path.left(slash)}, from);
 }
 
+QString BrowsePage::ownFilePath(const QModelIndex &proxyIndex) const
+{
+    if (!isOwn() || m_listing.shareId == 0)
+        return {};
+    const QModelIndex name = proxyIndex.siblingAtColumn(NameColumn);
+    if (name.data(IsFolderRole).toBool())
+        return {};
+    LocalCopy copy;
+    copy.shareId = m_listing.shareId;
+    copy.path = joinPath(m_listing.path, name.data(NameRole).toString());
+    return m_downloads->sharePath(copy);
+}
+
 void BrowsePage::openIndex(const QModelIndex &proxyIndex)
 {
     const QModelIndex name = proxyIndex.siblingAtColumn(NameColumn);
     if (!name.data(IsFolderRole).toBool()) {
+        if (isOwn()) {
+            FileActions *files = m_downloads->files();
+            const QString path = ownFilePath(proxyIndex);
+            if (path.isEmpty())
+                return;
+            if (files->isMapped(path))
+                files->open(path, this);
+            else
+                Q_EMIT files->message(files->unmappedReason(path));
+            return;
+        }
         const int i = name.data(FileIndexRole).toInt();
         if (i >= 0 && i < m_listing.files.size()) {
             const BrowseFile &f = m_listing.files.at(i);
@@ -608,6 +807,8 @@ void BrowsePage::openIndex(const QModelIndex &proxyIndex)
 
 void BrowsePage::updateFileStates()
 {
+    if (isOwn())
+        return; // our own files: nothing to download
     for (int row = 0; row < m_model->rowCount(); ++row) {
         QStandardItem *name = m_model->item(row, NameColumn);
         if (name->data(IsFolderRole).toBool())
@@ -633,7 +834,7 @@ void BrowsePage::updateFileStates()
 
 void BrowsePage::downloadSelected(bool chooseFolder)
 {
-    if (m_friendId.isEmpty())
+    if (m_friendId.isEmpty() || isOwn())
         return;
     const QModelIndexList rows = m_view->selectionModel()->selectedRows(NameColumn);
     if (rows.isEmpty())
@@ -665,9 +866,14 @@ void BrowsePage::downloadSelected(bool chooseFolder)
 
 void BrowsePage::onListChanged(const QString &friendId)
 {
-    if (m_friendId.isEmpty() || (!friendId.isEmpty() && friendId != m_friendId))
+    if (m_friendId.isEmpty() || isOwn() || (!friendId.isEmpty() && friendId != m_friendId))
         return;
     updateStatus();
+    refresh();
+}
+
+void BrowsePage::refresh()
+{
     // Expanded folders reload when next expanded; the open one reloads now.
     std::function<void(QStandardItem *)> markStale = [&](QStandardItem *item) {
         for (int i = 0; i < item->rowCount(); ++i) {
@@ -801,15 +1007,15 @@ void BrowsePage::onTreeExpanded(const QModelIndex &index)
     if (!item || item->data(LoadedRole).toBool())
         return;
     const Place place = placeOf(item);
-    const QString friendId = m_friendId;
-    m_lists->browse(
-        friendId, place.shareId, place.path, this,
-        [this, friendId, place](const BrowseListing &l) {
-            if (friendId == m_friendId)
+    const int generation = m_generation;
+    fetch(
+        place,
+        [this, generation, place](const BrowseListing &l) {
+            if (generation == m_generation)
                 fillTreeChildren(treeItem(place, false), l.folders);
         },
-        [this, friendId, place](const RpcError &) {
-            if (friendId != m_friendId)
+        [this, generation, place](const RpcError &) {
+            if (generation != m_generation)
                 return;
             if (QStandardItem *it = treeItem(place, false)) {
                 for (int i = it->rowCount() - 1; i >= 0; --i)

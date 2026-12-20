@@ -447,6 +447,11 @@ A classic native desktop layout, nothing web-like.
   Friend (paste-code dialog with live validation and fingerprint display), Copy My Code, Remove,
   Block, Rename (local nickname), per-friend limits. Pending friend requests appear here.
 - **Browse**: friend selector + folder tree + file list (like Explorer). Download file or folder.
+  **(added)** *My Shares* at the top of the friend list browses our own list, with a *Show*
+  list beside it: *All my shares*, or *What <friend> sees* for each friend (§7). It has no
+  download actions; instead a file opens (double-click, *Open*, *Show in Folder*) through the
+  path mappings (§9a), as in Transfers. It follows the index as it changes, and is missing
+  when the daemon lacks `shares.browse`.
 - **My Shares**: shared folders with permissions and status (files, size, hashing progress),
   add/remove, rescan.
 - **Settings dialog** (`QTabWidget`): General (start with OS, minimize to tray), Network (port,

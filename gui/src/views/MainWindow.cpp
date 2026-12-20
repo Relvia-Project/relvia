@@ -197,7 +197,7 @@ void MainWindow::createPages()
     m_friendsPage = new FriendsPage(m_friends, this);
     m_friendsRow = m_nav->count();
     addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
-    m_browsePage = new BrowsePage(m_friends, m_lists, m_downloads, this);
+    m_browsePage = new BrowsePage(m_friends, m_lists, m_shares, m_downloads, this);
     addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
     connect(m_searchPage, &SearchPage::showInBrowse, this,
             [this](const QString &friendId, qint64 shareId, const QString &path, const QString &name) {

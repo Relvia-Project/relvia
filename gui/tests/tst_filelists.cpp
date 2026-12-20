@@ -51,6 +51,22 @@ std::optional<BrowseListing> browse(FileListService &s, const QString &friendId,
     return out;
 }
 
+std::optional<BrowseListing> browseOwn(FileListService &s, const QString &asFriend, qint64 share,
+                                       const QString &path)
+{
+    std::optional<BrowseListing> out;
+    bool done = false;
+    s.browseOwn(
+        asFriend, share, path, nullptr,
+        [&](const BrowseListing &l) {
+            out = l;
+            done = true;
+        },
+        [&](const RpcError &) { done = true; });
+    (void)QTest::qWaitFor([&] { return done; }, 10000);
+    return out;
+}
+
 std::optional<SearchResults> search(FileListService &s, const SearchParams &p)
 {
     std::optional<SearchResults> out;
@@ -234,6 +250,58 @@ private Q_SLOTS:
         QCOMPARE(l->folders.size() + l->files.size(), l->total);
     }
 
+    // Our own shares come from shares.browse, page by page like a
+    // friend's, and only from a daemon that has it.
+    void browseOwnPaged()
+    {
+        for (const bool has : {false, true}) {
+            FakeDaemon d;
+            d.on("daemon.status", [has](const QJsonValue &, bool &) {
+                return QJsonObject{{"version", "9.9.9"}, {"apiVersion", 1}, {"pid", 1}, {"hostname", "nas"},
+                                   {"os", "linux"}, {"arch", "amd64"}, {"startedAt", "2026-12-17T10:00:00Z"},
+                                   {"dataDir", "/config"}, {"pathSeparator", "/"},
+                                   {"features", has ? QJsonArray{"shares.browse"} : QJsonArray{}}};
+            });
+            d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+            QList<QJsonObject> asked;
+            d.on("shares.browse", [&](const QJsonValue &p, bool &) {
+                asked.append(p.toObject());
+                const qint64 offset = p.toObject().value("offset").toInteger();
+                QJsonArray fi;
+                for (qint64 i = offset; i < std::min<qint64>(offset + 2, 3); ++i)
+                    fi.append(QJsonObject{{"name", u"f%1"_s.arg(i)}, {"hash", "ab"}});
+                return QJsonObject{{"friend", p.toObject().value("asFriend")}, {"shareId", 4}, {"path", "x"},
+                                   {"shareName", "Films"}, {"files", fi}, {"folders", QJsonArray{}},
+                                   {"total", 3}};
+            });
+            QVERIFY(d.listen());
+            DaemonClient c;
+            c.setProfile(ConnectionProfile::makeLocal(d.name()));
+            FileListService lists(&c);
+            QVERIFY(!lists.canBrowseOwn()); // not connected
+            c.start();
+            QVERIFY(QTest::qWaitFor([&] { return lists.isConnected(); }, 10000));
+            QCOMPARE(lists.canBrowseOwn(), has);
+            if (!has)
+                continue;
+
+            auto l = browseOwn(lists, u"F1"_s, 4, u"x"_s);
+            QVERIFY(l);
+            QCOMPARE(asked.size(), 2);
+            QCOMPARE(asked[0], (QJsonObject{{"asFriend", "F1"}, {"shareId", 4}, {"path", "x"}}));
+            QCOMPARE(asked[1].value("offset").toInteger(), 2);
+            QCOMPARE(l->files.size(), 3);
+            QCOMPARE(l->friendId, u"F1"_s);
+            QCOMPARE(l->shareName, u"Films"_s);
+            QCOMPARE(d.callCount(u"browse.list"_s), 0);
+
+            // All of them: no asFriend, and the top has no share or path.
+            asked.clear();
+            QVERIFY(browseOwn(lists, {}, 0, {}));
+            QCOMPARE(asked[0], QJsonObject());
+        }
+    }
+
     void endToEnd()
     {
         if (DaemonProcess::executable().isEmpty())
@@ -295,6 +363,28 @@ private Q_SLOTS:
         QCOMPARE(browse(lists, aliceId, top->folders[0].shareId, u"Sci-Fi"_s)->files[0].have.displayPath(),
                  u"Mine/old/alien copy.mkv"_s);
         QVERIFY(!browse(lists, aliceId, top->folders[0].shareId, u"missing"_s));
+
+        // Each sees their own shares: all of them, or as the other gets them.
+        FileListService aliceLists(alice.local.get());
+        QVERIFY(QTest::qWaitFor([&] { return aliceLists.isConnected(); }, 10000));
+        QVERIFY(aliceLists.canBrowseOwn());
+        const QString bobId = bId->toObject().value("id"_L1).toString();
+        const auto own = browseOwn(aliceLists, bobId, 0, {});
+        QVERIFY(own);
+        QCOMPARE(own->folders.size(), 1);
+        QCOMPARE(own->folders[0].name, u"Films"_s);
+        QCOMPARE(own->folders[0].files, 2);
+        const auto ownSci = browseOwn(aliceLists, bobId, own->folders[0].shareId, u"Sci-Fi"_s);
+        QVERIFY(ownSci);
+        QCOMPARE(ownSci->files.size(), 1);
+        QCOMPARE(ownSci->files[0].hash, sci->files[0].hash);
+        const auto bobAll = browseOwn(lists, {}, 0, {});
+        QVERIFY(bobAll);
+        QCOMPARE(bobAll->folders.size(), 1);
+        QCOMPARE(bobAll->folders[0].name, u"Mine"_s);
+        const auto bobAsAlice = browseOwn(lists, aliceId, 0, {});
+        QVERIFY(bobAsAlice);
+        QVERIFY(bobAsAlice->folders.isEmpty());
 
         SearchParams p;
         p.text = u"avngers"_s;
