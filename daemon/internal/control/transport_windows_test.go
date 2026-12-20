@@ -121,42 +121,27 @@ func TestSharedPipeACL(t *testing.T) {
 	}
 }
 
-// TestPipeServerCheckService: a client accepts the service's pipe from the
-// service, and any pipe from itself, but no other pipe from the service.
-func TestPipeServerCheckService(t *testing.T) {
-	service, err := windows.StringToSid(winsvc.ServiceSID(winsvc.Name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestPipeOwnerCheck: the service's pipe is owned by the service (here, our
+// user), which is how clients that can't read its token recognise it; a
+// pipe owned by anyone else is refused. Only the service's own pipe name
+// gets that check.
+func TestPipeOwnerCheck(t *testing.T) {
 	for _, tc := range []struct {
-		endpoint    string
-		wantService bool
+		endpoint string
+		want     bool
 	}{
 		{winsvc.Endpoint, true},
 		{`\\.\PIPE\Relvia`, true},
+		{"relvia", true},
 		{`\\.\pipe\relvia-someone`, false},
 	} {
-		got, err := allowedServers(tc.endpoint)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hasService, hasUs := false, false
-		for _, s := range got {
-			hasService = hasService || s.Equals(service)
-			hasUs = hasUs || s.Equals(u.User.Sid)
-		}
-		if hasService != tc.wantService || !hasUs {
-			t.Errorf("%s: accepts the service %v (want %v), us %v", tc.endpoint, hasService, tc.wantService, hasUs)
+		if got := isServiceEndpoint(tc.endpoint); got != tc.want {
+			t.Errorf("isServiceEndpoint(%s) = %v, want %v", tc.endpoint, got, tc.want)
 		}
 	}
 
-	// The check takes any of several users.
 	endpoint := testEndpoint(t)
-	l, err := ListenLocal(endpoint)
+	l, err := ListenShared(endpoint, "S-1-5-32-545")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,11 +156,19 @@ func TestPipeServerCheckService(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer raw.Close()
-	if err := checkPipeServer(raw, service, u.User.Sid); err != nil {
-		t.Fatalf("our own server, with the service also allowed: %v", err)
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := checkPipeServer(raw, service); !errors.Is(err, errPipeImpostor) {
-		t.Fatalf("only the service allowed: got %v, want errPipeImpostor", err)
+	if err := checkPipeOwner(raw, u.User.Sid); err != nil {
+		t.Fatalf("a shared pipe isn't owned by its server: %v", err)
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPipeOwner(raw, system); !errors.Is(err, errPipeImpostor) {
+		t.Fatalf("owner check for another user: got %v, want errPipeImpostor", err)
 	}
 }
 

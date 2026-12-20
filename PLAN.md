@@ -196,10 +196,13 @@ not run beside it. The code is in `daemon/internal/winsvc`.
   added user must sign out and in again. Removing a user doesn't close connections they
   already have open.
 - **Clients check the server:** on the service pipe, the GUI and CLI accept a server
-  process running as the service SID (`S-1-5-80-…`, derived from the SHA-1 of the
-  upper-case service name, `winsvc.ServiceSID`) or as themselves. Only the service manager
-  can give a process the service SID, so another user who creates `\\.\pipe\relvia` while the
-  service is stopped can't pose as it.
+  process running as themselves, or a pipe owned by the service SID (`S-1-5-80-…`, derived
+  from the SHA-1 of the upper-case service name, `winsvc.ServiceSID`). The service sets
+  itself as the pipe's owner, and a client may read the owner with the access it opened the
+  pipe with. Clients can't check the service's process instead, as they do for their own
+  daemon: Windows doesn't let other users open the service's token. Only an administrator
+  can create an object owned by another account, so another user who creates
+  `\\.\pipe\relvia` while the service is stopped can't pose as it.
 - **Finding it:** with no endpoint or `--home` chosen, the CLI tries the per-user pipe, then
   the service pipe. If the service pipe refuses it, the CLI says that the group doesn't
   include the user, how an administrator adds them, and that they must sign out and in

@@ -31,7 +31,9 @@ func ListenLocal(endpoint string) (net.Listener, error) {
 
 // ListenShared creates the control pipe of the Windows service (PLAN.md
 // §2b). Besides the current user (the service) and SYSTEM, it grants
-// access to the members of the local group with the SID group.
+// access to the members of the local group with the SID group. The
+// current user owns it: clients that can't read the service's token
+// recognise the service by that.
 func ListenShared(endpoint, group string) (net.Listener, error) {
 	if _, err := windows.StringToSid(group); err != nil {
 		return nil, fmt.Errorf("group SID %q: %w", group, err)
@@ -40,7 +42,7 @@ func ListenShared(endpoint, group string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return listenPipe(endpoint, fmt.Sprintf("D:P(D;;GA;;;NU)(A;;GA;;;%s)(A;;GA;;;SY)(A;;GA;;;%s)", sid, group))
+	return listenPipe(endpoint, fmt.Sprintf("O:%sD:P(D;;GA;;;NU)(A;;GA;;;%s)(A;;GA;;;SY)(A;;GA;;;%s)", sid, sid, group))
 }
 
 func listenPipe(endpoint, sddl string) (net.Listener, error) {
@@ -67,8 +69,8 @@ var errPipeImpostor = errors.New("the control pipe is served by another user's p
 
 // DialLocal connects to the control named pipe, and checks that the
 // process serving it runs as the current user or, on the service's pipe,
-// as the service. The server may identify us (not act as us): a shared
-// daemon logs who connects.
+// that the service owns it. The server may identify us (not act as us): a
+// shared daemon logs who connects.
 func DialLocal(ctx context.Context, endpoint string) (net.Conn, error) {
 	endpoint = pipePath(endpoint)
 	conn, err := winio.DialPipeAccessImpLevel(ctx, endpoint, windows.GENERIC_READ|windows.GENERIC_WRITE,
@@ -76,39 +78,62 @@ func DialLocal(ctx context.Context, endpoint string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := allowedServers(endpoint)
-	if err == nil {
-		err = checkPipeServer(conn, want...)
-	}
-	if err != nil {
+	if err := verifyServer(conn, endpoint); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	return conn, nil
 }
 
-// allowedServers returns the users a client accepts as the server of
-// endpoint: itself and, for the service's pipe, the service. Only the
-// service manager can run a process as the service.
-func allowedServers(endpoint string) ([]*windows.SID, error) {
+// verifyServer returns an error unless our own user serves the pipe or, on
+// the service's pipe, the service owns it. Other users can't read the
+// service's token, so the service is recognised by the owner it gives its
+// pipe: only an administrator can create an object owned by another
+// account.
+func verifyServer(conn net.Conn, endpoint string) error {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	want := []*windows.SID{u.User.Sid}
-	if strings.EqualFold(endpoint, winsvc.Endpoint) {
-		sid, err := windows.StringToSid(winsvc.ServiceSID(winsvc.Name))
-		if err != nil {
-			return nil, err
-		}
-		want = append(want, sid)
+	err = checkPipeServer(conn, u.User.Sid)
+	if err == nil || !isServiceEndpoint(endpoint) {
+		return err
 	}
-	return want, nil
+	service, serr := windows.StringToSid(winsvc.ServiceSID(winsvc.Name))
+	if serr != nil {
+		return serr
+	}
+	return checkPipeOwner(conn, service)
+}
+
+func isServiceEndpoint(endpoint string) bool {
+	return strings.EqualFold(pipePath(endpoint), winsvc.Endpoint)
+}
+
+// checkPipeOwner returns an error unless want owns the pipe.
+func checkPipeOwner(conn net.Conn, want *windows.SID) error {
+	f, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return fmt.Errorf("control pipe: no handle to check the owner with")
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_KERNEL_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("control pipe: read its owner: %w", err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return fmt.Errorf("control pipe: read its owner: %w", err)
+	}
+	if owner == nil || !owner.Equals(want) {
+		return fmt.Errorf("%w (the pipe belongs to %v)", errPipeImpostor, owner)
+	}
+	return nil
 }
 
 // checkPipeServer returns an error unless the process at the server end of
-// the pipe runs as one of the users want.
-func checkPipeServer(conn net.Conn, want ...*windows.SID) error {
+// the pipe runs as the user want.
+func checkPipeServer(conn net.Conn, want *windows.SID) error {
 	f, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
 		return fmt.Errorf("control pipe: no handle to check the server with")
@@ -132,12 +157,10 @@ func checkPipeServer(conn net.Conn, want ...*windows.SID) error {
 	if err != nil {
 		return fmt.Errorf("control pipe: the server's user: %w", err)
 	}
-	for _, w := range want {
-		if u.User.Sid.Equals(w) {
-			return nil
-		}
+	if !u.User.Sid.Equals(want) {
+		return fmt.Errorf("%w (process %d runs as %s)", errPipeImpostor, pid, u.User.Sid)
 	}
-	return fmt.Errorf("%w (process %d runs as %s)", errPipeImpostor, pid, u.User.Sid)
+	return nil
 }
 
 var procImpersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
