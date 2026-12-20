@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -20,6 +21,7 @@ import (
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/buildinfo"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/config"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/winsvc"
 )
 
 const usage = `Usage: relvia [global flags] <command> [command flags]
@@ -114,6 +116,10 @@ Commands:
   log [-n N] [-f]               show the daemon's recent log lines (-f: follow)
   log level [debug|info|warn|error]
                                 show or change the daemon's log level
+  service users                 list who may control the Windows service
+  service allow-user|deny-user NAME
+                                let a Windows user control the service, or
+                                stop them (needs administrator rights)
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.
@@ -200,6 +206,8 @@ func run(args []string, out io.Writer) error {
 		return cmdSetup(g, rest, out)
 	case "update":
 		return cmdUpdate(g, rest, out)
+	case "service":
+		return cmdService(rest, out)
 	case "version":
 		fmt.Fprintln(out, "relvia", buildinfo.Version)
 		return nil
@@ -277,6 +285,9 @@ func checkAPI(st api.Status) error {
 // daemon.status, which every version answers).
 func connectUnchecked(g globals) (*control.Client, context.Context, context.CancelFunc, error) {
 	ep := g.endpoint
+	// With nothing chosen, a Windows service stands in for a daemon of
+	// our own.
+	fallback := false
 	if ep == "" {
 		paths, err := config.ResolvePaths(g.home)
 		if err != nil {
@@ -287,13 +298,18 @@ func connectUnchecked(g globals) (*control.Client, context.Context, context.Canc
 			ep = cfg.Control.Endpoint
 		} else {
 			ep = control.DefaultEndpoint(paths)
+			fallback = runtime.GOOS == "windows" && !paths.Overridden
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), g.timeout)
-	c, err := control.Dial(ctx, ep)
+	c, used, err := dialFallback(ctx, ep, fallback)
 	if err != nil {
 		cancel()
-		return nil, nil, nil, fmt.Errorf("cannot reach relviad at %s (is it running?): %w", ep, err)
+		var denied *serviceDeniedError
+		if errors.As(err, &denied) {
+			return nil, nil, nil, err
+		}
+		return nil, nil, nil, fmt.Errorf("cannot reach relviad at %s (is it running?): %w", used, err)
 	}
 	return c, ctx, cancel, nil
 }
@@ -329,6 +345,9 @@ func cmdStatus(g globals, args []string, out io.Writer) error {
 	fmt.Fprintf(tw, "PID:\t%d\n", st.PID)
 	fmt.Fprintf(tw, "Uptime:\t%s\n", formatUptime(st.UptimeSeconds))
 	fmt.Fprintf(tw, "Data dir:\t%s\n", st.DataDir)
+	if st.Service {
+		fmt.Fprintf(tw, "Service:\tyes (shared by the members of %q)\n", winsvc.Group)
+	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}

@@ -63,7 +63,7 @@ func FuzzServeConn(f *testing.F) {
 			return true, nil
 		})
 		conn := &fuzzConn{in: bytes.NewReader(data)}
-		s.serveConn(context.Background(), conn, true)
+		s.serveConn(context.Background(), conn, ServeOptions{Remote: true})
 		if secretRan.Load() {
 			t.Fatal("a method that needs a login ran for a remote client that hadn't logged in")
 		}

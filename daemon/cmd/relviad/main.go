@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/instance"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/logging"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/update"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/winsvc"
 )
 
 // remoteListenEnv forces remote control on, e.g. in a Docker image.
@@ -42,29 +44,57 @@ const downloadDirEnv = "RELVIA_DOWNLOAD_DIR"
 const updateURLEnv = "RELVIA_UPDATE_URL"
 
 func main() {
-	if err := run(); err != nil {
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "service" {
+		err = serviceCommand(os.Args[2:])
+	} else {
+		err = run()
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(2)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "relviad:", err)
 		os.Exit(1)
 	}
 }
 
+// daemonArgs are the command-line settings of a daemon.
+type daemonArgs struct {
+	home, endpoint, logLevel, remoteAddr, peerAddr string
+	quiet                                          bool
+	// service: run as the Windows service (PLAN.md §2b).
+	service bool
+}
+
 func run() error {
 	var (
-		home        = flag.String("home", "", "use this directory for all daemon data (overrides "+config.HomeEnv+")")
-		endpoint    = flag.String("endpoint", "", "local control endpoint (default: platform-specific)")
-		logLevel    = flag.String("log-level", "", "log level: debug, info, warn, error (overrides config)")
-		remoteAddr  = flag.String("remote-listen", "", "enable remote control on this address (e.g. :47531), overriding the saved setting (also "+remoteListenEnv+")")
-		peerAddr    = flag.String("peer-listen", "", "UDP address for friend connections, overriding the config file (also "+peerListenEnv+")")
-		quiet       = flag.Bool("quiet", false, "don't log to stderr")
+		a           daemonArgs
 		showVersion = flag.Bool("version", false, "print version and exit")
 	)
+	flag.StringVar(&a.home, "home", "", "use this directory for all daemon data (overrides "+config.HomeEnv+")")
+	flag.StringVar(&a.endpoint, "endpoint", "", "local control endpoint (default: platform-specific)")
+	flag.StringVar(&a.logLevel, "log-level", "", "log level: debug, info, warn, error (overrides config)")
+	flag.StringVar(&a.remoteAddr, "remote-listen", "", "enable remote control on this address (e.g. :47531), overriding the saved setting (also "+remoteListenEnv+")")
+	flag.StringVar(&a.peerAddr, "peer-listen", "", "UDP address for friend connections, overriding the config file (also "+peerListenEnv+")")
+	flag.BoolVar(&a.quiet, "quiet", false, "don't log to stderr")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: relviad [flags]\n       relviad service install|uninstall|run\n\nFlags:\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("relviad", buildinfo.Version)
 		return nil
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runDaemon(ctx, a)
+}
 
-	paths, err := config.ResolvePaths(*home)
+// runDaemon runs the daemon until ctx is cancelled or a client stops it.
+func runDaemon(ctx context.Context, a daemonArgs) error {
+	paths, err := config.ResolvePaths(a.home)
 	if err != nil {
 		return err
 	}
@@ -88,17 +118,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if *logLevel != "" {
-		cfg.Log.Level = *logLevel
+	if a.logLevel != "" {
+		cfg.Log.Level = a.logLevel
 	}
 	if dir := os.Getenv(downloadDirEnv); dir != "" && cfg.Transfers.DownloadDir == "" {
 		cfg.Transfers.DownloadDir = dir
+	}
+	if a.service && cfg.Transfers.DownloadDir == "" {
+		// Not the service account's own profile: the members of the
+		// service's group can reach this one.
+		cfg.Transfers.DownloadDir = winsvc.DownloadDir(paths.DataDir)
 	}
 	level, err := config.ParseLevel(cfg.Log.Level)
 	if err != nil {
 		return err
 	}
-	lg := logging.Setup(logging.Options{Level: level, LogDir: paths.LogDir, Stderr: !*quiet})
+	lg := logging.Setup(logging.Options{Level: level, LogDir: paths.LogDir, Stderr: !a.quiet})
 	defer lg.Close()
 	log := lg.Logger
 	slog.SetDefault(log)
@@ -106,7 +141,7 @@ func run() error {
 		log.Warn(w[0].(string), w[1:]...)
 	}
 
-	ep := *endpoint
+	ep := a.endpoint
 	if ep == "" {
 		ep = cfg.Control.Endpoint
 	}
@@ -114,13 +149,11 @@ func run() error {
 		ep = control.DefaultEndpoint(paths)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	rl := *remoteAddr
+	rl := a.remoteAddr
 	if rl == "" {
 		rl = os.Getenv(remoteListenEnv)
 	}
-	pl := *peerAddr
+	pl := a.peerAddr
 	if pl == "" {
 		pl = os.Getenv(peerListenEnv)
 	}
@@ -133,8 +166,8 @@ func run() error {
 		}
 	}
 	if err := daemon.Run(ctx, daemon.Options{
-		Paths: paths, Config: cfg, Endpoint: ep, Log: log, LogLevel: lg.Level, LogTail: lg.Tail, LogLevelForced: *logLevel != "",
-		RemoteListen: rl, PeerListen: pl, UpdateURL: updateURL,
+		Paths: paths, Config: cfg, Endpoint: ep, Log: log, LogLevel: lg.Level, LogTail: lg.Tail, LogLevelForced: a.logLevel != "",
+		RemoteListen: rl, PeerListen: pl, UpdateURL: updateURL, Service: a.service,
 	}); err != nil {
 		log.Error("daemon failed", "err", err)
 		return err

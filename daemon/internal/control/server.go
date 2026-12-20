@@ -160,6 +160,10 @@ type ServeOptions struct {
 	// don't authorize in time. Local connections are authorized by the OS
 	// (socket permissions / pipe ACL).
 	Remote bool
+	// Shared marks a local endpoint that several OS users may use (the
+	// Windows service's pipe): each session's user is looked up and
+	// logged.
+	Shared bool
 }
 
 // Serve accepts connections on l until ctx is cancelled or l fails. It
@@ -178,7 +182,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, opts ServeOptions) e
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.serveConn(ctx, conn, opts.Remote)
+			s.serveConn(ctx, conn, opts)
 		}()
 	}
 }
@@ -220,7 +224,8 @@ func (s *Server) Broadcast(method string, params any) {
 	}
 }
 
-func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
+func (s *Server) serveConn(ctx context.Context, conn net.Conn, opts ServeOptions) {
+	remote := opts.Remote
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -294,6 +299,18 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, remote bool) {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
+		}
+		if opts.Shared && !opts.Remote && sess.User == "" {
+			// Windows lets a pipe server identify its client only once
+			// it has read from the pipe.
+			user, err := PeerUser(conn)
+			if err != nil {
+				user = "unknown"
+				log.Warn("can't tell which user opened a control session", "err", err)
+			}
+			sess.User = user
+			log = log.With("user", user)
+			log.Info("control session opened by a local user")
 		}
 		var msg message
 		if err := json.Unmarshal(line, &msg); err != nil {
@@ -389,6 +406,9 @@ type Session struct {
 	ID         uint64
 	Remote     bool   // connected over the network (TLS) rather than locally
 	RemoteAddr string // peer address (meaningful for remote sessions)
+	// User is the OS user of a local session on a shared endpoint
+	// (DOMAIN\name), set once the session has sent its first message.
+	User string
 
 	conn      net.Conn
 	out       chan []byte

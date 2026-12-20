@@ -26,6 +26,10 @@ type Status struct {
 	// (daemon.setupComplete); the GUI then offers its setup wizard.
 	SetupDone     bool   `json:"setupDone"`
 	PathSeparator string `json:"pathSeparator"`
+	// Service is true when the daemon runs as the Windows service, shared
+	// by the members of a local group (PLAN.md §2b). daemon.shutdown is
+	// then refused. Absent from older daemons: false.
+	Service bool `json:"service,omitempty"`
 }
 
 // LogTailParams is the request of log.tail.

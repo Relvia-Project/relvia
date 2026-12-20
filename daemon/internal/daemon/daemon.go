@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,7 @@ import (
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/tlsutil"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/transfer"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/winsvc"
 	"git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
@@ -69,6 +71,13 @@ type Options struct {
 	// Ready, if set, is called once the control endpoint is listening.
 	Ready func()
 
+	// Service means the daemon runs as the Windows service (PLAN.md §2b):
+	// its endpoint is open to the members of winsvc.Group, and
+	// daemon.shutdown is refused, as the service manager stops it.
+	Service bool
+	// serviceGroup, if set, replaces winsvc.Group's SID (tests).
+	serviceGroup string
+
 	// version, if set, replaces buildinfo.Version for the update check
 	// (tests pretend to be a release).
 	version string
@@ -98,6 +107,23 @@ type daemon struct {
 
 // identityKeyFile is the identity key's file name in the data directory.
 const identityKeyFile = "identity-key.pem"
+
+// listenControl opens the local control endpoint: the service's shared
+// pipe, or one only our user can reach.
+func listenControl(opts Options) (net.Listener, error) {
+	if !opts.Service {
+		return control.ListenLocal(opts.Endpoint)
+	}
+	group := opts.serviceGroup
+	if group == "" {
+		var err error
+		if group, err = winsvc.GroupSID(); err != nil {
+			// Never fall back to a wider ACL.
+			return nil, err
+		}
+	}
+	return control.ListenShared(opts.Endpoint, group)
+}
 
 // Run starts the daemon and blocks until ctx is cancelled or a client calls
 // daemon.shutdown.
@@ -333,7 +359,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	rm.Register(srv)
 	onStop(rm.Stop)
 
-	l, err := control.ListenLocal(opts.Endpoint)
+	l, err := listenControl(opts)
 	if err != nil {
 		return false, err
 	}
@@ -374,7 +400,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		opts.Ready()
 	}
 
-	err = srv.Serve(ctx, l, control.ServeOptions{})
+	err = srv.Serve(ctx, l, control.ServeOptions{Shared: opts.Service})
 	if err != nil {
 		return false, fmt.Errorf("control server: %w", err)
 	}
@@ -387,6 +413,10 @@ func (d *daemon) register(srv *control.Server) {
 		return d.status(), nil
 	})
 	srv.Register("daemon.shutdown", func(_ context.Context, s *control.Session, _ json.RawMessage) (any, error) {
+		if d.opts.Service {
+			return nil, &control.Error{Code: control.CodeInvalidRequest,
+				Message: "the daemon runs as a Windows service: stop it in Services or with \"sc stop " + winsvc.Name + "\""}
+		}
 		d.opts.Log.Info("shutdown requested", "session", s.ID)
 		time.AfterFunc(shutdownDelay, d.stop)
 		return true, nil
@@ -423,6 +453,7 @@ func (d *daemon) status() api.Status {
 		LogDir:        d.opts.Paths.LogDir,
 		SetupDone:     d.setupDone.Load(),
 		PathSeparator: string(os.PathSeparator),
+		Service:       d.opts.Service,
 	}
 }
 

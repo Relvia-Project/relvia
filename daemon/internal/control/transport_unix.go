@@ -63,6 +63,17 @@ func checkSocketDir(dir string) error {
 	return nil
 }
 
+// ListenShared is only available on Windows, for the service's pipe.
+func ListenShared(endpoint, group string) (net.Listener, error) {
+	return nil, errors.New("a shared control endpoint is only available on Windows")
+}
+
+// PeerUser is only available on Windows, where a shared daemon logs who
+// connects.
+func PeerUser(conn net.Conn) (string, error) {
+	return "", errors.New("not available on this platform")
+}
+
 // DialLocal connects to the control Unix socket.
 func DialLocal(ctx context.Context, endpoint string) (net.Conn, error) {
 	var d net.Dialer

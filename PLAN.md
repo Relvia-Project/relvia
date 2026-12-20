@@ -94,7 +94,7 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
      user.
    - Linux: `$XDG_RUNTIME_DIR/relvia/daemon.sock`, mode `0600`.
    - Needs no further authentication. Being able to open the socket proves you are that user.
-   - *(planned)* A daemon running as a Windows service listens on `\\.\pipe\relvia` instead,
+   - A daemon running as a Windows service listens on `\\.\pipe\relvia` instead,
      open to the members of a local group (§2b).
 2. **Remote**: for a GUI on another machine, e.g. a desktop controlling a NAS. See §2a. TCP
    with TLS 1.3, off by default, on a configurable port (default 47531).
@@ -150,55 +150,69 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
 - **(later, optional) Fetch to this computer:** stream a completed file from the remote
   daemon to the GUI machine over the control connection, for when no mount is available.
 
-### 2b. Windows service (planned)
+### 2b. Windows service (daemon and CLI built; GUI and installer planned)
 For a PC that should share and download while nobody is signed in, or one used by several
 Windows accounts. One daemon serves the whole machine. It replaces the per-user daemon and does
-not run beside it.
+not run beside it. The code is in `daemon/internal/winsvc`.
 
-- **Installing:** an optional installer component, which needs administrator rights, or
-  `relviad service install|uninstall` from an elevated prompt. The service is named `Relvia`.
-  It runs as its virtual account `NT SERVICE\Relvia`, never LocalSystem, and keeps its data,
-  config and logs in `%ProgramData%\Relvia` (`--home`). Only SYSTEM, Administrators and the
-  service account can access that folder. With the service installed, the installer adds no
-  per-user Run entry for the daemon. The GUI's own *start at sign-in* is unaffected.
+- **Installing:** `relviad service install [--user NAME]` from an elevated prompt (later also
+  an optional installer component), and `relviad service uninstall`. The service is named
+  `Relvia` and runs `relviad service run`. It runs as its virtual account
+  `NT SERVICE\Relvia`, never LocalSystem, starts automatically (delayed), and is restarted
+  by the service manager if it fails. Uninstalling removes the service and the group but
+  keeps the data folder, which holds the identity.
+- **Folders:** config, data and logs are in `%ProgramData%\Relvia` (the daemon's `--home`).
+  Only SYSTEM, Administrators and the service can use what is in it. Members of the group may
+  list the folder itself, to reach `%ProgramData%\Relvia\Downloads`, the download folder
+  until another is chosen, which they may read and change. `relviad service run` refuses to
+  start unless the group and the home folder exist. A home folder it created itself would
+  inherit ProgramData's permissions, which let every user read it. Started from a console
+  instead of by the service manager, it runs in the foreground as the current user, for
+  trying it out.
 - **Why a virtual account:** whoever controls the daemon acts with the service account's file
   access, because shares, the folder picker (`fs.*`) and the download folder all go through
   it. A virtual account starts with almost no access. The administrator grants it the folders
-  it should share or download into; the installer grants Modify on the download folder.
-  Under LocalSystem, any controller could share or browse the whole disk. Mapped drive
-  letters belong to a user's logon session and aren't visible to the service. Network shares
-  are reached by UNC path, as the computer account.
-- **Who may control it:** the members of a local group, `Relvia Users`, which the installer
-  creates. **The installer adds only the installing user**, so after installation nobody
-  else has access. An administrator adds more users with Windows' own tools
+  it should share or download into. Under LocalSystem, any controller could share or browse
+  the whole disk. Mapped drive letters belong to a user's logon session and aren't visible to
+  the service. Network shares are reached by UNC path, as the computer account.
+- **Who may control it:** the members of a local group, `Relvia Users`, which install
+  creates. **Install adds only the installing user** (or `--user`), so after installation
+  nobody else has access. If the group exists already, from an earlier install, its members
+  are kept. An administrator adds more users with Windows' own tools
   (`net localgroup "Relvia Users" <user> /add`, Computer Management) or with
   `relvia service allow-user|deny-user <user>`, a thin wrapper around the same thing.
-  Uninstalling removes the group.
+  `relvia service users` lists them.
 - **The pipe:** `\\.\pipe\relvia`, with the ACL
-  `D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;<service SID>)(A;;GA;;;<Relvia Users SID>)`. Network
+  `D:P(D;;GA;;;NU)(A;;GA;;;<service SID>)(A;;GA;;;SY)(A;;GA;;;<Relvia Users SID>)`. Network
   logons stay denied. Administrators aren't granted access. Under UAC, a non-elevated
   administrator's Administrators SID is deny-only, so granting it wouldn't help; an
   administrator who wants access adds themselves to the group. The daemon creates the pipe
-  as its first instance, so listening fails if another program already holds the name.
+  as its first instance, so listening fails if another program already holds the name. If
+  the group is missing, the daemon doesn't start rather than fall back to a wider ACL.
 - **Why a group, not a user list in Relvia's config:** membership lives in one place and is
   managed and revoked with standard tools. The daemon never has to rebuild the pipe's
   security descriptor (go-winio sets it when the listener is created). And no config file
   grants access when edited. The cost: Windows reads group membership at sign-in, so a newly
-  added user must sign out and in again. The GUI's "access denied" message says so.
-- **Clients check the server:** for the per-user pipe, the GUI and CLI accept only a server
-  process running as the current user. For the service pipe they require the service SID
-  instead: `S-1-5-80-…`, derived from the SHA-1 of the upper-case service name, which only the
-  service manager can give a process. So a user who creates `\\.\pipe\relvia` while the
+  added user must sign out and in again. Removing a user doesn't close connections they
+  already have open.
+- **Clients check the server:** on the service pipe, the GUI and CLI accept a server
+  process running as the service SID (`S-1-5-80-…`, derived from the SHA-1 of the
+  upper-case service name, `winsvc.ServiceSID`) or as themselves. Only the service manager
+  can give a process the service SID, so another user who creates `\\.\pipe\relvia` while the
   service is stopped can't pose as it.
-- **Finding it:** the GUI's *This computer* profile tries the per-user pipe first, then the
-  service pipe. `daemon.status` gains `service` (an additive field, false when absent). When
-  it is true, the GUI hides *stop the local daemon on quit*, and `daemon.shutdown` is
-  refused, because the service manager starts and stops the service.
+- **Finding it:** with no endpoint or `--home` chosen, the CLI tries the per-user pipe, then
+  the service pipe. If the service pipe refuses it, the CLI says that the group doesn't
+  include the user, how an administrator adds them, and that they must sign out and in
+  again. The GUI's *This computer* profile will do the same. `daemon.status` reports
+  `service` (an additive field, false when absent), and `daemon.shutdown` is then refused,
+  because the service manager starts and stops the service. The GUI will hide *stop the local
+  daemon on quit* for it.
 - **Shared trust:** every member controls the same daemon with the same rights. Members see
   and cancel each other's downloads, change shares, pair and revoke remote controllers, and
-  can export the identity. The daemon logs the Windows user of each local session (found with
-  `GetNamedPipeClientProcessId` and that process's token). Restricting some methods to
-  administrators can be built on this later.
+  can export the identity. The daemon logs the Windows user of each local session once it has
+  sent its first message. Clients connect at the identification impersonation level, and the
+  daemon reads the user from the client's token with `ImpersonateNamedPipeClient`. Restricting
+  some methods to administrators can be built on this later.
 
 ---
 
@@ -604,8 +618,9 @@ available.
 ## 10. Daemon API (JSON-RPC sketch)
 
 ```
-daemon.status (incl. version, apiVersion, features, OS, path separator, profile name)
-daemon.shutdown / daemon.subscribe(topics)
+daemon.status (incl. version, apiVersion, features, OS, path separator, profile name,
+        service: runs as the Windows service, §2b; absent = false)
+daemon.shutdown (refused by the Windows service) / daemon.subscribe(topics)
 remote.status / remote.configure(enabled, listen) / remote.createPairingCode
 controllers.list / controllers.revoke(id) / controllers.rename(id)
 pair.prove / auth.login          (the only methods allowed before a remote session logs in)
@@ -653,7 +668,7 @@ list names, types and sizes only. They never return file contents.
   and those folders can't be shared themselves. Subfolders stay shareable (the system service
   keeps its downloads in `/var/lib/relvia/downloads`). Key and database file names are also
   in the default ignore list.
-- Local IPC is restricted to the current OS user (socket permissions / pipe ACL). *(Planned)*
+- Local IPC is restricted to the current OS user (socket permissions / pipe ACL).
   A Windows service's pipe is restricted to the local group `Relvia Users`, which initially
   holds only the installing user. Clients accept that pipe only from a process with the
   service's SID, and the service runs as a virtual account with no file access beyond what
@@ -692,7 +707,7 @@ list names, types and sizes only. They never return file contents.
 | Autostart | Startup registry key / optional Windows service | systemd `--user` unit, or a system unit for servers/NAS |
 | GUI profiles & path mappings | `QSettings` (registry, `HKCU\Software\Relvia`) | `QSettings` (`~/.config/Relvia/relvia-gui.conf`) |
 
-*(Planned)* A Windows service (§2b) keeps its config, data and logs in `%ProgramData%\Relvia`
+A Windows service (§2b) keeps its config, data and logs in `%ProgramData%\Relvia`
 and listens on `\\.\pipe\relvia`.
 
 **Headless/NAS:** all daemon locations can be overridden with `--home` or `RELVIA_HOME`. The
@@ -1309,7 +1324,7 @@ Notes:
   following the guide.
 - **Status: mostly done (2026-12-18).** Left: the test pass on spinning disks and network
   drives, the exit test with real people, Flatpak, the optional "Fetch to this computer", and
-  the Windows service (§2b).
+  the Windows service's GUI and installer parts (§2b).
   - Transfers: `downloads.setSequential` / *Download in Order* picks a download's chunks in
     order. Alternate speed limits (`altUploadLimit` / `altDownloadLimit`) apply on a weekly
     schedule (`schedule {enabled, from, to, days}`; a window may cross midnight), checked
