@@ -8,3 +8,16 @@ foreach(name endpoint jsonrpc daemonclient pairing friends shares pathmapping fi
     # output to the debugger instead of stdout/stderr.
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 endforeach()
+
+# Widgets: built from the view sources it needs, since the views are part of
+# the executable rather than a library.
+qt_add_executable(tst_setupwizard
+    tst_setupwizard.cpp
+    ../src/views/SetupWizard.cpp
+    ../src/views/FileActions.cpp
+    ../src/views/RemoteFolderDialog.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_setupwizard PRIVATE ../src)
+target_link_libraries(tst_setupwizard PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME setupwizard COMMAND tst_setupwizard)
+set_tests_properties(setupwizard PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")

@@ -402,6 +402,13 @@ SetupWizard::SetupWizard(DaemonClient *client, FriendsService *friends, SharesSe
 {
     setWindowTitle(client->profile().isLocal() ? tr("Set Up Relvia")
                                                : tr("Set Up Relvia — %1").arg(client->profile().name));
+#ifdef Q_OS_WIN
+    // Qt 6.8 switches to AeroStyle on show, which paints its own title into a
+    // DWM-extended frame: light in dark mode, below the real title bar, and
+    // jumping about while the window is dragged. Elsewhere the platform's
+    // style stays.
+    setWizardStyle(QWizard::ModernStyle);
+#endif
     setOption(QWizard::NoBackButtonOnStartPage);
     setOption(QWizard::NoCancelButtonOnLastPage);
     setButtonText(QWizard::CancelButton, tr("Skip Setup"));
