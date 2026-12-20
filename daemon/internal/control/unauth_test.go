@@ -135,7 +135,8 @@ func TestUnauthenticatedTotal(t *testing.T) {
 // is closed and its slot freed; one that does is kept.
 func TestUnauthenticatedTimeout(t *testing.T) {
 	const timeout = 100 * time.Millisecond
-	addr := startRemoteServer(t, func(s *Server) { s.unauthMaxPerIP, s.unauthTimeout = 1, timeout })
+	var srv *Server
+	addr := startRemoteServer(t, func(s *Server) { srv, s.unauthMaxPerIP, s.unauthTimeout = s, 1, timeout })
 	idle := dialRaw(t, addr)
 	if idle.call("echo", "1") == "" {
 		t.Fatal("a new session was closed")
@@ -150,8 +151,22 @@ func TestUnauthenticatedTimeout(t *testing.T) {
 		t.Fatal("the unauthenticated session wasn't closed")
 	}
 
-	// Its slot is free again; a session that authorizes outlives the
-	// timeout.
+	// Its slot is free again once the session has wound down, which comes
+	// after the close we just saw (a slow login it started still counts);
+	// a session that authorizes outlives the timeout.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		srv.unauthMu.Lock()
+		n := srv.unauthTotal
+		srv.unauthMu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d unauthenticated sessions still counted", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	authed := dialRaw(t, addr)
 	if r := authed.call("auth", "null"); !strings.Contains(r, `"result":true`) {
 		t.Fatalf("auth: %q", r)
