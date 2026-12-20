@@ -18,11 +18,16 @@ GitHub mirror of the Forgejo repository. Tag a commit on `main` in Forgejo with 
 tag, and push the tag; the mirror passes it on:
 
 ```sh
-git tag -a v1.2.3 -m "Relvia 1.2.3
-
-What changed, for the release notes."
-git push origin v1.2.3
+./deploy.sh 1.2.3        # deploy.bat 1.2.3 on Windows
+git push origin v1.2.3   # or ./deploy.sh --push 1.2.3 in one go
 ```
+
+`deploy.sh` checks that `main` is clean and matches `origin/main`, then tags it with the
+message `Relvia 1.2.3` and the hash and subject of every commit since the previous release
+(the previous stable tag for a stable release, the previous tag of any kind for a
+prerelease). `--dry-run` only prints the message, `--edit` opens it in Git's editor first to
+add a summary, `--security` adds `[security]` (below), and `--since TAG` lists the commits
+since another tag. `./deploy.sh --help` lists every option.
 
 The workflow runs CI, builds everything in the table above, pushes the Docker image to
 `ghcr.io/<owner>/relvia` (`1.2.3` and `latest`), publishes the GitHub release with the tag

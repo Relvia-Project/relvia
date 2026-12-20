@@ -18,6 +18,7 @@ protocols, security model and the phase-by-phase record. This file says how to w
 | `gui/src/models/`, `gui/src/views/` | Item models; windows, pages and dialogs. |
 | `gui/tests/` | Qt Test suites. `FakeDaemon.h` scripts daemon replies; `DaemonProcess.h` runs a real `relviad`. |
 | `packaging/`, `scripts/release/` | Installers, AppImage, .deb, Docker image, systemd units. |
+| `deploy.sh`, `deploy.bat` | Tag a release (packaging/README.md, "Releasing"). |
 | `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed. |
 | `docs/` | User documentation (headless/NAS setup). |
 | `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. |
