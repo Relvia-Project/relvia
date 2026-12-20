@@ -143,7 +143,8 @@ func (n *node) state(of *node) FriendStatus {
 // different connection, and whatever is opened on the one that loses the
 // duplicate race is closed with it. Settled means both sessions are the
 // same live connection, neither side is still dialing, and that holds for
-// a few polls (a dial loop may be about to start).
+// a few polls (a dial loop may be about to start). Relayed connections
+// all show the relay's address, so the dialer tells them apart.
 func connected(t *testing.T, a, b *node) {
 	t.Helper()
 	settled := func() bool {
@@ -151,6 +152,7 @@ func connected(t *testing.T, a, b *node) {
 		sb, dialingB := b.session(a)
 		return sa != nil && sb != nil && !dialingA && !dialingB &&
 			sa.conn.Context().Err() == nil && sb.conn.Context().Err() == nil &&
+			sa.dialer() == sb.dialer() &&
 			sa.conn.LocalAddr().String() == sb.conn.RemoteAddr().String() &&
 			sa.conn.RemoteAddr().String() == sb.conn.LocalAddr().String()
 	}

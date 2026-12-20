@@ -250,6 +250,7 @@ func echo(t *testing.T, from, to *node, n int) {
 func TestRelay(t *testing.T) {
 	a, b, c, _ := relayTrio(t, true, 0)
 	waitFor(t, "relayed", 30*time.Second, func() bool { return online(a, c) })
+	connected(t, a, c) // both tried the relay: let the duplicate settle
 	for _, s := range []FriendStatus{a.state(c), c.state(a)} {
 		if s.Via != "relayed" || s.RelayedBy != b.id.ID {
 			t.Fatalf("via %q by %v", s.Via, s.RelayedBy)
@@ -338,6 +339,7 @@ func TestRelayUpgrade(t *testing.T) {
 		sa, sc := a.state(c), c.state(a)
 		return sa.State == Online && sc.State == Online && sa.Via != "relayed" && sc.Via != "relayed"
 	})
+	connected(t, a, c) // both may have dialed directly
 	echo(t, a, c, 64<<10)
 }
 
@@ -398,6 +400,7 @@ func TestRelayLimit(t *testing.T) {
 	const limit = 128 << 10
 	a, b, c, _ := relayTrio(t, true, limit)
 	waitFor(t, "relayed", 30*time.Second, func() bool { return online(a, c) })
+	connected(t, a, c) // both tried the relay: let the duplicate settle
 	start := time.Now()
 	echo(t, a, c, 192<<10) // 384 KiB through Bob, both ways together
 	// Less the burst, at least about 2.5 s at the cap.
