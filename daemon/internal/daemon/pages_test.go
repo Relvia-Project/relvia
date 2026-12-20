@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -80,8 +81,14 @@ func TestBigLists(t *testing.T) {
 		}
 	}
 
-	res := call[api.DownloadAddFolderResult](t, bob, "downloads.addFolder", api.DownloadAddFolderParams{
-		Friend: aID.ID, ShareID: sid})
+	// Queueing this many takes over call's 10 s under -race on CI runners
+	// (4 s on a fast desktop; well under a second without -race).
+	var res api.DownloadAddFolderResult
+	ctx, cancel := context.WithTimeout(context.Background(), slow)
+	defer cancel()
+	if err := bob.Call(ctx, "downloads.addFolder", api.DownloadAddFolderParams{Friend: aID.ID, ShareID: sid}, &res); err != nil {
+		t.Fatalf("downloads.addFolder: %v", err)
+	}
 	queued := n + 1 // with sub/x.txt
 	if res.Files != queued {
 		t.Fatalf("queued %d files", res.Files)
