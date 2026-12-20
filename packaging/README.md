@@ -23,9 +23,9 @@ git push origin v1.2.3   # or ./deploy.sh --push 1.2.3 in one go
 ```
 
 `deploy.sh` checks that `main` is clean and matches `origin/main`, then tags it with the
-message `Relvia 1.2.3` and the hash and subject of every commit since the previous release
+message `Relvia 1.2.3`, the hash and subject of every commit since the previous release
 (the previous stable tag for a stable release, the previous tag of any kind for a
-prerelease). `--dry-run` only prints the message, `--edit` opens it in Git's editor first to
+prerelease) grouped by the area in the subject, and a link to the full changelog on GitHub. `--dry-run` only prints the message, `--edit` opens it in Git's editor first to
 add a summary, `--security` adds `[security]` (below), and `--since TAG` lists the commits
 since another tag. `./deploy.sh --help` lists every option.
 

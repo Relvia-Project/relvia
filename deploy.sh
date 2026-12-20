@@ -7,12 +7,16 @@
 # release notes. See packaging/README.md. On Windows, run deploy.bat.
 set -eu
 
+# Where releases are published (the GitHub mirror), for the changelog link.
+github=https://github.com/Relvia-Project/relvia
+
 usage() {
     cat <<'EOF'
 Usage: deploy.sh [options] VERSION
 
-Creates the annotated tag vVERSION on main, listing the commits since the
-previous release in its message.
+Creates the annotated tag vVERSION on main. Its message lists the commits
+since the previous release, grouped by the area in their subject, and links
+to the full changelog on GitHub.
 
   VERSION          1.2.3, or 1.2.3-rc1 for a prerelease (a leading v is fine)
 
@@ -106,14 +110,53 @@ fi
 
 if [ -n "$since" ]; then
     range=$since..HEAD
-    heading="Changes since $since:"
+    heading="## Changes since $since"
+    changelog=$github/compare/$since...$tag
 else
     range=HEAD
-    heading="Changes:"
+    heading="## Changes"
+    changelog=$github/commits/$tag
 fi
-changes=$(git log --reverse --no-merges --format='- %h %s' "$range")
+changes=$(git log --reverse --no-merges --format='%h %s' "$range")
 [ -n "$changes" ] || die "no commits since $since"
 count=$(printf '%s\n' "$changes" | wc -l | tr -d ' ')
+
+# Groups the commits by the area in their subject ("daemon: …"), the
+# largest group first; commits without one go last, under Other. Each
+# group keeps the commits in the order they were made.
+group_changes() {
+    awk '
+    {
+        hash = $1
+        subject = substr($0, length(hash) + 2)
+        area = "Other"
+        if (match(subject, /^[a-z0-9][a-z0-9 ,.\/_-]*: /)) {
+            area = substr(subject, 1, RLENGTH - 2)
+            subject = substr(subject, RLENGTH + 1)
+        }
+        if (!(area in n)) order[++areas] = area
+        n[area]++
+        lines[area] = lines[area] "- " hash " " subject "\n"
+    }
+    END {
+        # Insertion sort: more commits first, then first seen; Other last.
+        for (i = 2; i <= areas; i++) {
+            a = order[i]
+            for (j = i - 1; j >= 1 && before(a, order[j]); j--) order[j + 1] = order[j]
+            order[j + 1] = a
+        }
+        for (i = 1; i <= areas; i++) {
+            if (i > 1) print ""
+            print "### " order[i]
+            print ""
+            printf "%s", lines[order[i]]
+        }
+    }
+    function before(a, b) {
+        if (a == "Other" || b == "Other") return b == "Other" && a != "Other"
+        return n[a] > n[b]
+    }'
+}
 
 message=$(mktemp)
 trap 'rm -f "$message"' EXIT
@@ -126,7 +169,9 @@ trap 'rm -f "$message"' EXIT
     fi
     echo "$heading"
     echo
-    printf '%s\n' "$changes"
+    printf '%s\n' "$changes" | group_changes
+    echo
+    echo "**Full changelog**: $changelog"
 } >"$message"
 
 if [ "$dry_run" = true ]; then
@@ -134,11 +179,14 @@ if [ "$dry_run" = true ]; then
     exit 0
 fi
 
+# The message has Markdown headings, which Git's default cleanup would
+# take for comments and drop, so it is edited here and kept as written.
 if [ "$edit" = true ]; then
-    git tag --annotate --edit --file "$message" "$tag"
-else
-    git tag --annotate --file "$message" "$tag"
+    editor=$(git var GIT_EDITOR)
+    eval "$editor \"\$message\""
+    grep -q '[^[:space:]]' "$message" || die "the message is empty: no tag created"
 fi
+git tag --annotate --cleanup=whitespace --file "$message" "$tag"
 if [ "$count" = 1 ]; then commits="1 commit"; else commits="$count commits"; fi
 echo "Created $tag on $(git rev-parse --short HEAD) ($commits):"
 echo
