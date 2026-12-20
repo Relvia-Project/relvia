@@ -21,7 +21,9 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QSplitter>
@@ -41,7 +43,9 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-// Draws the Progress column as a progress bar with the percentage.
+// Draws the Progress column as a bar with the percentage on it. Painted
+// here rather than by the style: some styles (Windows 11) draw progress
+// bars as a thin line with the text beside it, which a cell clips.
 class ProgressDelegate : public QStyledItemDelegate
 {
 public:
@@ -57,19 +61,44 @@ public:
         QStyle *style = w ? w->style() : QApplication::style();
         style->drawControl(QStyle::CE_ItemViewItem, &item, painter, w); // selection background
 
-        QStyleOptionProgressBar bar;
-        bar.rect = option.rect.adjusted(2, 3, -2, -3);
-        bar.state = option.state | QStyle::State_Horizontal;
-        bar.direction = option.direction;
-        bar.fontMetrics = option.fontMetrics;
-        bar.palette = option.palette;
-        bar.minimum = 0;
-        bar.maximum = 1000;
-        bar.progress = int(index.data(DownloadsModel::ProgressRole).toDouble() * 1000);
-        bar.text = index.data(Qt::DisplayRole).toString();
-        bar.textVisible = true;
-        bar.textAlignment = Qt::AlignCenter;
-        style->drawControl(QStyle::CE_ProgressBar, &bar, painter, w);
+        const double progress = std::clamp(index.data(DownloadsModel::ProgressRole).toDouble(), 0.0, 1.0);
+        const QString text = index.data(Qt::DisplayRole).toString();
+        const QPalette &pal = option.palette;
+        const QRectF bar = QRectF(option.rect).adjusted(3, 4, -3, -4);
+        const qreal radius = std::min<qreal>(4, bar.height() / 2);
+        QRectF done = bar;
+        done.setWidth(bar.width() * progress);
+        if (option.direction == Qt::RightToLeft)
+            done.moveRight(bar.right());
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        // A bar of its own (base colour, thin border) so it reads the same
+        // on any row, selected or not.
+        QColor border = pal.color(QPalette::Text);
+        border.setAlphaF(0.25);
+        painter->setPen(QPen(border, 1));
+        painter->setBrush(pal.color(QPalette::Base));
+        painter->drawRoundedRect(bar.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+        QPainterPath track;
+        track.addRoundedRect(bar, radius, radius);
+        QPainterPath filled;
+        filled.addRect(done);
+        filled = filled.intersected(track);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(pal.color(QPalette::Highlight));
+        painter->drawPath(filled);
+
+        // The text: the highlight's text colour over the filled part, the
+        // usual one over the rest.
+        painter->setFont(option.font);
+        painter->setClipPath(track.subtracted(filled));
+        painter->setPen(pal.color(QPalette::Text));
+        painter->drawText(bar, Qt::AlignCenter, text);
+        painter->setClipPath(filled);
+        painter->setPen(pal.color(QPalette::HighlightedText));
+        painter->drawText(bar, Qt::AlignCenter, text);
+        painter->restore();
     }
 };
 
@@ -113,9 +142,18 @@ QTreeView *makeView(QTreeView *view, const QString &name)
     return view;
 }
 
+// What a list shows while it's empty: the text in a frame like the list's,
+// so the area keeps its edges. A scroll area gets the frame the style
+// gives item views.
 QWidget *emptyPage(const QString &text, QWidget *parent)
 {
-    auto *page = new QWidget(parent);
+    auto *frame = new QScrollArea(parent);
+    frame->setWidgetResizable(true);
+    frame->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *page = new QWidget(frame);
+    page->setBackgroundRole(QPalette::Base);
+    page->setAutoFillBackground(true);
+    frame->setWidget(page);
     auto *layout = new QVBoxLayout(page);
     auto *label = new QLabel(text, page);
     label->setWordWrap(true);
@@ -124,7 +162,7 @@ QWidget *emptyPage(const QString &text, QWidget *parent)
     layout->addStretch();
     layout->addWidget(label);
     layout->addStretch();
-    return page;
+    return frame;
 }
 
 } // namespace
@@ -155,13 +193,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     , m_cancel(new QPushButton(tr("&Cancel…"), this))
     , m_clear(new QPushButton(tr("C&lear Finished"), this))
 {
-    auto *heading = new QLabel(tr("Transfers"), this);
-    Ui::makeHeading(heading);
     Ui::makeSecondary(m_summary);
-    auto *top = new QHBoxLayout;
-    top->addWidget(heading);
-    top->addStretch();
-    top->addWidget(m_summary);
 
     // --- Downloads ----------------------------------------------------------
     m_downloadsModel->setFileIconProvider(&Ui::fileIcon);
@@ -225,6 +257,9 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_tabs->addTab(m_downloadsSplit, tr("Downloads"));
     m_tabs->addTab(m_uploadsStack, tr("Uploads"));
     m_tabs->setDocumentMode(true);
+    // The counts, beside the Downloads and Uploads tabs.
+    m_summary->setContentsMargins(0, 0, 4, 0);
+    m_tabs->setCornerWidget(m_summary, Qt::TopRightCorner);
 
     // --- Buttons ------------------------------------------------------------
     m_move->setText(tr("&Move"));
@@ -265,7 +300,6 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     buttons->addWidget(m_clear);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addLayout(top);
     layout->addWidget(m_tabs, 1);
     layout->addLayout(buttons);
 

@@ -419,19 +419,20 @@ case-insensitive collisions. The original name is kept in metadata.
 
 ## 9. GUI design
 
-A classic native desktop layout, nothing web-like.
+A classic native desktop layout, nothing web-like. **(changed)** The pages are tabs along the
+top rather than a sidebar, and there is no toolbar: *Add Friend* and *My Friend Code* are
+buttons on the Friends page (and in the Friends menu).
 
 ```
 ┌ Relvia ───────────────────────────────────────────────────────────────┐
-│ File  Edit  View  Transfers  Friends  Help                            │
-│ [toolbar: Add Friend | Search box ........................ | ⚙]       │
-├──────────────┬────────────────────────────────────────────────────────┤
-│ ▸ Search     │  (active page)                                         │
-│ ▸ Transfers  │                                                        │
-│ ▸ Friends    │                                                        │
-│ ▸ Browse     │                                                        │
-│ ▸ My Shares  │                                                        │
-├──────────────┴────────────────────────────────────────────────────────┤
+│ File  View  Friends  Help                                             │
+│ [Search] [Transfers] [Friends] [Browse] [My Shares]                   │
+├───────────────────────────────────────────────────────────────────────┤
+│  (active page)                                                        │
+│                                                                       │
+│                                                                       │
+│                                                                       │
+├───────────────────────────────────────────────────────────────────────┤
 │ ● 3/4 friends online   ↓ 12.4 MB/s   ↑ 1.1 MB/s   Hashing 41%         │
 └───────────────────────────────────────────────────────────────────────┘
 ```

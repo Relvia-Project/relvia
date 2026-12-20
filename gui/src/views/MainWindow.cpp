@@ -34,19 +34,19 @@
 #include <QCloseEvent>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QStatusBar>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPushButton>
 #include <QTimer>
-#include <QToolBar>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -76,9 +76,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     , m_downloads(new DownloadActions(m_transfers, m_shares, m_files, this))
     , m_root(new QStackedWidget(this))
     , m_disconnected(new DisconnectedPage(client, profiles, this))
-    , m_mainArea(new QSplitter(Qt::Horizontal, this))
-    , m_nav(new QListWidget(this))
-    , m_pages(new QStackedWidget(this))
+    , m_tabs(new QTabWidget(this))
     , m_connIcon(new QLabel(this))
     , m_connText(new QLabel(this))
     , m_friendsIcon(new QLabel(this))
@@ -93,24 +91,12 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
     // ends it.
     QApplication::setQuitOnLastWindowClosed(false);
 
-    m_nav->setIconSize(QSize(20, 20));
-    m_nav->setUniformItemSizes(true);
-    m_nav->setSpacing(1);
-    m_nav->setMinimumWidth(150);
-    m_nav->setMaximumWidth(260);
-    m_nav->setFrameShape(QFrame::NoFrame);
-    m_nav->setAutoFillBackground(true);
-    m_nav->setBackgroundRole(QPalette::Base);
-    connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
-
-    m_mainArea->addWidget(m_nav);
-    m_mainArea->addWidget(m_pages);
-    m_mainArea->setStretchFactor(1, 1);
-    m_mainArea->setCollapsible(0, false);
-    m_mainArea->setCollapsible(1, false);
+    m_tabs->setDocumentMode(true);
+    m_tabs->setUsesScrollButtons(true);
+    m_tabs->setIconSize(QSize(16, 16));
 
     m_root->addWidget(m_disconnected);
-    m_root->addWidget(m_mainArea);
+    m_root->addWidget(m_tabs);
     // The update bar above everything, when there's an update to tell of.
     auto *central = new QWidget(this);
     auto *centralLayout = new QVBoxLayout(central);
@@ -192,10 +178,13 @@ void MainWindow::createPages()
     m_searchPage = new SearchPage(m_friends, m_lists, m_downloads, this);
     addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
     m_transfersPage = new TransfersPage(m_client, m_transfers, m_friends, m_shares, m_files, this);
-    m_transfersRow = m_nav->count();
-    addPage(themeIcon(QIcon::ThemeIcon::GoDown), tr("Transfers"), m_transfersPage);
+    m_transfersRow = m_tabs->count();
+    // Arrows up and down (Fluent "Sort"): downloads and uploads.
+    addPage(Ui::symbolIcon(0xE8CB, QIcon::fromTheme(u"network-transmit-receive"_s,
+                                                    themeIcon(QIcon::ThemeIcon::GoDown))),
+            tr("Transfers"), m_transfersPage);
     m_friendsPage = new FriendsPage(m_friends, this);
-    m_friendsRow = m_nav->count();
+    m_friendsRow = m_tabs->count();
     addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
     m_browsePage = new BrowsePage(m_friends, m_lists, m_shares, m_downloads, this);
     addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
@@ -211,15 +200,25 @@ void MainWindow::createPages()
     m_sharesPage = new SharesPage(m_client, m_shares, m_friends, this);
     connect(m_sharesPage, &SharesPage::pathMappingRequested, this,
             [this](const QString &path) { editPathMappings({}, path); });
-    addPage(themeIcon(QIcon::ThemeIcon::DriveHarddisk), tr("My Shares"), m_sharesPage);
-    m_nav->setCurrentRow(0);
+    // A folder with an arrow out of it (Fluent "MoveToFolder"): folders you give out.
+    addPage(Ui::symbolIcon(0xE8DE, QIcon::fromTheme(u"folder-publicshare"_s,
+                                                    themeIcon(QIcon::ThemeIcon::DriveHarddisk))),
+            tr("My Shares"), m_sharesPage);
+    m_tabs->setCurrentIndex(0);
+    // Room between the tabs and a page's content: half the tabs' height.
+    const int gap = m_tabs->tabBar()->sizeHint().height() / 2;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (QLayout *l = m_tabs->widget(i)->layout()) {
+            QMargins m = l->contentsMargins();
+            m.setTop(gap);
+            l->setContentsMargins(m);
+        }
+    }
 }
 
 void MainWindow::addPage(const QIcon &icon, const QString &name, QWidget *page)
 {
-    auto *item = new QListWidgetItem(icon, name, m_nav);
-    item->setSizeHint(QSize(0, 34));
-    m_pages->addWidget(page);
+    m_tabs->addTab(page, icon, name);
 }
 
 void MainWindow::createMenus()
@@ -250,16 +249,15 @@ void MainWindow::createMenus()
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
     auto *group = new QActionGroup(this);
-    for (int i = 0; i < m_nav->count(); ++i) {
-        QListWidgetItem *item = m_nav->item(i);
-        QAction *a = view->addAction(item->icon(), item->text());
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        QAction *a = view->addAction(m_tabs->tabIcon(i), m_tabs->tabText(i));
         a->setCheckable(true);
         a->setShortcut(QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)));
         group->addAction(a);
-        connect(a, &QAction::triggered, this, [this, i] { m_nav->setCurrentRow(i); });
+        connect(a, &QAction::triggered, this, [this, i] { m_tabs->setCurrentIndex(i); });
         m_pageActions.append(a);
     }
-    connect(m_nav, &QListWidget::currentRowChanged, this, [this](int row) {
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int row) {
         if (row >= 0 && row < m_pageActions.size())
             m_pageActions[row]->setChecked(true);
     });
@@ -292,13 +290,6 @@ void MainWindow::createMenus()
     view->insertSeparator(view->actions().value(1));
     addAction(find); // works while the menu bar is hidden too
     m_connectedActions << find;
-
-    QToolBar *toolbar = addToolBar(tr("Main Toolbar"));
-    toolbar->setObjectName("mainToolbar");
-    toolbar->setMovable(false);
-    toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    toolbar->addAction(addFriend);
-    toolbar->addAction(myCode);
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
     QAction *about = help->addAction(tr("&About Relvia"), this, &MainWindow::showAbout);
@@ -361,10 +352,10 @@ void MainWindow::updateTransfersSummary()
     m_transferText->setText(parts.join(u"  "_s));
     m_transferText->setVisible(!parts.isEmpty());
 
-    // Unfinished downloads on the navigation item.
+    // Unfinished downloads on the tab.
     const int running = m_transfers->runningCount();
-    if (QListWidgetItem *item = m_nav->item(m_transfersRow))
-        item->setText(running > 0 ? tr("Transfers (%1)").arg(running) : tr("Transfers"));
+    if (m_transfersRow >= 0)
+        m_tabs->setTabText(m_transfersRow, running > 0 ? tr("Transfers (%1)").arg(running) : tr("Transfers"));
 }
 
 void MainWindow::updateFriendsSummary()
@@ -380,24 +371,21 @@ void MainWindow::updateFriendsSummary()
         m_friendsText->setText(total == 0 ? tr("No friends yet")
                                           : tr("%1/%2 friends online").arg(online).arg(total));
     }
-    // Show pending requests on the navigation item.
-    if (QListWidgetItem *item = m_nav->item(m_friendsRow)) {
+    // Show pending requests on the tab.
+    if (m_friendsRow >= 0) {
         const qsizetype pending = show ? m_friends->requests().size() : 0;
-        item->setText(pending > 0 ? tr("Friends (%1)").arg(pending) : tr("Friends"));
-        QFont f = item->font();
-        f.setBold(pending > 0);
-        item->setFont(f);
+        m_tabs->setTabText(m_friendsRow, pending > 0 ? tr("Friends (%1)").arg(pending) : tr("Friends"));
     }
 }
 
 void MainWindow::showFriendsPage()
 {
-    m_nav->setCurrentRow(m_friendsRow);
+    m_tabs->setCurrentIndex(m_friendsRow);
 }
 
 void MainWindow::showPage(QWidget *page)
 {
-    m_nav->setCurrentRow(m_pages->indexOf(page));
+    m_tabs->setCurrentWidget(page);
 }
 
 void MainWindow::copyMyCode()
@@ -414,7 +402,7 @@ void MainWindow::onStateChanged()
     using State = DaemonClient::State;
     const State state = m_client->state();
     const bool connected = state == State::Connected;
-    m_root->setCurrentWidget(connected ? static_cast<QWidget *>(m_mainArea) : m_disconnected);
+    m_root->setCurrentWidget(connected ? static_cast<QWidget *>(m_tabs) : m_disconnected);
 
     QColor dot;
     QString text;
@@ -756,18 +744,15 @@ void MainWindow::restoreLayout()
     const AppSettings *app = AppSettings::instance();
     // Before layouts were per profile, there was one for all (kept as the
     // fallback).
-    const QVariant nav = s.value(app->layoutKey(u"nav"_s), s.value("mainWindow/splitter"));
-    if (nav.isValid())
-        m_mainArea->restoreState(nav.toByteArray());
     const int page = s.value(app->layoutKey(u"page"_s), s.value("mainWindow/page", 0)).toInt();
-    if (page >= 0 && page < m_nav->count())
-        m_nav->setCurrentRow(page);
-    for (QTreeView *v : m_pages->findChildren<QTreeView *>()) {
+    if (page >= 0 && page < m_tabs->count())
+        m_tabs->setCurrentIndex(page);
+    for (QTreeView *v : m_tabs->findChildren<QTreeView *>()) {
         const QVariant st = s.value(app->layoutKey(u"columns/"_s + v->objectName()));
         if (!v->objectName().isEmpty() && st.isValid())
             v->header()->restoreState(st.toByteArray());
     }
-    for (QSplitter *sp : m_pages->findChildren<QSplitter *>()) {
+    for (QSplitter *sp : m_tabs->findChildren<QSplitter *>()) {
         const QVariant st = s.value(app->layoutKey(u"splits/"_s + sp->objectName()));
         if (!sp->objectName().isEmpty() && st.isValid())
             sp->restoreState(st.toByteArray());
@@ -778,13 +763,12 @@ void MainWindow::saveLayout() const
 {
     QSettings s;
     const AppSettings *app = AppSettings::instance();
-    s.setValue(app->layoutKey(u"nav"_s), m_mainArea->saveState());
-    s.setValue(app->layoutKey(u"page"_s), m_nav->currentRow());
-    for (QTreeView *v : m_pages->findChildren<QTreeView *>()) {
+    s.setValue(app->layoutKey(u"page"_s), m_tabs->currentIndex());
+    for (QTreeView *v : m_tabs->findChildren<QTreeView *>()) {
         if (!v->objectName().isEmpty())
             s.setValue(app->layoutKey(u"columns/"_s + v->objectName()), v->header()->saveState());
     }
-    for (QSplitter *sp : m_pages->findChildren<QSplitter *>()) {
+    for (QSplitter *sp : m_tabs->findChildren<QSplitter *>()) {
         if (!sp->objectName().isEmpty())
             s.setValue(app->layoutKey(u"splits/"_s + sp->objectName()), sp->saveState());
     }

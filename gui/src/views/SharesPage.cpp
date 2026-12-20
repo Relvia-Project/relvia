@@ -66,9 +66,6 @@ SharesPage::SharesPage(DaemonClient *client, SharesService *shares, FriendsServi
     , m_browseLocal(new QPushButton(tr("&Browse Locally"), this))
     , m_setupMapping(new QPushButton(tr("Set Up Path &Mapping…"), this))
 {
-    auto *heading = new QLabel(tr("My Shares"), this);
-    Ui::makeHeading(heading);
-
     m_progressText->setWordWrap(true);
     m_progress->setTextVisible(false);
     m_progress->setMaximumHeight(10);
@@ -135,7 +132,6 @@ SharesPage::SharesPage(DaemonClient *client, SharesService *shares, FriendsServi
     buttons->addWidget(m_remove);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(heading);
     layout->addLayout(progressRow);
     layout->addWidget(m_stack, 1);
     layout->addLayout(buttons);

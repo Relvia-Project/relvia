@@ -8,14 +8,88 @@
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QFontMetrics>
+#include <QGuiApplication>
 #include <QHash>
+#include <QIconEngine>
+#include <QPainter>
 #include <QLabel>
 #include <QMimeDatabase>
 #include <QSpinBox>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
+namespace {
+
+// Draws one glyph of an icon font, coloured from the current palette at
+// paint time so it follows light and dark themes.
+class GlyphIconEngine : public QIconEngine
+{
+public:
+    GlyphIconEngine(const QString &family, char32_t glyph)
+        : m_family(family)
+        , m_text(QString::fromUcs4(&glyph, 1))
+    {
+    }
+
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State) override
+    {
+        QFont font(m_family);
+        font.setPixelSize(std::min(rect.width(), rect.height()));
+        const QPalette palette = QGuiApplication::palette();
+        const QColor color = mode == QIcon::Disabled
+                                 ? palette.color(QPalette::Disabled, QPalette::WindowText)
+                                 : palette.color(QPalette::Active, QPalette::WindowText);
+        painter->save();
+        painter->setFont(font);
+        painter->setPen(color);
+        painter->drawText(rect, Qt::AlignCenter, m_text);
+        painter->restore();
+    }
+
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return scaledPixmap(size, mode, state, 1.0);
+    }
+
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+    {
+        QPixmap pm(size * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::TextAntialiasing);
+        paint(&p, QRect(QPoint(), size), mode, state);
+        return pm;
+    }
+
+    QSize actualSize(const QSize &size, QIcon::Mode, QIcon::State) override { return size; }
+    QIconEngine *clone() const override { return new GlyphIconEngine(*this); }
+    QString key() const override { return u"RelviaGlyph"_s; }
+    bool isNull() override { return false; }
+
+private:
+    QString m_family;
+    QString m_text;
+};
+
+} // namespace
+
 namespace Ui {
+
+QIcon symbolIcon(char32_t glyph, const QIcon &fallback)
+{
+    const QStringList installed = QFontDatabase::families();
+    for (const QString &family : {u"Segoe Fluent Icons"_s, u"Segoe MDL2 Assets"_s}) {
+        if (!installed.contains(family))
+            continue;
+        if (QFontMetrics(QFont(family)).inFontUcs4(glyph))
+            return QIcon(new GlyphIconEngine(family, glyph));
+    }
+    return fallback;
+}
 
 void makeHeading(QLabel *label, qreal scale)
 {
@@ -29,6 +103,8 @@ void makeSecondary(QLabel *label)
 {
     QPalette p = label->palette();
     p.setColor(QPalette::WindowText, p.color(QPalette::PlaceholderText));
+    // On a Base background (inside a list's frame) labels draw with Text.
+    p.setColor(QPalette::Text, p.color(QPalette::PlaceholderText));
     label->setPalette(p);
 }
 

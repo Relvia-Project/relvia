@@ -33,6 +33,10 @@ QIcon statusDot(const QColor &color, int size = 10);
 // The platform's icon for a file name's type (the file needn't exist).
 QIcon fileIcon(const QString &name);
 QIcon folderIcon();
+// A glyph of the Windows icon font (Segoe Fluent Icons, or Segoe MDL2 Assets
+// on Windows 10), drawn in the palette's text colour like Qt's own theme
+// icons there; fallback where neither font has it.
+QIcon symbolIcon(char32_t glyph, const QIcon &fallback);
 // A spin box for a speed limit in KiB/s, showing "No limit" at 0. Use
 // limitValue/setLimitValue to read and set it in bytes per second.
 QSpinBox *limitSpinBox(QWidget *parent);

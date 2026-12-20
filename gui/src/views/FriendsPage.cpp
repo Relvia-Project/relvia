@@ -51,8 +51,16 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     , m_block(new QPushButton(tr("&Block…"), this))
 {
     // --- Header ---------------------------------------------------------
-    auto *heading = new QLabel(tr("Friends"), this);
-    Ui::makeHeading(heading);
+    auto *add = new QPushButton(QIcon::fromTheme(QIcon::ThemeIcon::ContactNew), tr("A&dd Friend…"), this);
+    add->setToolTip(tr("Add a friend from the friend code they sent you"));
+    auto *myCode = new QPushButton(tr("My Friend &Code…"), this);
+    myCode->setToolTip(tr("Show the code to send to friends"));
+    connect(add, &QPushButton::clicked, this, &FriendsPage::addFriend);
+    connect(myCode, &QPushButton::clicked, this, &FriendsPage::showMyCode);
+    auto *top = new QHBoxLayout;
+    top->addStretch();
+    top->addWidget(add);
+    top->addWidget(myCode);
 
     // --- Requests -------------------------------------------------------
     m_requestsLabel->setWordWrap(true);
@@ -161,27 +169,16 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     auto *emptyTitle = new QLabel(tr("No friends yet"), m_empty);
     Ui::makeHeading(emptyTitle, 1.2);
     auto *emptyText = new QLabel(
-        tr("Relvia shares files only with people you add. Send your friend code to a friend, and "
-           "add theirs when they send it to you."),
+        tr("Relvia shares files only with people you add. Send your friend code to a friend "
+           "(My Friend Code), and add theirs when they send it to you (Add Friend)."),
         m_empty);
     Ui::makeSecondary(emptyText);
     emptyText->setAlignment(Qt::AlignCenter);
     Ui::fixWrappedLabelWidth(emptyText, 380);
-    auto *emptyAdd = new QPushButton(tr("Add Friend…"), m_empty);
-    auto *emptyCode = new QPushButton(tr("My Friend Code…"), m_empty);
-    connect(emptyAdd, &QPushButton::clicked, this, &FriendsPage::addFriend);
-    connect(emptyCode, &QPushButton::clicked, this, &FriendsPage::showMyCode);
-    auto *emptyButtons = new QHBoxLayout;
-    emptyButtons->addStretch();
-    emptyButtons->addWidget(emptyAdd);
-    emptyButtons->addWidget(emptyCode);
-    emptyButtons->addStretch();
     auto *emptyLayout = new QVBoxLayout(m_empty);
     emptyLayout->addStretch(1);
     emptyLayout->addWidget(emptyTitle, 0, Qt::AlignHCenter);
     emptyLayout->addWidget(emptyText, 0, Qt::AlignHCenter);
-    emptyLayout->addSpacing(8);
-    emptyLayout->addLayout(emptyButtons);
     emptyLayout->addStretch(2);
 
     m_listStack->addWidget(m_view);
@@ -194,7 +191,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     listButtons->addStretch();
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(heading);
+    layout->addLayout(top);
     layout->addWidget(m_requestsBox);
     layout->addWidget(m_listStack, 1);
     layout->addLayout(listButtons);

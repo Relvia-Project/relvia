@@ -80,9 +80,6 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     , m_status(new QLabel(this))
     , m_debounce(new QTimer(this))
 {
-    auto *heading = new QLabel(tr("Search"), this);
-    Ui::makeHeading(heading);
-
     m_query->setPlaceholderText(tr("Search your friends' files"));
     m_query->setClearButtonEnabled(true);
     m_query->addAction(QIcon::fromTheme(QIcon::ThemeIcon::SystemSearch), QLineEdit::LeadingPosition);
@@ -191,7 +188,6 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     Ui::makeSecondary(m_status);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(heading);
     layout->addLayout(filters);
     layout->addWidget(m_stack, 1);
     layout->addWidget(m_status);

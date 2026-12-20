@@ -23,9 +23,8 @@ class UpdateBar;
 class UpdateService;
 class ProfileStore;
 class QLabel;
-class QListWidget;
-class QSplitter;
 class QStackedWidget;
+class QTabWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -82,8 +81,7 @@ private:
     bool localDaemonAvailable() const;
     void restoreSettings();
     void saveSettings() const;
-    // The current profile's page, sidebar width, column widths and split
-    // positions.
+    // The current profile's page, column widths and split positions.
     void restoreLayout();
     void saveLayout() const;
 
@@ -108,11 +106,9 @@ private:
     QList<QAction *> m_connectedActions; // enabled only while connected
     QMenu *m_connectMenu = nullptr;
     QAction *m_settingsAction = nullptr;
-    QStackedWidget *m_root;          // disconnected page | main area
+    QStackedWidget *m_root;          // disconnected page | tabs
     DisconnectedPage *m_disconnected;
-    QSplitter *m_mainArea;
-    QListWidget *m_nav;
-    QStackedWidget *m_pages;
+    QTabWidget *m_tabs;              // the pages
     QLabel *m_connIcon;
     QLabel *m_connText;
     QLabel *m_friendsIcon;

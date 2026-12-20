@@ -3,6 +3,7 @@
 #include "client/DaemonClient.h"
 #include "client/SingleInstance.h"
 #include "views/AppSettings.h"
+#include "views/AppStyle.h"
 #include "views/MainWindow.h"
 #include "views/PairDialog.h"
 #include "views/WelcomeDialog.h"
@@ -67,6 +68,7 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName(u"Relvia"_s);
     QApplication::setApplicationVersion(QStringLiteral(RELVIA_VERSION));
     QApplication::setDesktopFileName(u"relvia"_s);
+    AppStyle::install();
 
     QCommandLineParser parser;
     parser.setApplicationDescription(u"Relvia desktop client"_s);
