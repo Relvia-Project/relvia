@@ -3,6 +3,7 @@
 
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
+#include <QLocalSocket>
 #include <QLockFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -77,6 +78,36 @@ private Q_SLOTS:
         QCOMPARE(startElsewhere(name, {}), SingleInstance::Role::Forwarded);
         QTRY_COMPARE(spy.size(), 2);
         QCOMPARE(spy.at(1).at(0).toStringList(), QStringList{});
+    }
+
+    // The primary answers and leaves closing to the launch. On Windows,
+    // closing the server end of a pipe discards whatever the launch hasn't
+    // read yet, so a launch on a busy machine could lose the answer and
+    // start a second GUI.
+    void launchClosesAfterAnswer()
+    {
+        const QString name = uniqueName();
+        SingleInstance primary(name);
+        QCOMPARE(primary.start({}), SingleInstance::Role::Primary);
+        QSignalSpy spy(&primary, &SingleInstance::activated);
+
+        std::atomic<bool> answered = false, closedByPrimary = true;
+        std::unique_ptr<QThread> t(QThread::create([&] {
+            QLocalSocket s;
+            s.connectToServer(name);
+            if (!s.waitForConnected(5000))
+                return;
+            s.write("[]\n");
+            while (!s.canReadLine() && s.waitForReadyRead(5000)) {
+            }
+            answered = s.canReadLine() && s.readLine().trimmed() == "ok";
+            closedByPrimary = s.state() != QLocalSocket::ConnectedState || s.waitForDisconnected(500);
+        }));
+        t->start();
+        QTRY_VERIFY_WITH_TIMEOUT(t->isFinished(), 15000);
+        QCOMPARE(spy.size(), 1);
+        QVERIFY(answered);
+        QVERIFY2(!closedByPrimary, "the primary closed the connection after answering");
     }
 
     void nextLaunchAfterQuitIsPrimary()

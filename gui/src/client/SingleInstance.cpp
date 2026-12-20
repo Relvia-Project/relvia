@@ -109,6 +109,7 @@ bool SingleInstance::forward(const QStringList &arguments, int timeoutMs)
                 return false;
             while (!s.canReadLine() && s.waitForReadyRead(int(deadline.remainingTime()))) {
             }
+            // The running instance leaves closing to us (s does, going out of scope).
             return s.canReadLine() && s.readLine().trimmed() == "ok";
         }
         // It may be starting: holding the lock, not listening yet.
@@ -131,8 +132,10 @@ void SingleInstance::onConnection()
             QStringList args;
             for (const QJsonValue &v : QJsonDocument::fromJson(s->readLine()).array())
                 args.append(v.toString());
+            // The launch closes once it has read this (or the timer above
+            // aborts). Closing here could lose the answer: on Windows,
+            // closing the server end of a pipe discards unread data.
             s->write("ok\n");
-            s->disconnectFromServer(); // after the answer is written
             Q_EMIT activated(args);
         });
     }
