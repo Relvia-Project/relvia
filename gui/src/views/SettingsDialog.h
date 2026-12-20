@@ -249,7 +249,7 @@ private:
     QLabel *m_mapping;
     QLabel *m_observed;
     QLabel *m_stunStatus;
-    QLabel *m_addresses;
+    QPlainTextEdit *m_addresses; // one per line, scrolls past a few
     QLabel *m_unreachable;
 
     QSpinBox *m_port;

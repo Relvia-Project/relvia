@@ -15,10 +15,14 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QTextDocument>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSpinBox>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -71,7 +75,7 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     , m_mapping(wrapping(this))
     , m_observed(wrapping(this))
     , m_stunStatus(wrapping(this))
-    , m_addresses(wrapping(this))
+    , m_addresses(new QPlainTextEdit(this))
     , m_unreachable(wrapping(this))
     , m_port(new QSpinBox(this))
     , m_portNote(wrapping(this))
@@ -114,6 +118,9 @@ NetworkSettingsPage::NetworkSettingsPage(DaemonClient *client, QWidget *parent)
     details->addRow(tr("Your friend code lists:"), m_addresses);
     details->addRow(QString(), m_unreachable);
     m_addresses->setFont(Ui::monospaceFont());
+    m_addresses->setReadOnly(true);
+    m_addresses->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_addresses->setAccessibleName(tr("Addresses in your friend code"));
     // One line per entry: QFormLayout cuts multi-line wrapping labels short.
     m_observed->setWordWrap(false);
     m_stunStatus->setWordWrap(false);
@@ -377,7 +384,17 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
             stunText += u'\n' + failed.join(u'\n');
     }
     m_stunStatus->setText(stunText);
-    m_addresses->setText(stringList(s.value("addresses"_L1)).join(u'\n'));
+    const QStringList addresses = stringList(s.value("addresses"_L1));
+    m_addresses->setPlainText(addresses.join(u'\n'));
+    // As tall as the list, up to a few lines; it scrolls past that.
+    constexpr qsizetype MaxLines = 4;
+    const qsizetype lines = std::clamp<qsizetype>(addresses.size(), 1, MaxLines);
+    m_addresses->setVerticalScrollBarPolicy(addresses.size() > MaxLines ? Qt::ScrollBarAsNeeded
+                                                                        : Qt::ScrollBarAlwaysOff);
+    m_addresses->setFixedHeight(int(QFontMetrics(m_addresses->font()).lineSpacing() * lines
+                                    + 2 * (m_addresses->frameWidth()
+                                           + m_addresses->document()->documentMargin()))
+                                + 2);
     const int unreachable = s.value("unreachableFriends"_L1).toInt();
     m_unreachable->setText(unreachable == 0 ? QString()
                                             : tr("%n friend(s) couldn't be reached by any method "

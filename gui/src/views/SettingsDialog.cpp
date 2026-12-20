@@ -23,6 +23,8 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QStyle>
 #include <QTabWidget>
@@ -30,6 +32,8 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -240,7 +244,15 @@ void RemoteControlPage::applyStatus(const QJsonObject &s)
         text += u' ' + tr("Set by the daemon's --remote-listen option, so it can't be changed here.");
     m_statusIcon->setPixmap(style()->standardIcon(icon).pixmap(16, 16));
     m_status->setText(text);
-    m_fingerprint->setText(s.value("fingerprint"_L1).toString());
+    // On two lines, split at the middle colon: as one it's wider than the
+    // dialog, and has no spaces to wrap at.
+    QString fingerprint = s.value("fingerprint"_L1).toString();
+    const QStringList groups = fingerprint.split(u':');
+    if (groups.size() > 1) {
+        const qsizetype half = (groups.size() + 1) / 2;
+        fingerprint = groups.mid(0, half).join(u':') + u":\n"_s + groups.mid(half).join(u':');
+    }
+    m_fingerprint->setText(fingerprint);
     updateCodeExpiry();
 }
 
@@ -754,13 +766,27 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
     setWindowTitle(tr("Settings — %1").arg(client->profile().name));
 
     auto *tabs = new QTabWidget(this);
-    tabs->addTab(new GeneralSettingsPage(client, friends, updates, tabs), tr("General"));
-    tabs->addTab(new DownloadsSettingsPage(client, transfers, tabs), tr("Transfers"));
-    tabs->addTab(new SharingSettingsPage(client, tabs), tr("Sharing"));
-    tabs->addTab(new NetworkSettingsPage(client, tabs), tr("Network"));
-    tabs->addTab(new PrivacyPage(friends, tabs), tr("Privacy"));
-    tabs->addTab(new RemoteControlPage(client, tabs), tr("Remote Control"));
-    tabs->addTab(new AdvancedSettingsPage(client, tabs), tr("Advanced"));
+    tabs->setDocumentMode(true); // tabs over a line, like the main window's
+    // Each page scrolls when it's taller than the dialog, rather than
+    // having its fields squeezed to fit.
+    auto add = [tabs](QWidget *page, const QString &name) {
+        auto *scroll = new QScrollArea(tabs);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->viewport()->setAutoFillBackground(false);
+        page->setAutoFillBackground(false);
+        scroll->setWidget(page);
+        tabs->addTab(scroll, name);
+    };
+    auto *transfersPage = new DownloadsSettingsPage(client, transfers, tabs);
+    add(new GeneralSettingsPage(client, friends, updates, tabs), tr("General"));
+    add(transfersPage, tr("Transfers"));
+    add(new SharingSettingsPage(client, tabs), tr("Sharing"));
+    add(new NetworkSettingsPage(client, tabs), tr("Network"));
+    add(new PrivacyPage(friends, tabs), tr("Privacy"));
+    add(new RemoteControlPage(client, tabs), tr("Remote Control"));
+    add(new AdvancedSettingsPage(client, tabs), tr("Advanced"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -768,5 +794,19 @@ SettingsDialog::SettingsDialog(DaemonClient *client, FriendsService *friends,
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(tabs);
     layout->addWidget(buttons);
-    resize(720, 680);
+
+    // Tall enough for the Transfers page without scrolling (Network, the
+    // tallest, scrolls), where the screen has the room. The page is
+    // measured at the width it gets: its wrapped text is taller when
+    // narrower.
+    const int width = 720;
+    const QMargins m = layout->contentsMargins();
+    const int pageWidth = width - m.left() - m.right();
+    const int pageHeight = transfersPage->hasHeightForWidth() ? transfersPage->heightForWidth(pageWidth)
+                                                              : transfersPage->sizeHint().height();
+    int height = m.top() + tabs->tabBar()->sizeHint().height() + pageHeight + layout->spacing()
+                 + buttons->sizeHint().height() + m.bottom();
+    if (const QScreen *s = screen())
+        height = std::min(height, s->availableGeometry().height() * 9 / 10);
+    resize(width, std::max(height, 480));
 }
