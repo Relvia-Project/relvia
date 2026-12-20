@@ -78,7 +78,7 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 			fmt.Fprintln(out, "They share nothing with you (or their list hasn't arrived yet).")
 			return nil
 		}
-		return printListing(out, top)
+		return printListing(out, top, true)
 	}
 	share, path, err := resolveSharePath(top, args[1])
 	if err != nil {
@@ -88,7 +88,7 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 	if l, err = browseAll(g, api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: path}); err != nil {
 		return err
 	}
-	return printListing(out, l)
+	return printListing(out, l, true)
 }
 
 // resolveSharePath splits "SHARE/PATH" and finds the share by name or
@@ -105,7 +105,7 @@ func resolveSharePath(top api.BrowseListing, arg string) (*api.BrowseFolder, str
 		}
 	}
 	if share == nil {
-		return nil, "", fmt.Errorf("they share nothing called %q", shareName)
+		return nil, "", fmt.Errorf("no share called %q", shareName)
 	}
 	return share, path, nil
 }
@@ -121,7 +121,9 @@ func haveText(c *api.LocalCopy, d *api.DownloadRef) string {
 	return ""
 }
 
-func printListing(out io.Writer, l api.BrowseListing) error {
+// printListing prints a folder listing; friend notes when a friend's list
+// is the copy last received.
+func printListing(out io.Writer, l api.BrowseListing, friend bool) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, f := range l.Folders {
 		label := f.Name + "/"
@@ -137,7 +139,7 @@ func printListing(out io.Writer, l api.BrowseListing) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if !l.Online {
+	if friend && !l.Online {
 		fmt.Fprintln(out, "(offline: this is their list as last received)")
 	}
 	return nil

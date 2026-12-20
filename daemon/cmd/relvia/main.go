@@ -61,6 +61,9 @@ Commands:
   shares set ID [--name N] [--all | --friends ID,...] [--threads N] [--watch on|off]
                 [--rescan DUR|default]  change a share
   shares rescan [ID]            rescan one share, or all of them
+  shares browse [--as FRIEND] [SHARE[/PATH]]
+                                list your shares or a folder in one as friends
+                                get them (--as: only what that friend sees)
   index [status]                show indexing progress
   index pause|resume            pause or resume hashing
   index settings [--ignore PATTERN]... [--clear-ignore] [--rescan DUR]

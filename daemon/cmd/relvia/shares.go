@@ -129,6 +129,8 @@ func cmdShares(g globals, args []string, out io.Writer) error {
 			fmt.Fprintf(tw, "%d\t%s\t%d\t%s\t%s\t%s\n", s.ID, s.Name, s.Files, formatBytes(s.Bytes), vis, path)
 		}
 		return tw.Flush()
+	case "browse":
+		return sharesBrowse(g, args[1:], out)
 	case "add":
 		fs := flag.NewFlagSet("shares add", flag.ContinueOnError)
 		name := fs.String("name", "", "name friends see (default: the folder name)")
@@ -339,4 +341,52 @@ func cmdIndex(g globals, args []string, out io.Writer) error {
 		fmt.Fprintf(tw, "Unreadable:\t%d file(s)\n", st.Errors)
 	}
 	return tw.Flush()
+}
+
+// sharesBrowse lists our shares or a folder in one, as friends get them:
+// all of them, or (--as) only those one friend can see.
+func sharesBrowse(g globals, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("shares browse", flag.ContinueOnError)
+	as := fs.String("as", "", "only what this friend sees (name, ID or fingerprint)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 1 {
+		return errors.New("usage: relvia shares browse [--as FRIEND] [SHARE[/PATH]]")
+	}
+	var p api.ShareBrowseParams
+	if *as != "" {
+		names, err := friendNames(g)
+		if err != nil {
+			return err
+		}
+		if p.AsFriend, err = friendArg(names, *as); err != nil {
+			return err
+		}
+	}
+	top, err := ownSharesAll(g, p)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() == 0 {
+		if len(top.Folders) == 0 {
+			if *as != "" {
+				fmt.Fprintln(out, "You share nothing with them.")
+			} else {
+				fmt.Fprintln(out, "Nothing shared yet. Share a folder with: relvia shares add PATH")
+			}
+			return nil
+		}
+		return printListing(out, top, false)
+	}
+	share, path, err := resolveSharePath(top, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	p.ShareID, p.Path = share.ShareID, path
+	l, err := ownSharesAll(g, p)
+	if err != nil {
+		return err
+	}
+	return printListing(out, l, false)
 }

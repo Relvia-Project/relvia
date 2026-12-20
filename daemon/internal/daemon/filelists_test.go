@@ -457,3 +457,92 @@ func TestFileListUpdatesPerFriend(t *testing.T) {
 		t.Fatalf("%d fetches for one change", n)
 	}
 }
+
+// TestSharesBrowse browses our own shares: all of them, or as one friend
+// sees them, which must match what that friend gets in our list.
+func TestSharesBrowse(t *testing.T) {
+	alice := startDaemon(t, "")
+	bob := startDaemon(t, "")
+	films, private := t.TempDir(), t.TempDir()
+	writeFiles(t, films, map[string]string{
+		"The.Avengers.2012.1080p.mkv":         "avengers",
+		"Sci-Fi/Alien (1979).mkv":             "alien",
+		"Sci-Fi/Deep/Blade Runner.mkv":        "blade runner",
+		"TV/Breaking Bad/Season 1/S01E01.mkv": "pilot",
+	})
+	writeFiles(t, private, map[string]string{"diary.txt": "secret"})
+	filmsShare := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: films, Name: "Films"})
+	no := false
+	privShare := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: private, Name: "Private", AllFriends: &no})
+	eventually(t, "Alice indexed", func() bool {
+		a, _ := shareByID(t, alice, filmsShare.ID)
+		p, _ := shareByID(t, alice, privShare.ID)
+		return a.Files == 4 && p.Files == 1
+	})
+	own := func(p api.ShareBrowseParams) api.BrowseListing {
+		t.Helper()
+		return call[api.BrowseListing](t, alice, "shares.browse", p)
+	}
+
+	// Everything: both shares, with totals.
+	top := own(api.ShareBrowseParams{})
+	if folders, _ := names(top); !slices.Equal(folders, []string{"Films", "Private"}) || top.Total != 2 ||
+		top.Folders[0].Files != 4 || top.Folders[0].Bytes != int64(len("avengers")+len("alien")+len("blade runner")+len("pilot")) ||
+		!top.Folders[0].HasFolders || top.Folders[1].HasFolders || top.Friend != "" {
+		t.Fatalf("top %+v", top)
+	}
+	root := own(api.ShareBrowseParams{ShareID: filmsShare.ID})
+	if folders, files := names(root); !slices.Equal(folders, []string{"Sci-Fi", "TV"}) ||
+		!slices.Equal(files, []string{"The.Avengers.2012.1080p.mkv"}) || root.ShareName != "Films" || root.Total != 3 {
+		t.Fatalf("root %+v", root)
+	}
+	if sci, tv := root.Folders[0], root.Folders[1]; sci.Files != 2 || !sci.HasFolders || tv.Files != 1 || !tv.HasFolders {
+		t.Fatalf("root folders %+v", root.Folders)
+	}
+	sci := own(api.ShareBrowseParams{ShareID: filmsShare.ID, Path: "Sci-Fi"})
+	if folders, files := names(sci); !slices.Equal(folders, []string{"Deep"}) || !slices.Equal(files, []string{"Alien (1979).mkv"}) ||
+		sci.Folders[0].HasFolders || sci.Files[0].Kind != "video" || len(sci.Files[0].Hash) != 64 {
+		t.Fatalf("Sci-Fi %+v", sci)
+	}
+	tv := own(api.ShareBrowseParams{ShareID: filmsShare.ID, Path: "/TV/"})
+	if folders, files := names(tv); !slices.Equal(folders, []string{"Breaking Bad"}) || len(files) != 0 || tv.Path != "TV" {
+		t.Fatalf("TV %+v", tv)
+	}
+	page := own(api.ShareBrowseParams{ShareID: filmsShare.ID, Offset: 1, Limit: 1})
+	if folders, files := names(page); !slices.Equal(folders, []string{"TV"}) || len(files) != 0 || page.Total != 3 {
+		t.Fatalf("page %+v", page)
+	}
+	if err := alice.Call(ctxT(t), "shares.browse", api.ShareBrowseParams{ShareID: filmsShare.ID, Path: "nope"}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("missing folder: %v", err)
+	}
+
+	// As Bob sees it: only Films, exactly as his copy of the list.
+	aID, bID := befriend(t, alice, bob)
+	eventually(t, "Bob has Alice's list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == 4
+	})
+	asBob := own(api.ShareBrowseParams{AsFriend: bID.ID})
+	if folders, _ := names(asBob); !slices.Equal(folders, []string{"Films"}) || asBob.Friend != bID.ID {
+		t.Fatalf("as Bob %+v", asBob)
+	}
+	for _, p := range []string{"", "Sci-Fi", "Sci-Fi/Deep", "TV/Breaking Bad"} {
+		mine := own(api.ShareBrowseParams{AsFriend: bID.Fingerprint, ShareID: filmsShare.ID, Path: p})
+		his := browse(t, bob, aID.ID, filmsShare.ID, p)
+		mine.Friend, mine.Online, his.Friend, his.Online = "", false, "", false
+		for i := range his.Files {
+			his.Files[i].Have, his.Files[i].Downloading = nil, nil
+		}
+		a, _ := json.Marshal(mine)
+		b, _ := json.Marshal(his)
+		if string(a) != string(b) {
+			t.Fatalf("%q:\n ours %s\n his  %s", p, a, b)
+		}
+	}
+	if err := alice.Call(ctxT(t), "shares.browse", api.ShareBrowseParams{AsFriend: bID.ID, ShareID: privShare.ID}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("private share as Bob: %v", err)
+	}
+	if err := alice.Call(ctxT(t), "shares.browse", api.ShareBrowseParams{AsFriend: "RLV-NOPE"}, nil); err == nil {
+		t.Fatal("unknown friend accepted")
+	}
+}

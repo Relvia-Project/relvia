@@ -327,6 +327,79 @@ func (s *Store) IndexedDirs(ctx context.Context, shareID int64, under string) ([
 	return out, rows.Err()
 }
 
+// DirTotals is the indexed files directly in one folder of a share.
+type DirTotals struct {
+	Dir   string
+	Files int64
+	Bytes int64
+}
+
+// DirTotalsUnder returns the totals of every folder at or below under (""
+// for the whole share) that directly holds indexed files.
+func (s *Store) DirTotalsUnder(ctx context.Context, shareID int64, under string) ([]DirTotals, error) {
+	q := `SELECT dir, COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE share_id = ?`
+	args := []any{shareID}
+	if under != "" {
+		// '0' sorts right after '/', so [under/, under0) is the subtree.
+		q += ` AND (dir = ? OR (dir >= ? AND dir < ?))`
+		args = append(args, under, under+"/", under+"0")
+	}
+	rows, err := s.db.QueryContext(ctx, q+` GROUP BY dir`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DirTotals
+	for rows.Next() {
+		var t DirTotals
+		if err := rows.Scan(&t.Dir, &t.Files, &t.Bytes); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// HasSubfolders says whether any indexed file of a share is below dir (""
+// for the share root) rather than directly in it.
+func (s *Store) HasSubfolders(ctx context.Context, shareID int64, dir string) (bool, error) {
+	var found bool
+	var err error
+	if dir == "" {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM files WHERE share_id = ? AND dir > '')`, shareID).Scan(&found)
+	} else {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM files WHERE share_id = ? AND dir >= ? AND dir < ?)`,
+			shareID, dir+"/", dir+"0").Scan(&found)
+	}
+	return found, err
+}
+
+// DirFiles returns the indexed files directly in one folder of a share, as
+// they appear in our file list.
+func (s *Store) DirFiles(ctx context.Context, shareID int64, dir string) ([]ListFile, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT rel_path, size, mtime_ns, root_hash FROM files WHERE share_id = ? AND dir = ?`, shareID, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ListFile
+	for rows.Next() {
+		var p string
+		var mtimeNs int64
+		var f ListFile
+		if err := rows.Scan(&p, &f.Size, &mtimeNs, &f.RootHash); err != nil {
+			return nil, err
+		}
+		f.Name = path.Base(p)
+		f.Mtime = mtimeNs / int64(time.Second)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 // RemoveDirs deletes every indexed file directly in the given folders under
 // a new revision, leaving tombstones.
 func (s *Store) RemoveDirs(ctx context.Context, shareID int64, dirs []string) (int64, error) {

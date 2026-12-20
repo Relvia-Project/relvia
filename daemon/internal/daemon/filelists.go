@@ -49,21 +49,10 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 			return nil, err
 		}
 		st, _ := fr.pm.Friend(id)
-		out := api.BrowseListing{
-			Friend: id.String(), ShareID: l.ShareID, ShareName: l.ShareName, Path: l.Path,
-			Online:  st.State == "online",
-			Folders: make([]api.BrowseFolder, len(l.Folders)),
-			Files:   make([]api.BrowseFile, len(l.Files)),
-			Total:   l.Total,
-		}
-		for i, f := range l.Folders {
-			out.Folders[i] = api.BrowseFolder{ShareID: f.ShareID, Name: f.Name, Files: f.Files, Bytes: f.Bytes,
-				HasFolders: f.HasFolders}
-		}
+		out := browseListing(l, id.String())
+		out.Online = st.State == "online"
 		keys := make([]store.ContentKey, len(l.Files))
 		for i, f := range l.Files {
-			out.Files[i] = api.BrowseFile{Name: f.Name, Size: f.Size, ModTime: time.Unix(f.Mtime, 0).UTC(),
-				Hash: hex.EncodeToString(f.Hash[:]), Kind: search.KindOf(f.Name).String()}
 			keys[i] = store.ContentKey{Hash: f.Hash, Size: f.Size}
 		}
 		have, err := fr.db.LocalCopies(ctx, keys)
@@ -76,6 +65,37 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 			out.Files[i].Downloading = busy[k]
 		}
 		return out, nil
+	})
+
+	srv.Register("shares.browse", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+		var req api.ShareBrowseParams
+		if err := control.DecodeParams(p, &req); err != nil {
+			return nil, err
+		}
+		var viewer *identity.PeerID
+		if req.AsFriend != "" {
+			id, err := resolve(req.AsFriend, fr.friendIDs())
+			if err != nil {
+				return nil, err
+			}
+			viewer = &id
+		}
+		offset, limit, err := page(req.Offset, req.Limit)
+		if err != nil {
+			return nil, err
+		}
+		l, err := fl.BrowseOwn(ctx, viewer, req.ShareID, req.Path, offset, limit)
+		if errors.Is(err, filelist.ErrNotFound) {
+			return nil, &control.Error{Code: control.CodeNotFound, Message: "no such folder in the shares"}
+		}
+		if err != nil {
+			return nil, err
+		}
+		friend := ""
+		if viewer != nil {
+			friend = viewer.String()
+		}
+		return browseListing(l, friend), nil
 	})
 
 	srv.Register("search.query", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
@@ -157,4 +177,23 @@ func localCopy(have map[store.ContentKey]store.LocalCopy, k store.ContentKey) *a
 		return nil
 	}
 	return &api.LocalCopy{ShareID: c.ShareID, ShareName: c.ShareName, Path: c.RelPath}
+}
+
+// browseListing converts a listing for browse.list and shares.browse.
+func browseListing(l filelist.Listing, friend string) api.BrowseListing {
+	out := api.BrowseListing{
+		Friend: friend, ShareID: l.ShareID, ShareName: l.ShareName, Path: l.Path,
+		Folders: make([]api.BrowseFolder, len(l.Folders)),
+		Files:   make([]api.BrowseFile, len(l.Files)),
+		Total:   l.Total,
+	}
+	for i, f := range l.Folders {
+		out.Folders[i] = api.BrowseFolder{ShareID: f.ShareID, Name: f.Name, Files: f.Files, Bytes: f.Bytes,
+			HasFolders: f.HasFolders}
+	}
+	for i, f := range l.Files {
+		out.Files[i] = api.BrowseFile{Name: f.Name, Size: f.Size, ModTime: time.Unix(f.Mtime, 0).UTC(),
+			Hash: hex.EncodeToString(f.Hash[:]), Kind: search.KindOf(f.Name).String()}
+	}
+	return out
 }

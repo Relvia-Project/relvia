@@ -479,6 +479,17 @@ type BrowseParams struct {
 	Limit  int `json:"limit,omitempty"` // default and at most MaxListPage
 }
 
+// ShareBrowseParams is the request of shares.browse: our own shares as
+// friends get them in our file list. ShareID 0 lists the shares.
+type ShareBrowseParams struct {
+	// AsFriend limits it to the shares that friend can see (empty: all).
+	AsFriend string `json:"asFriend,omitempty"`
+	ShareID  int64  `json:"shareId,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
+	Limit    int    `json:"limit,omitempty"` // default and at most MaxListPage
+}
+
 // BrowseFolder is a subfolder in a listing (a share at the top).
 type BrowseFolder struct {
 	ShareID int64  `json:"shareId"`
@@ -517,7 +528,8 @@ type LocalCopy struct {
 }
 
 // BrowseListing is the result of browse.list. Lists are kept locally, so
-// browsing works while the friend is offline.
+// browsing works while the friend is offline. shares.browse returns one
+// too, with Friend set to its AsFriend and Online false.
 type BrowseListing struct {
 	Friend    string         `json:"friend"`
 	ShareID   int64          `json:"shareId"`

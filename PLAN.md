@@ -317,6 +317,9 @@ list** (names, directory structure, sizes, mtimes, root hashes; no chunk hashes)
   set of folders, moved since it last told them or served them. So friends learn nothing,
   not even timing, about changes in folders they can't see, and don't fetch empty deltas.
 - Lists are filtered per friend by share permissions before sending.
+- **(added)** A node can browse its own list (`shares.browse`): all of its shares, or only
+  those one friend can see, read from the same index rows that list is served from. So the
+  user can check what they share, and what a given friend gets, without asking them.
 - **(added)** A node sends at most four lists at once, one per friend. A request beyond that
   gets `FileListBusy {retry_after_ms}` (also while the node is still starting up); the
   requester shows the list as syncing and asks again then, without counting it as a failure.
@@ -555,6 +558,8 @@ friends.requests / friends.acceptRequest / friends.rejectRequest / friends.rejec
 shares.list / shares.add(path, permissions) / shares.remove / shares.setPermissions / shares.rescan
 index.status / index.pause / index.resume
 browse.list(friendId, path, offset, limit)   (pages of at most 5000 entries)
+shares.browse(asFriend?, shareId, path, offset, limit)   (our own list, all or as one friend
+        gets it; same listing as browse.list; feature "shares.browse")
 search.query(text, filters, limit) → grouped results
 downloads.list(offset, limit) / downloads.add(rootHash, size, name, targetDir) / downloads.addFolder(...)
 downloads.pause / resume / cancel / setPriority / detail(id)

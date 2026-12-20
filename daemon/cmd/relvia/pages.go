@@ -10,6 +10,21 @@ import (
 
 // browseAll gets a whole folder listing, page by page.
 func browseAll(g globals, p api.BrowseParams) (api.BrowseListing, error) {
+	return listingAll(g, "browse.list", func(offset int) any {
+		p.Offset = offset
+		return p
+	})
+}
+
+// ownSharesAll gets a whole folder listing of our own shares (shares.browse).
+func ownSharesAll(g globals, p api.ShareBrowseParams) (api.BrowseListing, error) {
+	return listingAll(g, "shares.browse", func(offset int) any {
+		p.Offset = offset
+		return p
+	})
+}
+
+func listingAll(g globals, method string, params func(offset int) any) (api.BrowseListing, error) {
 	c, ctx, cancel, err := connect(g)
 	if err != nil {
 		return api.BrowseListing{}, err
@@ -18,9 +33,8 @@ func browseAll(g globals, p api.BrowseParams) (api.BrowseListing, error) {
 	defer c.Close()
 	var all api.BrowseListing
 	for {
-		p.Offset = len(all.Folders) + len(all.Files)
 		var l api.BrowseListing
-		if err := c.Call(ctx, "browse.list", p, &l); err != nil {
+		if err := c.Call(ctx, method, params(len(all.Folders)+len(all.Files)), &l); err != nil {
 			return api.BrowseListing{}, err
 		}
 		folders, files := append(all.Folders, l.Folders...), append(all.Files, l.Files...)
