@@ -4,62 +4,14 @@
 #include "client/SingleInstance.h"
 #include "views/AppSettings.h"
 #include "views/AppStyle.h"
+#include "views/FirstRun.h"
 #include "views/MainWindow.h"
-#include "views/PairDialog.h"
-#include "views/WelcomeDialog.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QPointer>
 
 using namespace Qt::StringLiterals;
-
-namespace {
-
-ConnectionProfile makeThisComputer()
-{
-    ConnectionProfile p = ConnectionProfile::makeLocal();
-    p.name = QApplication::translate("main", "This Computer");
-    return p;
-}
-
-// Makes sure the store has at least one profile, asking the user on first
-// run. Returns false if the user quit instead.
-bool ensureProfile(ProfileStore &store, bool localDaemonAvailable)
-{
-    if (!store.isEmpty())
-        return true;
-
-    // With the daemon installed here, the obvious first connection is the
-    // local one. Only once: if the user removes it, respect that.
-    if (localDaemonAvailable && !store.localOffered()) {
-        store.upsert(makeThisComputer());
-        store.setLocalOffered(true);
-        store.save();
-        return true;
-    }
-
-    for (;;) {
-        WelcomeDialog welcome(localDaemonAvailable);
-        if (welcome.exec() != QDialog::Accepted)
-            return false;
-        if (welcome.choice() == WelcomeDialog::Choice::ThisComputer) {
-            store.upsert(makeThisComputer());
-            store.setLocalOffered(true);
-            store.save();
-            return true;
-        }
-        PairDialog pair;
-        if (pair.exec() == QDialog::Accepted) {
-            store.upsert(pair.profile());
-            store.save();
-            return true;
-        }
-        // Cancelled pairing: back to the welcome dialog.
-    }
-}
-
-} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -128,7 +80,7 @@ int main(int argc, char *argv[])
         startup.id = u"cmdline"_s;
         startup.name = parser.value(endpointOpt);
     } else {
-        if (!ensureProfile(store, localAvailable))
+        if (!FirstRun::ensureProfile(store, localAvailable))
             return 0;
         startup = *store.startupProfile();
         store.setLastUsedId(startup.id);

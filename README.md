@@ -43,8 +43,9 @@ Relvia comes in two parts:
 - The **app** is the window you use. It controls a daemon, either the one on the same computer
   or one on a NAS or server.
 
-On a normal desktop install you get both and never have to think about it: the app starts the
-daemon when it opens and stops it when you quit.
+On a normal desktop install you get both. The first time you open the app, choose **Run Relvia
+on this computer**. From then on the app starts the daemon when it opens and stops it when you
+quit.
 
 ## Installing
 
@@ -78,7 +79,8 @@ chmod +x Relvia-*-x86_64.AppImage
 ```
 
 The AppImage contains both the app and the daemon. It needs glibc 2.35 or newer (Ubuntu 22.04,
-Debian 12, Fedora 36 and later).
+Debian 12, Fedora 36 and later). To only control Relvia on a NAS, choose **Connect to a daemon
+on another computer** when it first opens. The daemon inside then never runs.
 
 **Debian 13 and recent Ubuntu**: install both packages. The app package needs Qt 6.8, which
 Debian 13 has; on older releases such as Ubuntu 24.04, use the AppImage.
@@ -110,7 +112,12 @@ There is no macOS version. Relvia might build there from source, but nobody test
 
 ### 1. Set up
 
-The first time you open Relvia, a setup wizard asks for:
+The first time you open Relvia, it asks whether to run Relvia on this computer or to connect to a
+daemon on another computer, such as a NAS (see
+[docs/headless.md](docs/headless.md#controlling-it-from-the-desktop-app)). If you installed only
+the app, it offers only the second.
+
+To run it on this computer, a setup wizard then asks for:
 
 - **Your name**, which friends see next to your files. It can be anything and you can change it
   later.
@@ -120,9 +127,6 @@ The first time you open Relvia, a setup wizard asks for:
 
 It then checks whether friends will be able to reach you (see
 [Connecting to friends](#connecting-to-friends)) and shows your friend code.
-
-If you installed only the app, the first window asks you to connect to a remote daemon instead.
-See [docs/headless.md](docs/headless.md#controlling-it-from-the-desktop-app).
 
 ### 2. Swap friend codes
 

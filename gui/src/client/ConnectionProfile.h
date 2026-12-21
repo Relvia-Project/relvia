@@ -88,11 +88,6 @@ public:
     QString lastUsedId() const { return m_lastUsedId; }
     void setLastUsedId(const QString &id) { m_lastUsedId = id; }
 
-    // Whether a local profile was ever created automatically; if the user
-    // removed it, don't add it back.
-    bool localOffered() const { return m_localOffered; }
-    void setLocalOffered(bool v) { m_localOffered = v; }
-
     // The profile to open at startup: last used, else default, else first.
     // Returns nullptr if there are none.
     const ConnectionProfile *startupProfile() const;
@@ -116,5 +111,4 @@ private:
     QList<ConnectionProfile> m_profiles;
     QString m_defaultId;
     QString m_lastUsedId;
-    bool m_localOffered = false;
 };

@@ -147,7 +147,6 @@ void ProfileStore::load()
     s.endArray();
     m_defaultId = s.value(u"defaultId"_s).toString();
     m_lastUsedId = s.value(u"lastUsedId"_s).toString();
-    m_localOffered = s.value(u"localOffered"_s, false).toBool();
     s.endGroup();
 }
 
@@ -196,7 +195,7 @@ void ProfileStore::save()
     }
     s.setValue(u"defaultId"_s, m_defaultId);
     s.setValue(u"lastUsedId"_s, m_lastUsedId);
-    s.setValue(u"localOffered"_s, m_localOffered);
+    s.remove(u"localOffered"_s); // written by 0.1.0, no longer used
     s.endGroup();
     s.sync();
 #ifndef Q_OS_WIN

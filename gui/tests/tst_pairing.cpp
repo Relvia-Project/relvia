@@ -123,14 +123,12 @@ private Q_SLOTS:
         store.upsert(remote);
         store.setDefaultId(local.id);
         store.setLastUsedId(remote.id);
-        store.setLocalOffered(true);
         store.save();
 
         ProfileStore again(&settings);
         again.load();
         QCOMPARE(again.profiles().size(), 2);
         QVERIFY(again.hasLocal());
-        QVERIFY(again.localOffered());
         const ConnectionProfile *r = again.find(remote.id);
         QVERIFY(r);
         QCOMPARE(r->host, remote.host);

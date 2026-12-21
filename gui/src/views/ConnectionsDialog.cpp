@@ -146,7 +146,6 @@ void ConnectionsDialog::addLocal()
     ConnectionProfile p = ConnectionProfile::makeLocal();
     p.name = tr("This Computer");
     m_store->upsert(p);
-    m_store->setLocalOffered(true);
     m_store->save();
     reload(p.id);
     Q_EMIT profilesChanged();
