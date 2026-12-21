@@ -145,8 +145,10 @@ the **Friends** tab, and accepting it adds them. You can turn friend requests of
 
 ### 4. Find and download files
 
-- **Search** looks through the files of every friend who is online. Results update as you type.
-  Double-click a result to download it, or right-click for **Download To…**.
+- **Search** looks through the files of all your friends, including those who are offline right
+  now; tick **Online only** to hide their files. Results update as you type. Double-click a
+  result to download it, or right-click for **Download To…**. A download from a friend who is
+  offline starts when they come back online.
 - **Browse** shows one friend's shared folders the way a file manager would. You can download
   single files or whole folders.
 - **Transfers** lists your downloads and what friends are downloading from you, with speed,
