@@ -36,6 +36,7 @@ DaemonClient::DaemonClient(QObject *parent)
     , m_rpc(new JsonRpcConnection(this))
     , m_profile(ConnectionProfile::makeLocal())
     , m_retryDelayMs(InitialRetryMs)
+    , m_serviceInstalled(&Endpoint::serviceInstalled)
 {
     m_retryTimer.setSingleShot(true);
     connect(&m_retryTimer, &QTimer::timeout, this, &DaemonClient::attemptConnect);
@@ -51,6 +52,22 @@ void DaemonClient::setProfile(const ConnectionProfile &profile)
     m_launched = false;
     m_problem = Problem::None;
     m_lastError.clear();
+}
+
+void DaemonClient::setServiceEndpoint(const QString &endpoint)
+{
+    m_serviceEndpoint = endpoint;
+    m_serviceEndpointSet = true;
+}
+
+QString DaemonClient::serviceEndpoint() const
+{
+    if (!m_profile.isLocal())
+        return {};
+    if (m_serviceEndpointSet)
+        return m_serviceEndpoint;
+    // Only for the default endpoint: one chosen on purpose is used alone.
+    return m_profile.endpoint.isEmpty() ? Endpoint::serviceLocal() : QString();
 }
 
 void DaemonClient::setPathMappings(const QList<PathMapping> &mappings)
@@ -114,6 +131,7 @@ void DaemonClient::attemptConnect()
         fail(tr("Relvia can't read this connection's key."), Problem::NoToken);
         return;
     }
+    m_viaService = false;
     if (m_profile.isLocal()) {
         m_rpc->connectLocal(m_profile.target());
     } else {
@@ -194,6 +212,36 @@ void DaemonClient::onConnectError(JsonRpcConnection::ConnectError error, const Q
     const bool nobodyListening = error == CE::NoListener;
 
     if (m_profile.isLocal()) {
+        const QString service = serviceEndpoint();
+        if (!m_viaService && nobodyListening && !service.isEmpty()) {
+            m_viaService = true;
+            m_rpc->connectLocal(service);
+            return;
+        }
+        if (m_viaService) {
+            if (error == CE::AccessDenied) {
+                fail(tr("The Relvia service runs on this computer, but your Windows account may "
+                        "not use it. An administrator can add you to the “Relvia Users” group, "
+                        "for example with “relvia service allow-user %1”. Then sign out of "
+                        "Windows and back in.")
+                         .arg(qEnvironmentVariable("USERNAME")),
+                     Problem::ServiceDenied);
+                return;
+            }
+            if (!nobodyListening) {
+                fail(message);
+                return;
+            }
+            m_viaService = false; // it isn't running either
+        }
+        if (!service.isEmpty() && m_serviceInstalled && m_serviceInstalled()) {
+            // The service replaces a daemon of our own: never start one
+            // beside it, which would be a second identity.
+            fail(tr("The Relvia service on this computer isn't running. Windows starts it "
+                    "shortly after it starts up; an administrator can also start it in "
+                    "Services."));
+            return;
+        }
         if (m_state == State::StartingDaemon) {
             if (nobodyListening && m_launchClock.elapsed() < LaunchTimeoutMs) {
                 m_retryTimer.start(LaunchPollMs);

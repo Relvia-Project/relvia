@@ -216,6 +216,7 @@ QWidget *GeneralSettingsPage::createAppBox()
     connect(m_notifyOnline, &QCheckBox::toggled, s, &AppSettings::setNotifyOnline);
     connect(m_stopDaemon, &QCheckBox::toggled, s, &AppSettings::setStopDaemonOnQuit);
     connect(s, &AppSettings::changed, this, &GeneralSettingsPage::refreshApp);
+    connect(m_client, &DaemonClient::statusChanged, this, &GeneralSettingsPage::refreshApp);
     refreshApp();
     return box;
 }
@@ -240,10 +241,17 @@ void GeneralSettingsPage::refreshApp()
     m_notifyRequests->setChecked(s->notifyRequests());
     m_notifyOnline->setChecked(s->notifyOnline());
     m_stopDaemon->setChecked(s->stopDaemonOnQuit());
-    m_stopDaemon->setEnabled(m_client->profile().isLocal());
+    const bool service = m_client->status().service;
+    m_stopDaemon->setEnabled(m_client->profile().isLocal() && !service);
     if (!m_client->profile().isLocal())
         m_stopDaemon->setToolTip(tr("Relvia is connected to a daemon on another computer, which "
                                     "keeps running either way"));
+    else if (service)
+        m_stopDaemon->setToolTip(tr("Relvia is connected to the Relvia service, which Windows "
+                                    "starts and stops, and which other accounts may use"));
+    else
+        m_stopDaemon->setToolTip(tr("Otherwise it keeps sharing and downloading after you quit, "
+                                    "until you sign out"));
 }
 
 QWidget *GeneralSettingsPage::createUpdatesBox()

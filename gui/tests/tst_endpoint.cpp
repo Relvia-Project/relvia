@@ -29,6 +29,42 @@ private Q_SLOTS:
         QCOMPARE(Endpoint::sanitizeUserTag(input), expected);
     }
 
+    // Same vectors as daemon/internal/winsvc TestServiceSID (sc showsid).
+    void serviceSid_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("TrustedInstaller")
+            << QStringLiteral("TrustedInstaller")
+            << QStringLiteral("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+        QTest::newRow("Relvia") << QStringLiteral("Relvia")
+                                << QStringLiteral("S-1-5-80-3366163231-351742102-150173195-3324040271-3385405");
+        QTest::newRow("case") << QStringLiteral("trustedinstaller")
+                              << QStringLiteral("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+    }
+
+    void serviceSid()
+    {
+        QFETCH(QString, name);
+        QFETCH(QString, expected);
+        QCOMPARE(Endpoint::serviceSid(name), expected);
+    }
+
+    void serviceLocal()
+    {
+#ifdef Q_OS_WIN
+        QCOMPARE(Endpoint::serviceLocal(), QStringLiteral("relvia"));
+        QVERIFY(Endpoint::isServiceLocal(QStringLiteral("relvia")));
+        QVERIFY(Endpoint::isServiceLocal(QStringLiteral("\\\\.\\PIPE\\Relvia")));
+        QVERIFY(!Endpoint::isServiceLocal(QStringLiteral("relvia-someone")));
+        QVERIFY(!Endpoint::isServiceLocal(Endpoint::defaultLocal()));
+#else
+        QVERIFY(Endpoint::serviceLocal().isEmpty());
+        QVERIFY(!Endpoint::isServiceLocal(QStringLiteral("relvia")));
+        QVERIFY(!Endpoint::serviceInstalled());
+#endif
+    }
+
     void defaultLocalIsStable()
     {
         const QString ep = Endpoint::defaultLocal();

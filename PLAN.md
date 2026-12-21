@@ -150,7 +150,7 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
 - **(later, optional) Fetch to this computer:** stream a completed file from the remote
   daemon to the GUI machine over the control connection, for when no mount is available.
 
-### 2b. Windows service (daemon and CLI built; GUI and installer planned)
+### 2b. Windows service (daemon, CLI and GUI built; installer planned)
 For a PC that should share and download while nobody is signed in, or one used by several
 Windows accounts. One daemon serves the whole machine. It replaces the per-user daemon and does
 not run beside it. The code is in `daemon/internal/winsvc`.
@@ -206,10 +206,15 @@ not run beside it. The code is in `daemon/internal/winsvc`.
 - **Finding it:** with no endpoint or `--home` chosen, the CLI tries the per-user pipe, then
   the service pipe. If the service pipe refuses it, the CLI says that the group doesn't
   include the user, how an administrator adds them, and that they must sign out and in
-  again. The GUI's *This computer* profile will do the same. `daemon.status` reports
-  `service` (an additive field, false when absent), and `daemon.shutdown` is then refused,
-  because the service manager starts and stops the service. The GUI will hide *stop the local
-  daemon on quit* for it.
+  again. The GUI's *This computer* profile does the same (`DaemonClient`), and shows the
+  refusal as a problem it doesn't retry by itself, since a new member must sign in again
+  first. While the service is installed, running or not, the GUI never launches a daemon of
+  its own: that would be a second identity, and the service starts only a little after
+  Windows does. Any user may ask the service manager whether the service exists.
+  `daemon.status` reports `service` (an additive field, false when absent), and
+  `daemon.shutdown` is then refused, because the service manager starts and stops the
+  service. The GUI then ignores, and disables, *stop the daemon on this computer when I quit
+  Relvia*.
 - **Shared trust:** every member controls the same daemon with the same rights. Members see
   and cancel each other's downloads, change shares, pair and revoke remote controllers, and
   can export the identity. The daemon logs the Windows user of each local session once it has
@@ -1327,7 +1332,7 @@ Notes:
   following the guide.
 - **Status: mostly done (2026-12-18).** Left: the test pass on spinning disks and network
   drives, the exit test with real people, Flatpak, the optional "Fetch to this computer", and
-  the Windows service's GUI and installer parts (§2b).
+  the Windows service's installer component (§2b).
   - Transfers: `downloads.setSequential` / *Download in Order* picks a download's chunks in
     order. Alternate speed limits (`altUploadLimit` / `altDownloadLimit`) apply on a weekly
     schedule (`schedule {enabled, from, to, days}`; a window may cross midnight), checked

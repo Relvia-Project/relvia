@@ -15,4 +15,24 @@ QString defaultLocal();
 // SHA-256(UTF-8 name). Must match control.sanitizeTag.
 QString sanitizeUserTag(const QString &name);
 
+// The Windows service's control pipe as a QLocalSocket server name, or
+// empty where there is no service (PLAN.md §2b). Must match winsvc.Endpoint.
+QString serviceLocal();
+
+// Whether endpoint names the Windows service's pipe (a bare name or a full
+// \\.\pipe\ path, in any case).
+bool isServiceLocal(const QString &endpoint);
+
+// The SID Windows gives the service called name, as a string: S-1-5-80
+// followed by the SHA-1 of its upper-case UTF-16LE name, read as five
+// little-endian 32-bit numbers. Must match winsvc.ServiceSID.
+QString serviceSid(const QString &name);
+
+// The service's name in the service manager (winsvc.Name).
+inline constexpr char16_t ServiceName[] = u"Relvia";
+
+// Whether the Relvia service is installed on this computer, running or
+// not. Always false outside Windows.
+bool serviceInstalled();
+
 } // namespace Endpoint

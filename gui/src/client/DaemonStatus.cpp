@@ -22,5 +22,6 @@ DaemonStatus DaemonStatus::fromJson(const QJsonObject &o)
     s.logDir = o.value(u"logDir"_s).toString();
     s.setupDone = o.value(u"setupDone"_s).toBool(true);
     s.pathSeparator = o.value(u"pathSeparator"_s).toString();
+    s.service = o.value(u"service"_s).toBool(false);
     return s;
 }

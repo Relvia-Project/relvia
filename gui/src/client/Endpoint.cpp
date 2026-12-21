@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QtGlobal>
 
-#ifndef Q_OS_WIN
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -49,6 +51,60 @@ QString defaultLocal()
     if (!runtime.isEmpty() && QDir::isAbsolutePath(runtime))
         return runtime + u"/relvia/daemon.sock"_s;
     return QDir::tempPath() + u"/relvia-%1/daemon.sock"_s.arg(::getuid());
+#endif
+}
+
+QString serviceLocal()
+{
+#ifdef Q_OS_WIN
+    return u"relvia"_s;
+#else
+    return {};
+#endif
+}
+
+bool isServiceLocal(const QString &endpoint)
+{
+    const QString service = serviceLocal();
+    if (service.isEmpty())
+        return false;
+    QString name = endpoint;
+    if (name.startsWith(u"\\\\.\\pipe\\"_s, Qt::CaseInsensitive))
+        name = name.mid(9);
+    return name.compare(service, Qt::CaseInsensitive) == 0;
+}
+
+QString serviceSid(const QString &name)
+{
+    QByteArray utf16le;
+    for (const QChar c : name.toUpper()) {
+        utf16le.append(char(c.unicode() & 0xff));
+        utf16le.append(char(c.unicode() >> 8));
+    }
+    const QByteArray sum = QCryptographicHash::hash(utf16le, QCryptographicHash::Sha1);
+    QString sid = u"S-1-5-80"_s;
+    for (qsizetype i = 0; i + 4 <= sum.size(); i += 4) {
+        const auto b = [&](qsizetype j) { return quint32(quint8(sum[i + j])); };
+        sid += u'-' + QString::number(b(0) | b(1) << 8 | b(2) << 16 | b(3) << 24);
+    }
+    return sid;
+}
+
+bool serviceInstalled()
+{
+#ifdef Q_OS_WIN
+    // Any user may ask the service manager whether a service exists.
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm)
+        return false;
+    SC_HANDLE svc = OpenServiceW(scm, reinterpret_cast<LPCWSTR>(ServiceName), SERVICE_QUERY_STATUS);
+    const bool installed = svc != nullptr;
+    if (svc)
+        CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return installed;
+#else
+    return false;
 #endif
 }
 

@@ -33,6 +33,7 @@ public:
         Timeout,      // no connection within the timeout
         Tls,          // TLS handshake failed
         PinMismatch,  // the daemon's certificate isn't the pinned one
+        AccessDenied, // a local endpoint exists, but its ACL doesn't let us in
         Other,
     };
     Q_ENUM(ConnectError)

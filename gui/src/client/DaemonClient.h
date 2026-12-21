@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include <functional>
 #include <initializer_list>
 
 // Manages the connection to one daemon (a connection profile): connects,
@@ -38,6 +39,9 @@ public:
                  // give it): never logs in with an empty one
         IncompatibleVersion, // the daemon's API version is outside what we
                              // support: update one side (retries slowly)
+        ServiceDenied, // the Windows service runs, but its group doesn't
+                       // include us: an administrator must add us, and we
+                       // must sign in again
     };
     Q_ENUM(Problem)
 
@@ -60,6 +64,17 @@ public:
     void setDaemonExecutable(const QString &path) { m_daemonExe = path; }
     // Extra arguments passed to a launched daemon.
     void setDaemonArguments(const QStringList &args) { m_daemonArgs = args; }
+
+    // The Windows service (PLAN.md §2b) stands in for a daemon of our own
+    // on the default local profile: when nothing listens on our endpoint,
+    // its pipe is tried, and while it is installed no daemon of our own is
+    // launched. Tests replace its endpoint (empty: no service) and the
+    // check whether it is installed.
+    void setServiceEndpoint(const QString &endpoint);
+    void setServiceInstalledCheck(std::function<bool()> check) { m_serviceInstalled = std::move(check); }
+    // Whether the last connection attempt (or the connection) uses the
+    // service's pipe.
+    bool viaService() const { return m_viaService; }
 
     void start();
     // Retry immediately (e.g. the user clicked "Retry"); also re-allows
@@ -104,6 +119,8 @@ private:
     QString incompatibleMessage(const DaemonStatus &st) const;
     bool launchDaemon();
     void setState(State s);
+    // The service's endpoint for the current profile, or empty.
+    QString serviceEndpoint() const;
 
     JsonRpcConnection *m_rpc;
     ConnectionProfile m_profile;
@@ -118,4 +135,9 @@ private:
     int m_retryDelayMs;
     bool m_launched = false;
     QElapsedTimer m_launchClock;
+
+    QString m_serviceEndpoint;
+    bool m_serviceEndpointSet = false;
+    std::function<bool()> m_serviceInstalled;
+    bool m_viaService = false;
 };

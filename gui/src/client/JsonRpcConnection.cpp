@@ -11,7 +11,12 @@
 #include <algorithm>
 
 #ifdef Q_OS_WIN
+#include "client/Endpoint.h"
+
 #include <qt_windows.h>
+
+#include <aclapi.h>
+#include <sddl.h>
 
 #include <vector>
 #endif
@@ -58,6 +63,28 @@ bool pipeServerIsUs(HANDLE pipe)
     return !theirs.empty() && !ours.empty()
            && EqualSid(reinterpret_cast<const TOKEN_USER *>(theirs.data())->User.Sid,
                        reinterpret_cast<const TOKEN_USER *>(ours.data())->User.Sid);
+}
+
+// Whether the Relvia service owns a pipe. Other users can't read the
+// service's token, so the service sets itself as its pipe's owner, which
+// only an administrator could fake (control.checkPipeOwner).
+bool pipeOwnedByService(HANDLE pipe)
+{
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr,
+                        nullptr, nullptr, &sd)
+        != ERROR_SUCCESS)
+        return false;
+    bool ok = false;
+    LPWSTR str = nullptr;
+    if (owner && ConvertSidToStringSidW(owner, &str)) {
+        ok = QString::fromWCharArray(str)
+             == Endpoint::serviceSid(QString::fromUtf16(Endpoint::ServiceName));
+        LocalFree(str);
+    }
+    LocalFree(sd);
+    return ok;
 }
 
 } // namespace
@@ -121,7 +148,9 @@ void JsonRpcConnection::connectLocal(const QString &endpoint)
     connect(m_local, &QLocalSocket::connected, this, [this] {
 #ifdef Q_OS_WIN
         // On Windows the descriptor is the pipe's HANDLE.
-        if (!pipeServerIsUs(reinterpret_cast<HANDLE>(m_local->socketDescriptor()))) {
+        const auto pipe = reinterpret_cast<HANDLE>(m_local->socketDescriptor());
+        if (!pipeServerIsUs(pipe)
+            && !(Endpoint::isServiceLocal(m_local->serverName()) && pipeOwnedByService(pipe))) {
             connectFailed(ConnectError::Other,
                           tr("Another program, not your Relvia daemon, is using the daemon's "
                              "connection name. Relvia won't talk to it."));
@@ -137,7 +166,9 @@ void JsonRpcConnection::connectLocal(const QString &endpoint)
             return; // the disconnected signal handles a broken connection
         const bool noListener = e == QLocalSocket::ServerNotFoundError
                                 || e == QLocalSocket::ConnectionRefusedError;
-        connectFailed(noListener ? ConnectError::NoListener : ConnectError::Other,
+        connectFailed(noListener                               ? ConnectError::NoListener
+                      : e == QLocalSocket::SocketAccessError ? ConnectError::AccessDenied
+                                                               : ConnectError::Other,
                       m_local->errorString());
     });
     m_connectTimer.start(ConnectTimeoutMs);

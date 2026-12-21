@@ -2,6 +2,7 @@
 #include "views/DisconnectedPage.h"
 
 #include "client/ConnectionProfile.h"
+#include "client/Endpoint.h"
 #include "views/UiHelpers.h"
 
 #include <QDir>
@@ -99,7 +100,10 @@ void DisconnectedPage::refresh()
                                         : TokenStatus::Found;
     const QString keychain = m_profiles->secretStoreName();
     m_retry->setVisible(!busy);
-    m_retry->setText(problem == DaemonClient::Problem::NoToken ? tr("&Try Again") : tr("&Retry Now"));
+    m_retry->setText(problem == DaemonClient::Problem::NoToken
+                             || problem == DaemonClient::Problem::ServiceDenied
+                         ? tr("&Try Again")
+                         : tr("&Retry Now"));
     m_pairAgain->setVisible(!busy && !profile.isLocal()
                             && (problem == DaemonClient::Problem::NotAuthorized
                                 || problem == DaemonClient::Problem::IdentityChanged
@@ -108,9 +112,12 @@ void DisconnectedPage::refresh()
     m_pairAgain->setDefault(m_pairAgain->isVisible() && tokenStatus != TokenStatus::Unavailable);
     m_retry->setDefault(!m_pairAgain->isDefault());
     m_manage->setVisible(!busy);
-    m_endpoint->setText(profile.isLocal()
-                            ? tr("Endpoint: %1").arg(QDir::toNativeSeparators(profile.target()))
-                            : tr("Daemon: %1").arg(profile.target()));
+    if (!profile.isLocal())
+        m_endpoint->setText(tr("Daemon: %1").arg(profile.target()));
+    else if (m_client->viaService())
+        m_endpoint->setText(tr("Endpoint: %1 (the Relvia service)").arg(Endpoint::serviceLocal()));
+    else
+        m_endpoint->setText(tr("Endpoint: %1").arg(QDir::toNativeSeparators(profile.target())));
 
     switch (state) {
     case State::Connecting:
@@ -153,6 +160,9 @@ void DisconnectedPage::refresh()
                                    .arg(keychain);
             }
             break;
+        case DaemonClient::Problem::ServiceDenied:
+            m_title->setText(tr("Your account can't use the Relvia service"));
+            break; // lastError says how to get access
         case DaemonClient::Problem::IncompatibleVersion:
             m_title->setText(profile.isLocal()
                                  ? tr("The Relvia daemon doesn't match this version of Relvia")

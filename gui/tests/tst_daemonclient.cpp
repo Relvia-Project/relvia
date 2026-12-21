@@ -9,6 +9,14 @@
 #include <QTest>
 #include <QUuid>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+
+#include <sddl.h>
+
+#include <string>
+#endif
+
 using namespace Qt::StringLiterals;
 
 class TestDaemonClient : public QObject
@@ -131,6 +139,97 @@ private Q_SLOTS:
         QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
         QVERIFY(c.lastError().contains(QStringLiteral("invalid")));
     }
+
+    static QString missingEndpoint()
+    {
+        return QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128);
+    }
+
+    // With nothing listening on our endpoint, the Windows service's pipe
+    // is used.
+    void fallsBackToService()
+    {
+        FakeDaemon service;
+        service.on("daemon.status", [](const QJsonValue &, bool &) {
+            QJsonObject st = statusJson();
+            st.insert("service", true);
+            return st;
+        });
+        QVERIFY(service.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(missingEndpoint()));
+        c.setServiceEndpoint(service.name());
+        c.setDaemonExecutable({});
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(c.viaService());
+        QVERIFY(c.status().service);
+
+        // Our own daemon comes first when it runs.
+        FakeDaemon own;
+        own.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        QVERIFY(own.listen());
+        c.setProfile(ConnectionProfile::makeLocal(own.name()));
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(!c.viaService());
+        QVERIFY(!c.status().service);
+        QCOMPARE(service.callCount("daemon.status"), 1);
+    }
+
+    // While the service is installed, even stopped (it starts a little
+    // after Windows does), no daemon of our own is launched: it would be a
+    // second identity.
+    void installedServiceBlocksLaunch()
+    {
+        for (const bool installed : {true, false}) {
+            DaemonClient c;
+            c.setProfile(ConnectionProfile::makeLocal(missingEndpoint()));
+            c.setServiceEndpoint(missingEndpoint());
+            c.setServiceInstalledCheck([installed] { return installed; });
+            // Doesn't exist: an attempt to launch it fails, which shows.
+            c.setDaemonExecutable(QStringLiteral("relviad-test-missing.exe"));
+            c.start();
+            QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
+            if (installed) {
+                QVERIFY2(c.lastError().contains("service"_L1), qPrintable(c.lastError()));
+                QCOMPARE(c.problem(), DaemonClient::Problem::None); // retries until it runs
+                QVERIFY(c.secondsUntilRetry() > 0);
+            } else {
+                QVERIFY2(c.lastError().contains("Could not start"_L1), qPrintable(c.lastError()));
+            }
+        }
+    }
+
+#ifdef Q_OS_WIN
+    // The service runs, but its group doesn't include us: say how to get
+    // access, and don't keep retrying (membership changes need a new
+    // sign-in).
+    void serviceDenied()
+    {
+        const QString name = missingEndpoint();
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        QVERIFY(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1,
+                                                                     &sd, nullptr));
+        SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+        const std::wstring path = (QStringLiteral("\\\\.\\pipe\\") + name).toStdWString();
+        HANDLE pipe = CreateNamedPipeW(path.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096,
+                                       0, &sa);
+        LocalFree(sd);
+        QVERIFY(pipe != INVALID_HANDLE_VALUE);
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(missingEndpoint()));
+        c.setServiceEndpoint(name);
+        c.setDaemonExecutable({});
+        c.start();
+        QTRY_COMPARE(c.problem(), DaemonClient::Problem::ServiceDenied);
+        QCOMPARE(c.state(), DaemonClient::State::Disconnected);
+        QVERIFY2(c.lastError().contains("Relvia Users"_L1), qPrintable(c.lastError()));
+        QCOMPARE(c.secondsUntilRetry(), 0);
+        CloseHandle(pipe);
+    }
+#endif
 
     // End-to-end with the real daemon: set RELVIA_DAEMON to the relviad
     // binary (CI does). The GUI launches it, connects and shuts it down.
