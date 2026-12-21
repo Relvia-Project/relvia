@@ -40,7 +40,7 @@ version: $VERSION
 section: net
 priority: optional
 maintainer: DrakiaXYZ <565558+TheDgtl@users.noreply.github.com>
-homepage: https://git.drakia.xyz/Relvia/relvia
+homepage: https://github.com/Relvia-Project/relvia
 license: GPL-3.0-or-later
 description: |
   Friend-to-friend file sharing: the desktop app
