@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relvia: file sharing between friends</title>
+<meta name="description" content="Relvia shares files between friends. Search and download from the people you add, with no central server and no accounts. For Windows, Linux and NAS.">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="relvia-256.png">
+<link rel="stylesheet" href="style.css">
+<script src="zoom.js" defer></script>
+</head>
+<body>
+
+<div class="wrap">
+
+<header class="top">
+  <a class="brand" href="/"><img src="logo.svg" alt="">Relvia</a>
+  <nav>
+    <a href="/download">Download</a>
+    <a href="https://github.com/Relvia-Project/relvia#readme">Guide</a>
+    <a href="https://github.com/Relvia-Project/relvia">Source</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="hero">
+  <div>
+    <h1>Share files with your friends. Search and download theirs.</h1>
+    <p class="lead">Relvia connects your computer to the people you trust, and to nobody else.
+    There is no central server and no account to sign up for.</p>
+    <p>It's free software for Windows and Linux, and it can run locally, or remotely on a NAS or server that you control from
+    your desktop.</p>
+    <div class="actions">
+      <a class="button" href="/download">Download Relvia</a>
+      <a class="button secondary" href="https://github.com/Relvia-Project/relvia"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>Source code on GitHub</a>
+    </div>
+  </div>
+  <figure class="shot">
+    <a class="zoom" href="img/search-light.png">
+      <picture>
+        <source srcset="img/search-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="img/search-light.png" width="1040" height="620" alt="Relvia’s Search tab with results for “lisbon” from Priya, Sam, Jonas and Mei, including a drone video three friends have">
+      </picture>
+    </a>
+  </figure>
+</section>
+
+<section class="section" id="start">
+  <h2>Getting started</h2>
+  <div>
+    <ol class="steps">
+      <li>Install Relvia and choose the folders you want to share. You can add more later.</li>
+      <li>Copy your friend code from <b>Friends ▸ Copy My Friend Code</b> and send it to a
+      friend however you like: chat, email, a text message.</li>
+      <li>Your friend pastes it into <b>Add Friend</b>. Only one of you has to do this. The
+      other gets a friend request the first time you connect.</li>
+      <li>Search the files of all your friends, or browse one friend's folders the way
+      you would in a file manager. Double-click to download.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="section" id="privacy">
+  <h2>Who sees what</h2>
+  <div>
+    <p>Each shared folder goes to all your friends or only the ones you pick. Friends who
+    aren't on the list never see the folder, not even its name. To check, open
+    <b>Browse ▸ My Shares</b> and pick a friend under <b>Show</b>: you see exactly what they
+    see.</p>
+    <p>Only people you have added can connect to you, and every connection is encrypted.
+    A friend code holds your public key and the addresses where you can be reached. It isn't
+    secret, but anyone who adds it can see what you share with them. If you want to be sure a
+    code really came from your friend, read the fingerprint to each other over voice chat.</p>
+    <p>You can turn friend requests off, and block anyone who sends ones you don't want.</p>
+  </div>
+  <figure class="shot">
+    <a class="zoom" href="img/myshares-light.png">
+      <picture>
+        <source srcset="img/myshares-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="img/myshares-light.png" width="1040" height="480" loading="lazy" alt="Browse showing My Shares as Sam sees them: Music and Photos, without the Family folder that is shared only with Priya">
+      </picture>
+    </a>
+  </figure>
+</section>
+
+<section class="section" id="downloads">
+  <h2>Downloads</h2>
+  <div>
+    <p>When several friends have the same file, Relvia fetches pieces of it from all of them
+    at once. Downloads keep running with the window closed and carry on after a restart, or
+    when a friend who went offline comes back.</p>
+    <p>Upload and download speed can be capped overall or per friend, with a second set of
+    limits on a weekly schedule if you want Relvia to back off during working hours.</p>
+  </div>
+  <figure class="shot">
+    <a class="zoom" href="img/transfers-light.png">
+      <picture>
+        <source srcset="img/transfers-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="img/transfers-light.png" width="1040" height="580" loading="lazy" alt="The Transfers tab: a 1.4 GiB video downloading from Priya, Jonas and Sam at once, with the pieces each friend sent">
+      </picture>
+    </a>
+  </figure>
+</section>
+
+<section class="section" id="network">
+  <h2>Routers and ports</h2>
+  <div>
+    <p>Usually nothing needs setting up. Relvia asks your router to open UDP port 47530,
+    finds friends on the same network by itself, and when neither side is reachable it tries
+    to connect through both routers at once. If that doesn't work, forward UDP 47530 on your
+    router manually.</p>
+    <p>If two of your friends can't reach each other at all, a third friend can relay
+    between them. Relaying is off by default, and uses an encrypted tunnel that the relaying friend
+    can't read.</p>
+  </div>
+</section>
+
+<section class="section" id="nas">
+  <h2>On a NAS or server</h2>
+  <div>
+    <p>The part of Relvia that does the work runs without a screen, in Docker or as a systemd
+    service, on amd64, arm64 and 32-bit ARM. Pair the desktop app with it and use it as if it
+    were local. Your NAS stays online when your PC is off, so friends can still download from
+    you.</p>
+<pre><code>docker pull ghcr.io/relvia-project/relvia:latest
+
+relvia code                  <span class="c"># print your friend code</span>
+relvia shares add ~/Music    <span class="c"># share a folder</span>
+relvia search lisbon         <span class="c"># search friends' files</span>
+relvia net                   <span class="c"># can friends reach you?</span></code></pre>
+    <p><a href="https://github.com/Relvia-Project/relvia/blob/main/docs/headless.md">Setting
+    up Relvia on a NAS</a> covers Synology, QNAP, Unraid and TrueNAS, ports, and backups.</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <span>© 2026 DrakiaXYZ. Relvia is free software under the
+  <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU GPL</a>, version 3 or later.</span>
+  <span>
+    <a href="https://github.com/Relvia-Project/relvia">Source</a> ·
+    <a href="https://github.com/Relvia-Project/relvia/issues">Report a problem</a>
+  </span>
+</footer>
+
+</div>
+</body>
+</html>

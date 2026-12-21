@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Relvia logo. gui/src/views/AppIcon.cpp draws the same shapes: keep the two in step. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="11.95 11.15 186 186">
+  <g fill="none" stroke="#20746a" stroke-width="5.5" stroke-linecap="round">
+    <path d="M109.23351 54.104721 108.19435 82.563311"/>
+    <path d="M158.34307 71.402761 122.96026 90.509561"/>
+    <path d="M127.87685 43.342238 159.00462 58.176231"/>
+    <path d="M123.44836 111.22027 149.69869 129.07748"/>
+    <path d="M87.516342 165.21689 57.333449 151.63273"/>
+    <path d="M45.535475 92.098641 41.75527 125.35405"/>
+    <path d="M90.53302 109.61189 55.553304 134.12015"/>
+    <path d="M89.606886 94.062171 64.140199 81.163271"/>
+    <path d="M107.30012 120.09845 106.22065 154.16006"/>
+  </g>
+  <g stroke="#20746a">
+    <circle cx="110.06633" cy="34.087902" r="20.036245" fill="#87ded3" stroke-width="1.17991"/>
+    <circle cx="46.184334" cy="71.816071" r="20.116865" fill="#72cadc" stroke-width="1.18279"/>
+    <circle cx="174.47989" cy="65.518448" r="16.892109" fill="#75cbd9" stroke-width="0.993188"/>
+    <circle cx="107.26235" cy="101.35176" r="18.665724" fill="#76b8eb" stroke-width="1"/>
+    <circle cx="105.59017" cy="174.21002" r="20.036245" fill="#8ad5f7" stroke-width="1.17805"/>
+    <circle cx="163.47304" cy="138.75583" r="16.569633" fill="#77b2ed" stroke-width="0.974227"/>
+    <circle cx="38.533848" cy="144.83557" r="20.036245" fill="#74c0e8" stroke-width="1.17805"/>
+  </g>
+</svg>
