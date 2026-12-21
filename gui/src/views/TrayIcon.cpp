@@ -98,10 +98,14 @@ void TrayIcon::updateState()
         if (m_friends->isLoaded()) {
             const int total = int(m_friends->friends().size());
             lines.append(total == 0 ? tr("No friends yet")
-                                    : tr("%1 of %n friend(s) online", nullptr, total).arg(m_friends->onlineCount()));
+                                    : (total == 1 ? tr("%1 of 1 friend online")
+                                                  : tr("%1 of %n friends online", nullptr, total))
+                                        .arg(m_friends->onlineCount()));
         }
         if (!m_friends->requests().isEmpty())
-            lines.append(tr("%n friend request(s)", nullptr, int(m_friends->requests().size())));
+            lines.append(m_friends->requests().size() == 1
+                             ? tr("1 friend request")
+                             : tr("%n friend requests", nullptr, int(m_friends->requests().size())));
     }
     m_tray->setToolTip(lines.join(u'\n'));
 }

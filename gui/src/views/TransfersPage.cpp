@@ -613,7 +613,8 @@ void TransfersPage::cancelSelected()
         QMessageBox box(QMessageBox::Question, tr("Cancel Downloads"),
                         unfinished == 1 && s.downloads.size() == 1
                             ? tr("Cancel downloading %1?").arg(s.downloads.first()->name)
-                            : tr("Cancel %n unfinished downloads?", nullptr, int(unfinished)),
+                            : unfinished == 1 ? tr("Cancel 1 unfinished download?")
+                                              : tr("Cancel %n unfinished downloads?", nullptr, int(unfinished)),
                         QMessageBox::NoButton, this);
         box.setInformativeText(tr("What has been downloaded so far is deleted. Completed files "
                                   "stay where they are."));

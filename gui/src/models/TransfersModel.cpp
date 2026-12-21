@@ -505,7 +505,8 @@ QVariant DownloadsModel::groupData(const Top &t, int column, int role) const
         case ProgressColumn:
             return percent(tot.done, tot.size);
         case StatusColumn: {
-            const QString files = tr("%1 of %n files", nullptr, tot.files).arg(tot.completed);
+            const QString files = tot.files == 1 ? tr("%1 of 1 file").arg(tot.completed)
+                                                 : tr("%1 of %n files", nullptr, tot.files).arg(tot.completed);
             const QString state = tot.state();
             if (state == "active"_L1)
                 return tr("Downloading (%1)").arg(files);
@@ -515,7 +516,7 @@ QVariant DownloadsModel::groupData(const Top &t, int column, int role) const
                 return tr("Paused (%1)").arg(files);
             if (state == "failed"_L1)
                 return tr("%n failed", nullptr, tot.failed) + u" ("_s + files + u')';
-            return tr("Completed (%n files)", nullptr, tot.files);
+            return tot.files == 1 ? tr("Completed (1 file)") : tr("Completed (%n files)", nullptr, tot.files);
         }
         case SpeedColumn:
             return tot.rate > 0 ? TransferFormat::rate(tot.rate) : QString();

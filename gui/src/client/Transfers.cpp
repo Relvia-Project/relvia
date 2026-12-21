@@ -232,7 +232,7 @@ QString TransferFormat::eta(qint64 seconds)
         return QCoreApplication::translate("TransferFormat", "%1 h %2 min")
             .arg(hours)
             .arg(minutes % 60);
-    return QCoreApplication::translate("TransferFormat", "%n days", nullptr, int(hours / 24));
+    return QCoreApplication::translate("TransferFormat", "%n days", nullptr, int(hours / 24)); // 2 or more
 }
 
 QString downloadGroupRoot(const QList<const Download *> &members)

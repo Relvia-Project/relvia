@@ -269,7 +269,8 @@ void DownloadDetailPane::showDetail(const DownloadDetail &det)
 
     QString summary;
     if (d.isActive()) {
-        summary = tr("%1 of %2 pieces, from %n friend(s)", nullptr, d.sources)
+        summary = (d.sources == 1 ? tr("%1 of %2 pieces, from 1 friend")
+                                   : tr("%1 of %2 pieces, from %n friends", nullptr, d.sources))
                       .arg(QLocale().toString(d.chunksDone), QLocale().toString(d.chunks));
     } else if (d.isCompleted()) {
         summary = tr("Completed");

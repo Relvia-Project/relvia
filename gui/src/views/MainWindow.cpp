@@ -371,7 +371,8 @@ void MainWindow::updateFriendsSummary()
         m_friendsIcon->setPixmap(
             StatusIcon::dot(online > 0 ? StatusIcon::online() : StatusIcon::offline()).pixmap(10, 10));
         m_friendsText->setText(total == 0 ? tr("No friends yet")
-                                          : tr("%1/%2 friends online").arg(online).arg(total));
+                                          : total == 1 ? tr("%1/1 friend online").arg(online)
+                                                       : tr("%1/%2 friends online").arg(online).arg(total));
     }
     // Show pending requests on the tab.
     if (m_friendsRow >= 0) {

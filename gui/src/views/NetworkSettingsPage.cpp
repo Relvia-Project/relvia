@@ -378,7 +378,9 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
                 failed << tr("%1: %2").arg(a.value("server"_L1).toString(), a.value("error"_L1).toString());
         }
         stunText = stunState == "ok"_L1
-                       ? tr("%n server(s) answered at %1.", nullptr, answered).arg(shortTime(stun.value("at"_L1)))
+                       ? (answered == 1 ? tr("1 server answered at %1.")
+                                         : tr("%n servers answered at %1.", nullptr, answered))
+                             .arg(shortTime(stun.value("at"_L1)))
                        : tr("No server answered (%1).").arg(shortTime(stun.value("at"_L1)));
         if (!failed.isEmpty())
             stunText += u'\n' + failed.join(u'\n');
@@ -397,9 +399,11 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
                                 + 2);
     const int unreachable = s.value("unreachableFriends"_L1).toInt();
     m_unreachable->setText(unreachable == 0 ? QString()
-                                            : tr("%n friend(s) couldn't be reached by any method "
-                                                 "lately. The Friends page says why.",
-                                                 nullptr, unreachable));
+                                            : unreachable == 1 ? tr("1 friend couldn't be reached by any method lately. "
+                                                                       "The Friends page says why.")
+                                                                  : tr("%n friends couldn't be reached by any method "
+                                                                       "lately. The Friends page says why.",
+                                                                       nullptr, unreachable));
     m_unreachable->setVisible(unreachable > 0);
 
     // Settings, unless the user is editing them.
@@ -455,7 +459,8 @@ void NetworkSettingsPage::applyStatus(const QJsonObject &s)
     else if (circuits.isEmpty())
         m_relayStatus->setText(tr("Not relaying for anyone right now."));
     else
-        m_relayStatus->setText(tr("Relaying %n connection(s):", nullptr, int(circuits.size())) +
+        m_relayStatus->setText((circuits.size() == 1 ? tr("Relaying 1 connection:")
+                                                      : tr("Relaying %n connections:", nullptr, int(circuits.size()))) +
                                u'\n' + circuits.join(u'\n'));
 }
 

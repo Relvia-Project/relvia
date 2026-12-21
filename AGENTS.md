@@ -71,7 +71,9 @@ Rules and practical notes for anyone changing this repository, people and coding
   used: check "since Qt 6.x" in the docs.
 - `relvia_client` (`gui/src/client/`) must not depend on Qt Widgets or Gui.
 - **User-visible text** goes through `tr()`. Until translations exist, write singular and
-  plural forms out explicitly instead of `%n`, which shows literally without a translator.
+  plural forms out explicitly: `n == 1 ? tr("1 friend") : tr("%n friends", nullptr, n)`.
+  Without a translator `%n` still becomes the number, but nothing picks the plural form, so
+  `%n friend(s)` shows as written and `%n files` reads "1 files".
 - Title case for window titles, buttons, menu items and actions, with an `&` accelerator and
   `…` when the action opens a dialog (`&Pair Again…`). Sentence case for messages, with
   typographic quotes (`“%1”`).

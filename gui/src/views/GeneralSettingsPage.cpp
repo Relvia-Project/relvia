@@ -457,7 +457,8 @@ void GeneralSettingsPage::confirmImport(const QByteArray &data, const QString &p
 {
     const Identity &cur = m_friends->identity();
     const QString made = QLocale().toString(r.createdAt.toLocalTime(), QLocale::ShortFormat);
-    QString text = tr("This backup of <b>%1</b> (%2) was made %3. It has %n friend(s).", nullptr, r.friends)
+    QString text = (r.friends == 1 ? tr("This backup of <b>%1</b> (%2) was made %3. It has 1 friend.")
+                                    : tr("This backup of <b>%1</b> (%2) was made %3. It has %n friends.", nullptr, r.friends))
                        .arg(r.name.toHtmlEscaped(), r.fingerprint, made);
     if (r.same) {
         if (r.newFriends == 0) {
@@ -468,8 +469,9 @@ void GeneralSettingsPage::confirmImport(const QByteArray &data, const QString &p
             return;
         }
         text += u"<p>"_s
-                + tr("It's the identity you have now. Importing adds %n friend(s) missing here.",
-                     nullptr, r.newFriends);
+                + (r.newFriends == 1 ? tr("It's the identity you have now. Importing adds 1 friend missing here.")
+                                     : tr("It's the identity you have now. Importing adds %n friends missing here.",
+                                          nullptr, r.newFriends));
     } else {
         text += u"<p>"_s
                 + tr("Importing replaces your identity <b>%1</b> (%2). Friends who know you by it "

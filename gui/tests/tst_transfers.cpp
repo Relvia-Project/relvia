@@ -223,6 +223,42 @@ private Q_SLOTS:
         QVERIFY(!s.isLoaded());
     }
 
+    // A folder's summary writes the number of files out in the singular or
+    // plural (no translator picks the form for "%n").
+    void folderSummaryPlurals()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        const QJsonArray list{download(1, 7, "a.txt", "completed", 10, 10, 1),
+                              download(2, 8, "b.txt", "completed", 10, 10, 2),
+                              download(3, 8, "c.txt", "completed", 10, 10, 3),
+                              download(4, 9, "d.txt", "queued", 10, 0, 4)};
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list},
+                               {"groups", QJsonArray{QJsonObject{{"id", 7}, {"name", "One"}, {"dir", "/dl"}},
+                                                     QJsonObject{{"id", 8}, {"name", "Two"}, {"dir", "/dl"}},
+                                                     QJsonObject{{"id", 9}, {"name", "Queued"}, {"dir", "/dl"}}}}};
+        });
+        d.on("uploads.list", [](const QJsonValue &, bool &) {
+            return QJsonObject{{"uploads", QJsonArray{}}, {"bytesPerSec", 0}};
+        });
+        QVERIFY(d.listen());
+
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        TransfersService s(&c);
+        DownloadsModel model(&s);
+        c.start();
+        QVERIFY(wait(s, [&] { return s.isLoaded() && model.rowCount() == 3; }));
+        const auto status = [&](qint64 group) {
+            return model.data(model.indexOfGroup(group).siblingAtColumn(DownloadsModel::StatusColumn)).toString();
+        };
+        QCOMPARE(status(7), u"Completed (1 file)"_s);
+        QCOMPARE(status(8), u"Completed (2 files)"_s);
+        QCOMPARE(status(9), u"Queued (0 of 1 file)"_s);
+    }
+
     // A list in pages: they're put together, state events that arrive
     // between pages apply only over older pages, and a list that changes
     // between pages is loaded again.

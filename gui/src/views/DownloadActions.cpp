@@ -164,7 +164,8 @@ void DownloadActions::downloadFolder(const QString &friendId, qint64 shareId, co
                                                         Ui::sentence(e->message));
                                    return;
                                }
-                               Q_EMIT message(tr("Downloading %1 (%n files, %2)", nullptr, r->files)
+                               Q_EMIT message((r->files == 1 ? tr("Downloading %1 (1 file, %2)")
+                                                                  : tr("Downloading %1 (%n files, %2)", nullptr, r->files))
                                                   .arg(r->group.name,
                                                        QLocale().formattedDataSize(
                                                            r->bytes, 1, QLocale::DataSizeIecFormat)));

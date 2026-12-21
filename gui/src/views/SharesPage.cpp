@@ -33,7 +33,8 @@ QString indexSummary(const IndexStatus &st)
         return {};
     if (st.state == "scanning"_L1 && st.filesTotal == 0)
         return SharesPage::tr("Scanning shared folders…");
-    QString s = SharesPage::tr("Indexing %1 of %2 files (%3 of %4)")
+    QString s = (st.filesTotal == 1 ? SharesPage::tr("Indexing %1 of %2 file (%3 of %4)")
+                                     : SharesPage::tr("Indexing %1 of %2 files (%3 of %4)"))
                     .arg(QLocale().toString(st.filesDone), QLocale().toString(st.filesTotal),
                          formatBytes(st.bytesDone), formatBytes(st.bytesTotal));
     if (st.isPaused())

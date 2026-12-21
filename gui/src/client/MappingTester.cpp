@@ -70,7 +70,8 @@ void testPathMapping(DaemonClient *client, const PathMapping &mapping, QObject *
             QString detail;
             switch (r) {
             case MappingCheck::Ok:
-                detail = tr("Both folders have the same %n entries.", nullptr, int(remote.size()));
+                detail = remote.size() == 1 ? tr("Both folders have the same entry.")
+                                             : tr("Both folders have the same %n entries.", nullptr, int(remote.size()));
                 break;
             case MappingCheck::Partial:
                 detail = tr("Some entries match, others differ or are missing. The folders may be "
