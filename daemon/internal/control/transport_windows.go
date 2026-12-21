@@ -29,9 +29,9 @@ func ListenLocal(endpoint string) (net.Listener, error) {
 	return listenPipe(endpoint, fmt.Sprintf("D:P(D;;GA;;;NU)(A;;GA;;;%s)(A;;GA;;;SY)", sid))
 }
 
-// ListenShared creates the control pipe of the Windows service (PLAN.md
-// §2b). Besides the current user (the service) and SYSTEM, it grants
-// access to the members of the local group with the SID group. The
+// ListenShared creates the control pipe of the Windows service. Besides
+// the current user (the service) and SYSTEM, it grants access to the
+// members of the local group with the SID group. The
 // current user owns it: clients that can't read the service's token
 // recognise the service by that.
 func ListenShared(endpoint, group string) (net.Listener, error) {

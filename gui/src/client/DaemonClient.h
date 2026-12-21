@@ -67,7 +67,7 @@ public:
     // Extra arguments passed to a launched daemon.
     void setDaemonArguments(const QStringList &args) { m_daemonArgs = args; }
 
-    // The Windows service (PLAN.md §2b) stands in for a daemon of our own
+    // The Windows service stands in for a daemon of our own
     // on the default local profile: when nothing listens on our endpoint,
     // its pipe is tried, and while it is installed no daemon of our own is
     // launched. Tests replace its endpoint (empty: no service) and the

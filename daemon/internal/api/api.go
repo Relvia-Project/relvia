@@ -27,8 +27,7 @@ type Status struct {
 	SetupDone     bool   `json:"setupDone"`
 	PathSeparator string `json:"pathSeparator"`
 	// Service is true when the daemon runs as the Windows service, shared
-	// by the members of a local group (PLAN.md §2b). daemon.shutdown is
-	// then refused. Absent from older daemons: false.
+	// by the members of a local group. daemon.shutdown is then refused. Absent from older daemons: false.
 	Service bool `json:"service,omitempty"`
 }
 
@@ -1035,7 +1034,7 @@ type NetStatus struct {
 }
 
 // UpdateStatus is the result of update.status and update.checkNow, and the
-// payload of update.changed (PLAN.md Phase 7b).
+// payload of update.changed.
 type UpdateStatus struct {
 	// Check: the daemon checks once a day whether a newer Relvia exists
 	// (off until the user turns it on).

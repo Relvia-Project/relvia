@@ -3,8 +3,7 @@
 # Releases Relvia when a version tag (v1.2.3) reaches the GitHub mirror:
 # CI first, then every package (packaging/README.md), the Docker image on
 # GHCR, the GitHub release, and last the update manifest on the project's
-# site (PLAN.md Phase 7b), so no daemon announces a release before its files
-# are up.
+# site, so no daemon announces a release before its files are up.
 #
 # Tag in the Forgejo repository with an annotated tag; its message becomes
 # the release notes. A message containing [security] marks a release that

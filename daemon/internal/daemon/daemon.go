@@ -71,7 +71,7 @@ type Options struct {
 	// Ready, if set, is called once the control endpoint is listening.
 	Ready func()
 
-	// Service means the daemon runs as the Windows service (PLAN.md §2b):
+	// Service means the daemon runs as the Windows service:
 	// its endpoint is open to the members of winsvc.Group, and
 	// daemon.shutdown is refused, as the service manager stops it.
 	Service bool

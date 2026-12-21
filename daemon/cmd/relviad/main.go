@@ -63,7 +63,7 @@ func main() {
 type daemonArgs struct {
 	home, endpoint, logLevel, remoteAddr, peerAddr string
 	quiet                                          bool
-	// service: run as the Windows service (PLAN.md §2b).
+	// service: run as the Windows service.
 	service bool
 }
 

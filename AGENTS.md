@@ -1,8 +1,7 @@
 # Working on Relvia
 
 Rules and practical notes for anyone changing this repository, people and coding agents alike.
-[PLAN.md](PLAN.md) explains what Relvia is and why it is built this way: architecture,
-protocols, security model and the phase-by-phase record. This file says how to work on it.
+[README.md](README.md) describes Relvia for its users; this file says how to work on it.
 
 ## Repository map
 
@@ -54,8 +53,8 @@ protocols, security model and the phase-by-phase record. This file says how to w
 - Every source file starts with `SPDX-License-Identifier: GPL-3.0-or-later` (the license is
   GPL-3.0-or-later, copyright DrakiaXYZ).
 - A bug fix comes with a test that fails without the fix.
-- When behaviour or design changes, update the matching section of PLAN.md in the same commit.
-  New control methods and events go in PLAN.md §10.
+- When behaviour changes, update the documentation it affects (README.md, `docs/`,
+  `packaging/README.md`, `gui/README.md`) in the same commit.
 
 ## Daemon (Go)
 
@@ -100,6 +99,6 @@ follows `latest`), so mixed versions are normal. The API is versioned:
   change: the check depends on them.
 
 - The API never assumes the GUI and daemon share a filesystem. Every path in it is a
-  daemon-side path; the GUI translates to local paths only through path mappings (PLAN.md §9a).
+  daemon-side path; the GUI translates to local paths only through path mappings.
 - Friends can never use the control API, and controllers are never peers: separate trust
-  lists on separate ports (PLAN.md §2a, §11).
+  lists on separate ports.

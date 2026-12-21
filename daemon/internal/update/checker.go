@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Scheduling (PLAN.md Phase 7b).
+// Scheduling.
 const (
 	// The first check comes a little after start (or after the check is
 	// turned on), between firstDelayMin and firstDelayMax.

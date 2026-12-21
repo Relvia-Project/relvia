@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package winsvc runs the daemon as a Windows service (PLAN.md §2b): it
+// Package winsvc runs the daemon as a Windows service: it
 // installs and removes the service, manages the local group whose members
 // may control it, and secures its folders. Only the names and the service
 // SID are available on other platforms.

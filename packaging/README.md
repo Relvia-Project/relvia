@@ -144,7 +144,7 @@ start of the `.AppImage` file that mounts the rest, which comes from the AppImag
     the session (not an administrator whose password elevated setup) may control it, and
     nobody else until `relvia service allow-user NAME`. They can use it from their next
     sign-in. Upgrades stop and restart the service; uninstalling removes it and its group,
-    and keeps its data in `%ProgramData%\Relvia`. See PLAN.md §2b. Silently:
+    and keeps its data in `%ProgramData%\Relvia`. Silently:
     `/ALLUSERS /MERGETASKS=service`.
 - `icons/`: rendered from `gui/src/views/AppIcon.cpp` by the `relvia-render-icons` target. Rebuild
   them after changing the logo.

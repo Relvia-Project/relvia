@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Writes the update manifest for a release, packaging/out/v1.json, which is
-# served as https://relvia.drakai.xyz/update/v1.json (PLAN.md Phase 7b).
+# served as https://relvia.drakai.xyz/update/v1.json.
 # Publish it only after the release and all its files are up: daemons that
 # read it tell their users to go and get them.
 #

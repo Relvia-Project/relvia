@@ -16,7 +16,7 @@ QString defaultLocal();
 QString sanitizeUserTag(const QString &name);
 
 // The Windows service's control pipe as a QLocalSocket server name, or
-// empty where there is no service (PLAN.md §2b). Must match winsvc.Endpoint.
+// empty where there is no service. Must match winsvc.Endpoint.
 QString serviceLocal();
 
 // Whether endpoint names the Windows service's pipe (a bare name or a full

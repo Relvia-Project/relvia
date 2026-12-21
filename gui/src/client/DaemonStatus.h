@@ -33,7 +33,7 @@ struct DaemonStatus
     bool setupDone = true;
     QString pathSeparator;
     // The daemon runs as the Windows service, shared by the members of a
-    // local group (PLAN.md §2b): Windows starts and stops it, so
+    // local group: Windows starts and stops it, so
     // daemon.shutdown is refused. Older daemons don't report it.
     bool service = false;
 

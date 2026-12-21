@@ -7,7 +7,7 @@
 ; Components: the app (GUI), the daemon, or both. Installs for the current
 ; user without asking for administrator rights, unless the user chooses
 ; to install for everyone. Only then is the daemon offered as a Windows
-; service (PLAN.md §2b): its program must be somewhere only
+; service: its program must be somewhere only
 ; administrators can change, and installing it needs their rights.
 
 #ifndef AppVersion

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package update learns whether a newer Relvia release exists, from a small
-// manifest on the project's own domain (PLAN.md Phase 7b). It only reads
-// the manifest: nothing is downloaded or installed.
+// manifest on the project's own domain. It only reads the manifest:
+// nothing is downloaded or installed.
 package update
 
 import (
