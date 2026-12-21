@@ -902,9 +902,8 @@ func (m *Manager) Move(ids []int64, where string) error {
 // --- Scheduling ------------------------------------------------------------
 
 type candidate struct {
-	j       *job
-	holders []identity.PeerID
-	fresh   bool
+	j     *job
+	fresh bool
 }
 
 // schedule starts queued downloads, in order, while there are free slots
@@ -930,7 +929,7 @@ func (m *Manager) schedule() {
 		if j.running() {
 			running++
 		} else if j.rec.State == StateQueued {
-			queued = append(queued, candidate{j: j, holders: j.holders, fresh: now.Sub(j.holdersAt) < holdersTTL})
+			queued = append(queued, candidate{j: j, fresh: now.Sub(j.holdersAt) < holdersTTL})
 		}
 	}
 	slots := m.maxActive - running
@@ -939,36 +938,50 @@ func (m *Manager) schedule() {
 	var changed []int64
 	var nextWake time.Duration
 	for _, c := range queued {
-		status := StatusWaiting
-		if slots <= 0 {
-			status = ""
-		} else if wait := c.j.notBefore.Sub(now); wait > 0 {
-			// Retrying after a failure: keep its place but don't block
-			// the downloads behind it.
-			if nextWake == 0 || wait < nextWake {
-				nextWake = wait
-			}
-		} else {
-			if !c.fresh {
-				h, err := m.opts.Store.RemoteHolders(m.ctx, c.j.rec.RootHash, c.j.rec.Size)
-				if err != nil {
-					return
+		if slots > 0 {
+			if wait := c.j.notBefore.Sub(now); wait > 0 {
+				// Retrying after a failure: keep its place but don't
+				// block the downloads behind it.
+				if nextWake == 0 || wait < nextWake {
+					nextWake = wait
 				}
-				c.holders = h
-				m.mu.Lock()
-				c.j.holders, c.j.holdersAt = h, now
-				m.mu.Unlock()
-			}
-			if m.hasSource(c.j, online, friends, now) && m.start(c.j) {
-				slots--
-				changed = append(changed, c.j.rec.ID)
-				continue
+			} else {
+				if !c.fresh {
+					h, err := m.opts.Store.RemoteHolders(m.ctx, c.j.rec.RootHash, c.j.rec.Size)
+					if err != nil {
+						return
+					}
+					m.mu.Lock()
+					c.j.holders, c.j.holdersAt = h, now
+					m.mu.Unlock()
+				}
+				if m.hasSource(c.j, online, friends, now) && m.start(c.j) {
+					slots--
+					changed = append(changed, c.j.rec.ID)
+					continue
+				}
 			}
 		}
+		// Not started: waiting for a source if none is online (by the
+		// holders last looked up, which is enough to show it), otherwise
+		// for a slot or the end of a retry delay.
+		status := ""
+		if !m.hasSource(c.j, online, friends, now) {
+			status = StatusWaiting
+		}
 		m.mu.Lock()
-		if !c.j.running() && c.j.status != status && c.j.rec.State == StateQueued {
+		if !c.j.running() && c.j.rec.State == StateQueued {
+			upd := c.j.status != status
 			c.j.status = status
-			changed = append(changed, c.j.rec.ID)
+			if status == StatusWaiting && c.j.rec.Error != "" {
+				// The error came from a friend who has gone away since;
+				// it isn't why the download is waiting.
+				c.j.rec.Error = ""
+				upd = true
+			}
+			if upd {
+				changed = append(changed, c.j.rec.ID)
+			}
 		}
 		m.mu.Unlock()
 	}

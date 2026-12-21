@@ -114,7 +114,10 @@ func newNode(t testing.TB) *node {
 				g := n.gate.Load()
 				if g != nil {
 					n.held.Add(1)
-					<-*g
+					select {
+					case <-*g:
+					case <-st.Context().Done(): // the node or connection stopped
+					}
 				}
 				n.chunks.Add(1)
 				if g != nil {
@@ -595,4 +598,31 @@ func TestWaitingForSource(t *testing.T) {
 	if in := bob.info(id); in.State != StateQueued {
 		t.Fatalf("waiting: %+v", in)
 	}
+}
+
+// TestSourceLeavesWhileSlotsFull: when the only source of a running
+// download goes offline and another download takes its slot, it waits for
+// a source, without the transport error from the friend who went away.
+func TestSourceLeavesWhileSlotsFull(t *testing.T) {
+	alice, bob, carol := newNode(t), newNode(t), newNode(t)
+	connect(t, alice, bob)
+	connect(t, carol, bob)
+	bob.m.SetMaxActive(1)
+	for _, n := range []*node{alice, carol} {
+		gate := make(chan struct{})
+		n.gate.Store(&gate)
+		t.Cleanup(func() { close(gate) })
+	}
+	a := alice.addFile("a.bin", randomData(3*index.ChunkSize))
+	c := carol.addFile("c.bin", randomData(3*index.ChunkSize+1))
+	ida := bob.download(alice, a, "a.bin")
+	idc := bob.download(carol, c, "c.bin")
+	eventually(t, "a requesting chunks", func() bool { return alice.held.Load() > 0 })
+
+	alice.pm.Stop()
+	eventually(t, "c running", func() bool { return bob.info(idc).State == StateActive })
+	eventually(t, "a waiting", func() bool {
+		in := bob.info(ida)
+		return in.State == StateQueued && in.Status == StatusWaiting && in.Error == ""
+	})
 }
