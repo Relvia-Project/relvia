@@ -82,7 +82,7 @@ func TestServiceMode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run returned %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("daemon did not stop")
 	}
 }

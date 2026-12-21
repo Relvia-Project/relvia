@@ -79,7 +79,7 @@ func run() error {
 	flag.StringVar(&a.peerAddr, "peer-listen", "", "UDP address for friend connections, overriding the config file (also "+peerListenEnv+")")
 	flag.BoolVar(&a.quiet, "quiet", false, "don't log to stderr")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: relviad [flags]\n       relviad service install|uninstall|run\n\nFlags:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: relviad [flags]\n       relviad service run\n\nFlags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()

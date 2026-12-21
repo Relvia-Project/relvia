@@ -89,11 +89,17 @@ type InstallOptions struct {
 	// User is the account that may control the service; the user running
 	// Install when empty.
 	User string
+	// SessionUser, instead of User, picks the user signed in to this
+	// Windows session. An installer elevated with another account's
+	// password runs as that account, not as the person installing.
+	SessionUser bool
 }
 
 // Install registers and starts the service, creates Group with only the
-// user in it, and secures the service's folders. It needs administrator
-// rights. logf reports what was done.
+// user in it, and secures the service's folders. On a service that is
+// installed already (an upgrade) it updates the service and restarts it,
+// and leaves the group's members alone. It needs administrator rights.
+// logf reports what was done.
 func Install(o InstallOptions, logf func(format string, args ...any)) error {
 	exe := o.Exe
 	if exe == "" {
@@ -102,10 +108,25 @@ func Install(o InstallOptions, logf func(format string, args ...any)) error {
 			return err
 		}
 	}
-	if exe, err := filepath.Abs(exe); err == nil {
-		o.Exe = exe
+	exe, err := filepath.Abs(exe)
+	if err != nil {
+		return err
 	}
-	user, userName, err := resolveUser(o.User)
+	// The service runs whatever is at this path, with access to what
+	// all of its users share.
+	if err := checkNotWritable(exe); err != nil {
+		return err
+	}
+	if err := checkNotWritable(filepath.Dir(exe)); err != nil {
+		return err
+	}
+	account := o.User
+	if o.SessionUser {
+		if account, err = sessionUser(); err != nil {
+			return err
+		}
+	}
+	user, userName, err := resolveUser(account)
 	if err != nil {
 		return err
 	}
@@ -114,24 +135,30 @@ func Install(o InstallOptions, logf func(format string, args ...any)) error {
 		return err
 	}
 	defer m.Disconnect()
-	if s, err := m.OpenService(Name); err == nil {
-		s.Close()
-		return fmt.Errorf("the %s service is already installed", Name)
+	s, err := m.OpenService(Name)
+	existing := err == nil
+	if existing {
+		defer s.Close()
 	}
 
 	created, err := createGroup()
 	if err != nil {
 		return err
 	}
-	if created {
+	switch {
+	case created:
 		logf("created the local group %q", Group)
-	} else {
+	case existing:
+		logf("the local group %q exists; its members are unchanged", Group)
+	default:
 		logf("the local group %q exists already; its members keep their access", Group)
 	}
-	if err := addMember(user); err != nil && !errors.Is(err, errAlreadyMember) {
-		return fmt.Errorf("add %s to %q: %w", userName, Group, err)
+	if created || !existing {
+		if err := addMember(user); err != nil && !errors.Is(err, errAlreadyMember) {
+			return fmt.Errorf("add %s to %q: %w", userName, Group, err)
+		}
+		logf("%s may control the service", userName)
 	}
-	logf("%s may control the service", userName)
 
 	home, err := Home()
 	if err != nil {
@@ -146,18 +173,37 @@ func Install(o InstallOptions, logf func(format string, args ...any)) error {
 	}
 	logf("data folder %s, downloads in %s", home, DownloadDir(home))
 
-	s, err := m.CreateService(Name, o.Exe, mgr.Config{
+	cfg := mgr.Config{
 		DisplayName:      DisplayName,
 		Description:      Description,
 		StartType:        mgr.StartAutomatic,
 		DelayedAutoStart: true,
 		ServiceStartName: Account,
 		SidType:          windows.SERVICE_SID_TYPE_UNRESTRICTED,
-	}, "service", "run")
-	if err != nil {
-		return fmt.Errorf("create the service: %w", err)
 	}
-	defer s.Close()
+	if existing {
+		old, err := s.Config()
+		if err != nil {
+			return fmt.Errorf("read the service's settings: %w", err)
+		}
+		cfg.ServiceType = old.ServiceType
+		cfg.ErrorControl = old.ErrorControl
+		cfg.BinaryPathName = syscall.EscapeArg(exe) + " service run"
+		if err := s.UpdateConfig(cfg); err != nil {
+			return fmt.Errorf("update the service: %w", err)
+		}
+		logf("updated the %s service (runs %s as %s)", Name, exe, Account)
+		// Restart it, so the new settings and program apply.
+		if err := stopService(s); err != nil {
+			return err
+		}
+	} else {
+		if s, err = m.CreateService(Name, exe, cfg, "service", "run"); err != nil {
+			return fmt.Errorf("create the service: %w", err)
+		}
+		defer s.Close()
+		logf("installed the %s service (runs %s as %s)", Name, exe, Account)
+	}
 	err = s.SetRecoveryActions([]mgr.RecoveryAction{
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 		{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
@@ -169,12 +215,180 @@ func Install(o InstallOptions, logf func(format string, args ...any)) error {
 	if err != nil {
 		logf("warning: couldn't set the service's recovery actions: %v", err)
 	}
-	logf("installed the %s service (runs as %s)", Name, Account)
 	if err := s.Start(); err != nil {
 		return fmt.Errorf("start the service: %w", err)
 	}
 	logf("started the service")
 	return nil
+}
+
+// Start starts the installed service.
+func Start() error {
+	m, err := connectManager()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(Name)
+	if err != nil {
+		return fmt.Errorf("the %s service isn't installed: %w", Name, err)
+	}
+	defer s.Close()
+	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return fmt.Errorf("start the service: %w", err)
+	}
+	return nil
+}
+
+// Stop stops the installed service and waits until it has.
+func Stop() error {
+	m, err := connectManager()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(Name)
+	if err != nil {
+		return fmt.Errorf("the %s service isn't installed: %w", Name, err)
+	}
+	defer s.Close()
+	return stopService(s)
+}
+
+// ErrNotInstalled is returned by Status when there is no service.
+var ErrNotInstalled = fmt.Errorf("the %s service isn't installed", Name)
+
+// Status describes the service's state ("running", "stopped", ...).
+// Any user may ask.
+func Status() (string, error) {
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return "", fmt.Errorf("connect to the service manager: %w", err)
+	}
+	defer windows.CloseServiceHandle(scm)
+	name, _ := windows.UTF16PtrFromString(Name)
+	h, err := windows.OpenService(scm, name, windows.SERVICE_QUERY_STATUS)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return "", ErrNotInstalled
+	}
+	if err != nil {
+		return "", fmt.Errorf("open the service: %w", err)
+	}
+	defer windows.CloseServiceHandle(h)
+	var st windows.SERVICE_STATUS
+	if err := windows.QueryServiceStatus(h, &st); err != nil {
+		return "", fmt.Errorf("query the service: %w", err)
+	}
+	switch svc.State(st.CurrentState) {
+	case svc.Stopped:
+		return "stopped", nil
+	case svc.StartPending:
+		return "starting", nil
+	case svc.StopPending:
+		return "stopping", nil
+	case svc.Running:
+		return "running", nil
+	case svc.PausePending, svc.Paused, svc.ContinuePending:
+		return "paused", nil
+	}
+	return fmt.Sprintf("state %d", st.CurrentState), nil
+}
+
+// Well-known groups that take in ordinary users: none may change the
+// service's program or its folder.
+var broadGroups = []string{
+	"S-1-1-0",      // Everyone
+	"S-1-5-11",     // Authenticated Users
+	"S-1-5-32-545", // BUILTIN\Users
+	"S-1-5-4",      // INTERACTIVE
+}
+
+var procGetEffectiveRightsFromAcl = windows.NewLazySystemDLL("advapi32.dll").NewProc("GetEffectiveRightsFromAclW")
+
+// checkNotWritable refuses a file or folder that ordinary users may
+// change, replace or put files under (as a folder created directly in C:\
+// lets them).
+func checkNotWritable(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("read the permissions of %s: %w", path, err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return fmt.Errorf("read the permissions of %s: %w", path, err)
+	}
+	if dacl == nil {
+		return fmt.Errorf("%s has no access restrictions: install Relvia under Program Files", path)
+	}
+	risky := uint32(windows.WRITE_DAC | windows.WRITE_OWNER | windows.DELETE)
+	if fi.IsDir() {
+		const fileAddFile, fileAddSubdirectory, fileDeleteChild = 0x2, 0x4, 0x40
+		risky |= fileAddFile | fileAddSubdirectory | fileDeleteChild
+	} else {
+		risky |= windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA
+	}
+	for _, g := range broadGroups {
+		sid, err := windows.StringToSid(g)
+		if err != nil {
+			return err
+		}
+		t := windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+			TrusteeValue: windows.TrusteeValueFromSID(sid)}
+		var rights uint32
+		if r, _, _ := procGetEffectiveRightsFromAcl.Call(uintptr(unsafe.Pointer(dacl)), uintptr(unsafe.Pointer(&t)),
+			uintptr(unsafe.Pointer(&rights))); r != 0 {
+			return fmt.Errorf("read the permissions of %s: %w", path, syscall.Errno(r))
+		}
+		if rights&risky != 0 {
+			name, domain, _, _ := sid.LookupAccount("")
+			if domain != "" {
+				name = domain + `\` + name
+			}
+			return fmt.Errorf("%s may be changed by %s, so the service could be made to run something "+
+				"else: install Relvia under Program Files", path, name)
+		}
+	}
+	return nil
+}
+
+var (
+	wtsapi32                        = windows.NewLazySystemDLL("wtsapi32.dll")
+	procWTSQuerySessionInformationW = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	procWTSFreeMemory               = wtsapi32.NewProc("WTSFreeMemory")
+)
+
+// sessionUser returns DOMAIN\name of the user signed in to this process's
+// Windows session.
+func sessionUser() (string, error) {
+	query := func(class uintptr) (string, error) {
+		var buf *uint16
+		var n uint32
+		const currentSession = 0xFFFFFFFF // WTS_CURRENT_SESSION
+		r, _, err := procWTSQuerySessionInformationW.Call(0, currentSession, class,
+			uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&n)))
+		if r == 0 {
+			return "", err
+		}
+		defer procWTSFreeMemory.Call(uintptr(unsafe.Pointer(buf)))
+		return windows.UTF16PtrToString(buf), nil
+	}
+	const wtsUserName, wtsDomainName = 5, 7
+	name, err := query(wtsUserName)
+	if err != nil {
+		return "", fmt.Errorf("find the user signed in to this session: %w", err)
+	}
+	if name == "" {
+		return "", errors.New("nobody is signed in to this session: name the user with --user")
+	}
+	domain, err := query(wtsDomainName)
+	if err != nil || domain == "" {
+		return name, nil
+	}
+	return domain + `\` + name, nil
 }
 
 // Uninstall stops and removes the service and deletes Group. The data
@@ -287,7 +501,7 @@ func setDACL(path, sddl string, protected bool) error {
 func GroupSID() (string, error) {
 	sid, _, typ, err := windows.LookupSID("", Group)
 	if err != nil {
-		return "", fmt.Errorf("the local group %q doesn't exist (reinstall the service): %w", Group, err)
+		return "", fmt.Errorf("the local group %q doesn't exist (install the service with \"relvia service install\"): %w", Group, err)
 	}
 	if typ != windows.SidTypeAlias && typ != windows.SidTypeGroup {
 		return "", fmt.Errorf("%q is not a group", Group)

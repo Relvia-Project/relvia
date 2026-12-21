@@ -9,8 +9,7 @@ import "context"
 // IsService is always false outside Windows.
 func IsService() (bool, error) { return false, nil }
 
-// Home, Run, Install, Uninstall, AllowUser, DenyUser and Members are only
-// available on Windows.
+// Everything else is only available on Windows.
 func CurrentUser() (string, error)                       { return "", ErrUnsupported }
 func GroupSID() (string, error)                          { return "", ErrUnsupported }
 func Home() (string, error)                              { return "", ErrUnsupported }
@@ -23,9 +22,16 @@ func DenyUser(string) (string, error)                    { return "", ErrUnsuppo
 func Members() ([]string, error)                         { return nil, ErrUnsupported }
 func IsAlreadyMember(error) bool                         { return false }
 func IsNotMember(error) bool                             { return false }
+func Start() error                                       { return ErrUnsupported }
+func Stop() error                                        { return ErrUnsupported }
+func Status() (string, error)                            { return "", ErrUnsupported }
+
+// ErrNotInstalled is returned by Status when there is no service.
+var ErrNotInstalled = ErrUnsupported
 
 // InstallOptions configure Install.
 type InstallOptions struct {
-	Exe  string
-	User string
+	Exe         string
+	User        string
+	SessionUser bool
 }

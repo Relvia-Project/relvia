@@ -102,6 +102,7 @@ void DisconnectedPage::refresh()
     m_retry->setVisible(!busy);
     m_retry->setText(problem == DaemonClient::Problem::NoToken
                              || problem == DaemonClient::Problem::ServiceDenied
+                             || problem == DaemonClient::Problem::ServiceSignIn
                          ? tr("&Try Again")
                          : tr("&Retry Now"));
     m_pairAgain->setVisible(!busy && !profile.isLocal()
@@ -163,6 +164,9 @@ void DisconnectedPage::refresh()
         case DaemonClient::Problem::ServiceDenied:
             m_title->setText(tr("Your account can't use the Relvia service"));
             break; // lastError says how to get access
+        case DaemonClient::Problem::ServiceSignIn:
+            m_title->setText(tr("Sign in again to use the Relvia service"));
+            break;
         case DaemonClient::Problem::IncompatibleVersion:
             m_title->setText(profile.isLocal()
                                  ? tr("The Relvia daemon doesn't match this version of Relvia")

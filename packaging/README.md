@@ -106,6 +106,14 @@ The site serves `/update/v1.json` from that folder as `application/json`, with `
   - **App only**: to control a daemon on a NAS or another computer.
   - **Daemon only**: runs `relviad` in the background at sign-in. Control it with the `relvia`
     command or a paired app on another computer.
+  - **Run the daemon as a Windows service** (a task, offered only when installing for everyone):
+    one daemon for the whole computer, also while nobody is signed in, instead of one per user
+    at sign-in. Setup runs `relvia service install --session-user`, so the user signed in to
+    the session (not an administrator whose password elevated setup) may control it, and
+    nobody else until `relvia service allow-user NAME`. They can use it from their next
+    sign-in. Upgrades stop and restart the service; uninstalling removes it and its group,
+    and keeps its data in `%ProgramData%\Relvia`. See PLAN.md §2b. Silently:
+    `/ALLUSERS /MERGETASKS=service`.
 - `icons/`: rendered from `gui/src/views/AppIcon.cpp` by the `relvia-render-icons` target. Rebuild
   them after changing the logo.
 

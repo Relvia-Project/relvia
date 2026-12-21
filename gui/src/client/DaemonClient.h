@@ -42,6 +42,8 @@ public:
         ServiceDenied, // the Windows service runs, but its group doesn't
                        // include us: an administrator must add us, and we
                        // must sign in again
+        ServiceSignIn, // we were added to the service's group since we
+                       // signed in: sign in again
     };
     Q_ENUM(Problem)
 
@@ -72,6 +74,7 @@ public:
     // check whether it is installed.
     void setServiceEndpoint(const QString &endpoint);
     void setServiceInstalledCheck(std::function<bool()> check) { m_serviceInstalled = std::move(check); }
+    void setServiceGroupCheck(std::function<bool()> check) { m_inServiceGroup = std::move(check); }
     // Whether the last connection attempt (or the connection) uses the
     // service's pipe.
     bool viaService() const { return m_viaService; }
@@ -139,5 +142,6 @@ private:
     QString m_serviceEndpoint;
     bool m_serviceEndpointSet = false;
     std::function<bool()> m_serviceInstalled;
+    std::function<bool()> m_inServiceGroup;
     bool m_viaService = false;
 };

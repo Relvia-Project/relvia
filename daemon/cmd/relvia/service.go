@@ -5,9 +5,12 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"runtime"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
@@ -56,9 +59,60 @@ func cmdService(args []string, out io.Writer) error {
 		return winsvc.ErrUnsupported
 	}
 	if len(args) == 0 {
-		args = []string{"users"}
+		args = []string{"status"}
 	}
+	logf := func(format string, args ...any) { fmt.Fprintf(out, format+"\n", args...) }
 	switch args[0] {
+	case "install":
+		fs := flag.NewFlagSet("service install", flag.ContinueOnError)
+		user := fs.String("user", "", "the account that may control the service (default: you)")
+		session := fs.Bool("session-user", false, "let the user signed in to this Windows session control it "+
+			"(for installers elevated with another account's password)")
+		daemon := fs.String("daemon", "", "the relviad.exe to run (default: the one next to relvia.exe)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("usage: relvia service install [--user NAME | --session-user] [--daemon PATH]")
+		}
+		if *user != "" && *session {
+			return errors.New("give --user or --session-user, not both")
+		}
+		exe := *daemon
+		if exe == "" {
+			self, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			exe = filepath.Join(filepath.Dir(self), "relviad.exe")
+		}
+		if _, err := os.Stat(exe); err != nil {
+			return fmt.Errorf("the daemon to run as the service: %w (give it with --daemon)", err)
+		}
+		return winsvc.Install(winsvc.InstallOptions{Exe: exe, User: *user, SessionUser: *session}, logf)
+	case "uninstall":
+		if len(args) != 1 {
+			return errors.New("usage: relvia service uninstall")
+		}
+		return winsvc.Uninstall(logf)
+	case "start", "stop":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: relvia service %s", args[0])
+		}
+		if args[0] == "start" {
+			return winsvc.Start()
+		}
+		return winsvc.Stop()
+	case "status":
+		if len(args) != 1 {
+			return errors.New("usage: relvia service status")
+		}
+		st, err := winsvc.Status()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "The %s service is installed and %s.\n", winsvc.Name, st)
+		return nil
 	case "users":
 		if len(args) != 1 {
 			return errors.New("usage: relvia service users")

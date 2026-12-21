@@ -7,6 +7,8 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+
+#include <lm.h>
 #else
 #include <unistd.h>
 #endif
@@ -103,6 +105,31 @@ bool serviceInstalled()
         CloseServiceHandle(svc);
     CloseServiceHandle(scm);
     return installed;
+#else
+    return false;
+#endif
+}
+
+bool inServiceGroup()
+{
+#ifdef Q_OS_WIN
+    const QString user = qEnvironmentVariable("USERDOMAIN") + u'\\' + qEnvironmentVariable("USERNAME");
+    LPBYTE buf = nullptr;
+    DWORD read = 0, total = 0;
+    if (NetUserGetLocalGroups(nullptr, reinterpret_cast<LPCWSTR>(user.utf16()), 0, LG_INCLUDE_INDIRECT,
+                              &buf, MAX_PREFERRED_LENGTH, &read, &total)
+        != NERR_Success) {
+        if (buf)
+            NetApiBufferFree(buf);
+        return false;
+    }
+    bool found = false;
+    const auto *groups = reinterpret_cast<const LOCALGROUP_USERS_INFO_0 *>(buf);
+    for (DWORD i = 0; i < read && !found; ++i)
+        found = QString::fromWCharArray(groups[i].lgrui0_name).compare(u"Relvia Users"_s, Qt::CaseInsensitive)
+                == 0;
+    NetApiBufferFree(buf);
+    return found;
 #else
     return false;
 #endif

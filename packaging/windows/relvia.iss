@@ -6,7 +6,9 @@
 ;
 ; Components: the app (GUI), the daemon, or both. Installs for the current
 ; user without asking for administrator rights, unless the user chooses
-; to install for everyone.
+; to install for everyone. Only then is the daemon offered as a Windows
+; service (PLAN.md §2b): its program must be somewhere only
+; administrators can change, and installing it needs their rights.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -59,6 +61,7 @@ Name: "autostart"; Description: "Start Relvia when I sign in"; Components: gui
 Name: "autostartdaemon"; Description: "Start the Relvia daemon when I sign in"; Components: daemon and not gui
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Components: gui; Flags: unchecked
 Name: "path"; Description: "Add the relvia command to PATH"; Components: daemon; Flags: unchecked
+Name: "service"; Description: "Run the daemon as a Windows service"; Components: daemon; Check: IsAdminInstallMode; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\relvia-gui.exe"; DestDir: "{app}"; Components: gui; Flags: ignoreversion
@@ -79,15 +82,21 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
     Tasks: autostart; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
     ValueName: "Relvia Daemon"; ValueData: """{app}\relviad.exe"" -quiet"; \
-    Tasks: autostartdaemon; Flags: uninsdeletevalue
+    Tasks: autostartdaemon and not service; Flags: uninsdeletevalue
 
 [Run]
+; Not right after the service was set up: Windows lets the user use it
+; only from their next sign-in (the finished page says so).
 Filename: "{app}\relvia-gui.exe"; Description: "Open Relvia"; Components: gui; \
-    Flags: nowait postinstall skipifsilent
+    Flags: nowait postinstall skipifsilent; Check: not ServiceIsNew
 Filename: "{app}\relviad.exe"; Parameters: "-quiet"; Description: "Start the Relvia daemon"; \
-    Components: daemon and not gui; Flags: nowait postinstall skipifsilent runhidden
+    Components: daemon and not gui; Tasks: not service; Flags: nowait postinstall skipifsilent runhidden
 
 [UninstallRun]
+; Remove the Windows service and its group. Its data, with the identity,
+; stays in %ProgramData%\Relvia.
+Filename: "{app}\relvia.exe"; Parameters: "service uninstall"; Flags: runhidden waituntilterminated; \
+    RunOnceId: "RemoveService"; Check: IsAdminInstallMode and ServiceExists
 ; Stop this user's daemon so its files can be removed.
 Filename: "{app}\relvia.exe"; Parameters: "shutdown"; Flags: runhidden waituntilterminated; \
     RunOnceId: "StopDaemon"; Check: FileExists(ExpandConstant('{app}\relvia.exe'))
@@ -101,14 +110,67 @@ Type: dirifempty; Name: "{app}"
 const
   EnvKey = 'Environment';
 
-// Stops a running daemon (and app) before files are replaced.
-function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Code: Integer;
+  // The service was set up by this run, not just updated.
+  ServiceNew: Boolean;
+
+// Runs the installed relvia command hidden and returns its exit code, or
+// -1 if it couldn't run.
+function RelviaCli(const Params: String): Integer;
+begin
+  if not FileExists(ExpandConstant('{app}\relvia.exe'))
+     or not Exec(ExpandConstant('{app}\relvia.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Result) then
+    Result := -1;
+end;
+
+// Whether the Relvia service is installed. Versions without the service
+// don't know the command, and answer no.
+function ServiceExists: Boolean;
+begin
+  Result := RelviaCli('service status') = 0;
+end;
+
+function ServiceIsNew: Boolean;
+begin
+  Result := ServiceNew;
+end;
+
+// Stops a running daemon (and app) before files are replaced: this user's
+// own, and the service, which install restarts afterwards.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\relvia.exe')) then
-    Exec(ExpandConstant('{app}\relvia.exe'), 'shutdown', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  RelviaCli('shutdown');
+  if IsAdminInstallMode and ServiceExists then
+    RelviaCli('service stop');
+end;
+
+// Sets up (or updates and restarts) the service when its task is chosen,
+// and removes it when an upgrade leaves the task out. The user signed in
+// to this session may control it: with another account's password, setup
+// runs elevated as that account.
+procedure UpdateService;
+begin
+  if not IsAdminInstallMode then
+    exit;
+  if WizardIsTaskSelected('service') then begin
+    ServiceNew := not ServiceExists;
+    if RelviaCli('service install --session-user') <> 0 then begin
+      ServiceNew := False;
+      SuppressibleMsgBox('Relvia couldn''t set up its Windows service. To see why, open a command ' +
+        'prompt as administrator and run:' + #13#10#13#10 + '"' + ExpandConstant('{app}\relvia.exe') +
+        '" service install', mbError, MB_OK, IDOK);
+    end;
+  end else if ServiceExists then
+    RelviaCli('service uninstall');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and ServiceNew then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      'The Relvia service is running. Windows lets you use it from your next sign-in: sign out ' +
+      'of Windows and back in before you open Relvia.';
 end;
 
 function PathHas(const Path, Dir: String): Boolean;
@@ -147,8 +209,11 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('path') then
-    AddToPath(ExpandConstant('{app}'));
+  if CurStep = ssPostInstall then begin
+    if WizardIsTaskSelected('path') then
+      AddToPath(ExpandConstant('{app}'));
+    UpdateService;
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

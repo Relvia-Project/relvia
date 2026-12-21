@@ -150,17 +150,37 @@ happens on Qt 6.12 with the Qt MinGW kit on Windows; nothing newer than 6.8 may 
 - **(later, optional) Fetch to this computer:** stream a completed file from the remote
   daemon to the GUI machine over the control connection, for when no mount is available.
 
-### 2b. Windows service (daemon, CLI and GUI built; installer planned)
+### 2b. Windows service
 For a PC that should share and download while nobody is signed in, or one used by several
 Windows accounts. One daemon serves the whole machine. It replaces the per-user daemon and does
 not run beside it. The code is in `daemon/internal/winsvc`.
 
-- **Installing:** `relviad service install [--user NAME]` from an elevated prompt (later also
-  an optional installer component), and `relviad service uninstall`. The service is named
-  `Relvia` and runs `relviad service run`. It runs as its virtual account
-  `NT SERVICE\Relvia`, never LocalSystem, starts automatically (delayed), and is restarted
-  by the service manager if it fails. Uninstalling removes the service and the group but
-  keeps the data folder, which holds the identity.
+- **Installing:** the installer's *Run the daemon as a Windows service* task, or
+  `relvia service install [--user NAME | --session-user] [--daemon PATH]` from an elevated
+  prompt, and `relvia service uninstall`. The console tool does this, not `relviad`: release
+  builds of `relviad` are GUI-subsystem programs (so starting one at sign-in opens no
+  console), which print nothing to a prompt. The service is named `Relvia` and runs
+  `relviad service run`, by default the `relviad.exe` next to `relvia.exe`. It runs as its
+  virtual account `NT SERVICE\Relvia`, never LocalSystem, starts automatically (delayed), and
+  is restarted by the service manager if it fails. Install on an installed service (an
+  upgrade) updates it and restarts it, and leaves the group's members alone.
+  `relvia service start|stop|status` start it, stop it and wait, or report its state (exit
+  status 1 when it isn't installed; any user may ask). Uninstalling removes the service and
+  the group but keeps the data folder, which holds the identity.
+- **Its program:** the service runs whatever is at its path, with what all its users share, so
+  install refuses a `relviad.exe`, or a folder holding it, that Everyone, Authenticated Users,
+  Users or INTERACTIVE may change, replace or add files to (a folder created directly in
+  `C:\` is like that). Program Files isn't.
+- **The installer:** it offers the service task only when installing for everyone (with
+  administrator rights, into Program Files). With the task chosen it runs
+  `relvia service install --session-user`: setup elevated with another account's password
+  runs as that account, but the user signed in to the session is the one installing. It stops
+  the service before replacing files on an upgrade, and install restarts it; an upgrade that
+  leaves the task out removes the service. With the service it adds no Run entry for the
+  daemon and doesn't start one. Uninstalling runs `relvia service uninstall`. The user can use
+  the service only from their next sign-in, so after a new install the finished page says so
+  and doesn't offer *Open Relvia*. The GUI, if opened anyway, sees the account in the group
+  (`NetUserGetLocalGroups`) and asks for a new sign-in instead of an administrator.
 - **Folders:** config, data and logs are in `%ProgramData%\Relvia` (the daemon's `--home`).
   Only SYSTEM, Administrators and the service can use what is in it. Members of the group may
   list the folder itself, to reach `%ProgramData%\Relvia\Downloads`, the download folder
@@ -1331,8 +1351,9 @@ Notes:
   reading docs. A daemon in Docker on a NAS is set up and controlled from a desktop GUI by
   following the guide.
 - **Status: mostly done (2026-12-18).** Left: the test pass on spinning disks and network
-  drives, the exit test with real people, Flatpak, the optional "Fetch to this computer", and
-  the Windows service's installer component (§2b).
+  drives, the exit test with real people, Flatpak, and the optional "Fetch to this computer".
+  The Windows service (§2b) is built. A real install, upgrade and uninstall work; a second
+  Windows user is still to be tried.
   - Transfers: `downloads.setSequential` / *Download in Order* picks a download's chunks in
     order. Alternate speed limits (`altUploadLimit` / `altDownloadLimit`) apply on a weekly
     schedule (`schedule {enabled, from, to, days}`; a window may cross midnight), checked

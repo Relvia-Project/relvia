@@ -76,7 +76,7 @@ target_link_libraries(relvia_client PUBLIC Qt6::Core Qt6::Network)
 # Controller tokens go to the OS keychain: Credential Manager on Windows,
 # the Secret Service (over D-Bus) on Linux.
 if(WIN32)
-    target_link_libraries(relvia_client PRIVATE advapi32)
+    target_link_libraries(relvia_client PRIVATE advapi32 netapi32)
 elseif(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS DBus)
     if(Qt6DBus_FOUND)

@@ -35,4 +35,9 @@ inline constexpr char16_t ServiceName[] = u"Relvia";
 // not. Always false outside Windows.
 bool serviceInstalled();
 
+// Whether Windows lists the current user in the service's group ("Relvia
+// Users"). A user added since signing in is listed, but their sign-in
+// doesn't carry the group yet. Always false outside Windows.
+bool inServiceGroup();
+
 } // namespace Endpoint

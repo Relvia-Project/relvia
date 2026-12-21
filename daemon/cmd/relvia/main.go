@@ -116,10 +116,23 @@ Commands:
   log [-n N] [-f]               show the daemon's recent log lines (-f: follow)
   log level [debug|info|warn|error]
                                 show or change the daemon's log level
-  service users                 list who may control the Windows service
+  service [status]              show whether the Windows service is installed
+                                and running (exit status 1 if it isn't
+                                installed)
+  service install [--user NAME | --session-user] [--daemon PATH]
+                                run the relviad next to relvia as a Windows
+                                service for this computer; only NAME (by
+                                default, you) may control it. On an installed
+                                service: update and restart it
+  service uninstall             remove the service and its group (the data,
+                                with the identity, stays in %ProgramData%)
+  service start|stop            start the service, or stop it and wait
+  service users                 list who may control the service
   service allow-user|deny-user NAME
                                 let a Windows user control the service, or
-                                stop them (needs administrator rights)
+                                stop them
+                                (all but status and users need administrator
+                                rights)
   version                       print the CLI version
 
 IDs can be a full ID, a fingerprint (RLV-XXXX-XXXX-XXXX) or a unique prefix.

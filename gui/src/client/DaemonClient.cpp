@@ -37,6 +37,7 @@ DaemonClient::DaemonClient(QObject *parent)
     , m_profile(ConnectionProfile::makeLocal())
     , m_retryDelayMs(InitialRetryMs)
     , m_serviceInstalled(&Endpoint::serviceInstalled)
+    , m_inServiceGroup(&Endpoint::inServiceGroup)
 {
     m_retryTimer.setSingleShot(true);
     connect(&m_retryTimer, &QTimer::timeout, this, &DaemonClient::attemptConnect);
@@ -219,6 +220,12 @@ void DaemonClient::onConnectError(JsonRpcConnection::ConnectError error, const Q
             return;
         }
         if (m_viaService) {
+            if (error == CE::AccessDenied && m_inServiceGroup && m_inServiceGroup()) {
+                fail(tr("Your Windows account may use the Relvia service now, but Windows applies "
+                        "that only from your next sign-in. Sign out of Windows and back in."),
+                     Problem::ServiceSignIn);
+                return;
+            }
             if (error == CE::AccessDenied) {
                 fail(tr("The Relvia service runs on this computer, but your Windows account may "
                         "not use it. An administrator can add you to the “Relvia Users” group, "

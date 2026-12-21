@@ -221,11 +221,20 @@ private Q_SLOTS:
         DaemonClient c;
         c.setProfile(ConnectionProfile::makeLocal(missingEndpoint()));
         c.setServiceEndpoint(name);
+        c.setServiceGroupCheck([] { return false; });
         c.setDaemonExecutable({});
         c.start();
         QTRY_COMPARE(c.problem(), DaemonClient::Problem::ServiceDenied);
         QCOMPARE(c.state(), DaemonClient::State::Disconnected);
         QVERIFY2(c.lastError().contains("Relvia Users"_L1), qPrintable(c.lastError()));
+        QCOMPARE(c.secondsUntilRetry(), 0);
+
+        // Added to the group since signing in (as right after installing):
+        // only a new sign-in helps.
+        c.setServiceGroupCheck([] { return true; });
+        c.reconnectNow();
+        QTRY_COMPARE(c.problem(), DaemonClient::Problem::ServiceSignIn);
+        QVERIFY2(c.lastError().contains("sign-in"_L1), qPrintable(c.lastError()));
         QCOMPARE(c.secondsUntilRetry(), 0);
         CloseHandle(pipe);
     }
