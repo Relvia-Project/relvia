@@ -55,11 +55,12 @@ script prints how to stop them).
    only. Waits until Alex's search for "lisbon" returns all 56 results.
 5. Takes Mei offline, so her files show as "(offline)" in Search.
 6. Downloads, with each friend's upload to Alex capped: the itinerary (finishes), the drone
-   video from three friends, the trip highlights, the Debian ISO, and Mei's panorama (queued:
-   three downloads run at once, and Mei is offline). Uploads are fast until the drone video is
-   40% done, then slow, so everything is mid-download when the window is captured. Before each
-   capture it waits until every active download has a speed and under an hour left (speeds
-   swing: Sam's capped upload is shared by three downloads), and fails after three minutes.
+   video from three friends, the trip highlights, the Debian ISO, and Mei's panorama (waiting
+   for a source: Mei is offline). Uploads are fast until the drone video is 40% done, then
+   slow, so everything is mid-download when the window is captured. Before each capture it
+   waits until every active download has a speed and under an hour left (speeds swing: Sam's
+   capped upload is shared by three downloads), and fails after three minutes; the capture
+   waits for the same in the GUI, which reads the speeds a little later.
 7. Runs `relvia-capture` once per colour scheme. It opens the real `MainWindow` connected to
    Alex's daemon, never on screen, sets up each page, and renders it at exactly 2× (the size
    on the site is half the image size). Then the images are copied to `OUT_DIR`.
@@ -79,9 +80,10 @@ Look at all six images before using them. Things to check:
 
 - Search: 56 results, the drone video selected and "3 friends", Mei's files "(offline)", no
   column cut off.
-- Transfers: itinerary Completed, three Downloading, panorama Queued; the detail pane lists
-  Priya, Jonas and Sam; no speed of "0 bytes/s" and no time left in hours. The script waits
-  for that, but the GUI reads the speeds a few seconds later, so rerun if one slipped through.
+- Transfers: itinerary Completed, three Downloading, panorama Waiting for a source; the detail
+  pane lists Priya, Jonas and Sam; no speed of "0 bytes/s" and no time left in hours. The
+  capture waits until the GUI shows that before it renders Transfers, and fails after three
+  minutes.
 - My Shares: only Music and Photos, the summary "What Sam gets in your file list".
 - Status bar: "Connected to daemon VERSION on alex-pc" and "3/4 friends online".
 
@@ -95,13 +97,11 @@ changes in `capture.cpp`, update those attributes (half the PNG's pixel size).
 - **Not everything is identical between runs.** Search and My Shares come out pixel for pixel
   the same except the status bar's download speed. Transfers shows live numbers (speeds, time
   left, percentages, the chunk map's pattern), which differ slightly each run.
-- **The chunk map's friend colours differ between runs, and between the light and dark
-  images.** That's a GUI bug (`qHash` of the friend ID isn't stable across processes), listed
-  in PLAN.md under "Known issues". When it is fixed, the colours become fixed too: the
-  identities already are.
+- **The chunk map's friend colours are the same every run**, and in the light and dark images:
+  they come from the friend's ID, and the identities are fixed.
 - **The capture relies on visible text.** `capture.cpp` finds views and combo boxes by column
-  headers and items ("Sources", "Progress", "Saved to", "Damaged", "Modified", "My Shares",
-  "What Sam sees") and selects rows by file name. If the GUI renames any of them, the capture
+  headers and items ("Sources", "Progress", "Saved to", "Status", "Speed", "Time left",
+  "Damaged", "Modified", "My Shares", "What Sam sees") and selects rows by file name. If the GUI renames any of them, the capture
   fails with a message saying what it couldn't find; update `capture.cpp` to match.
 - **The status bar is edited.** It names the daemon's computer, which would be the machine
   running the script, so the capture replaces it with "alex-pc" (`--host`). Nothing else is
@@ -110,9 +110,8 @@ changes in `capture.cpp`, update those attributes (half the PNG's pixel size).
 - **Don't set `QT_SCALE_FACTOR` or `QT_ENABLE_HIGHDPI_SCALING`.** The capture renders at 2×
   itself, whatever the display's scaling. Turning high-DPI scaling off makes fonts too large
   for their widgets.
-- **Mei goes offline before her download is added.** If a friend goes offline in the middle of
-  a download whose only source they are, the download shows a raw network error (PLAN.md,
-  "Known issues"), which shouldn't be on the website.
+- **Mei goes offline before her download is added**, so the panorama is at 0% rather than
+  partly fetched from her.
 - **A Relvia icon appears in the notification area** for a few seconds per capture: the main
   window creates its tray icon even though the window itself is never shown.
 - The capture keeps its GUI settings in a temporary folder, so it never touches the settings of

@@ -53,9 +53,9 @@ QString outDir, scheme, host;
     std::exit(1);
 }
 
-void waitFor(const std::function<bool()> &cond, const char *what)
+void waitFor(const std::function<bool()> &cond, const char *what, int timeout = Timeout)
 {
-    if (!QTest::qWaitFor(cond, Timeout))
+    if (!QTest::qWaitFor(cond, timeout))
         fail(what);
 }
 
@@ -105,7 +105,8 @@ void choose(QComboBox *c, const QString &text)
     Q_EMIT c->activated(i);
 }
 
-void shot(const QString &name, QSize size)
+// ready, if given, must hold when the window is rendered.
+void shot(const QString &name, QSize size, const std::function<bool()> &ready = {})
 {
     win->resize(size);
     QTest::qWait(1000);
@@ -119,6 +120,8 @@ void shot(const QString &name, QSize size)
         if (t.startsWith("Connected to daemon"_L1) && on > 0)
             l->setText(t.left(on + 4) + host);
     }
+    if (ready)
+        waitFor(ready, "what the page shows didn't settle", 3 * 60 * 1000);
     QImage img(size * Scale, QImage::Format_ARGB32_Premultiplied);
     img.setDevicePixelRatio(Scale);
     img.fill(Qt::transparent);
@@ -205,7 +208,26 @@ int main(int argc, char *argv[])
     for (QSplitter *s : transfers->findChildren<QSplitter *>())
         if (s->orientation() == Qt::Vertical)
             s->setSizes({250, 215});
-    shot(u"transfers"_s, QSize(1040, 580));
+    // The script waits for steady speeds by the daemon's numbers, but the
+    // GUI reads them a little later, and they swing: wait until what it
+    // shows has a speed and under an hour left for every download.
+    const int statusCol = column(downloads, u"Status"_s), speedCol = column(downloads, u"Speed"_s),
+              etaCol = column(downloads, u"Time left"_s);
+    if (statusCol < 0 || speedCol < 0 || etaCol < 0)
+        fail("the Status, Speed or Time left column isn't in Transfers");
+    const auto steady = [&] {
+        const QAbstractItemModel *m = downloads->model();
+        for (int r = 0; r < m->rowCount(); ++r) {
+            if (m->index(r, statusCol).data().toString() != "Downloading"_L1)
+                continue;
+            const QString speed = m->index(r, speedCol).data().toString();
+            if (!speed.endsWith("/s"_L1) || speed.startsWith("0 "_L1)
+                || m->index(r, etaCol).data().toString().contains(" h "_L1))
+                return false;
+        }
+        return true;
+    };
+    shot(u"transfers"_s, QSize(1040, 580), steady);
 
     // Browse ▸ My Shares, as Sam gets them: no Family folder.
     tabs->setCurrentWidget(browse);

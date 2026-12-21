@@ -195,8 +195,8 @@ r alex get Priya "Lisbon 2026/Lisbon itinerary.pdf" >/dev/null
 wait_for 60 "the itinerary to finish" alex_has 'itinerary completed' downloads
 # Fast until the drone footage is about 40% done, then slow, so the
 # screenshots catch everything mid-download at speeds that hold still. Sam
-# sends to three downloads at once, so gets a little more. The panorama is
-# queued (three run at once) and its only source, Mei, is offline.
+# sends to three downloads at once, so gets a little more. The panorama
+# waits for a source: its only source, Mei, is offline.
 r alex get Sam "Photos/2026-09 Lisbon/Lisbon drone footage.mp4" >/dev/null
 r alex get Sam "Photos/2026-09 Lisbon/Lisbon trip highlights.mp4" >/dev/null
 r alex get Jonas "ISOs/debian-13.2.0-amd64-netinst.iso" >/dev/null
