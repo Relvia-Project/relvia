@@ -14,9 +14,9 @@ usage() {
     cat <<'EOF'
 Usage: deploy.sh [options] VERSION
 
-Creates the annotated tag vVERSION on main. Its message lists the commits
-since the previous release, grouped by the area in their subject, and links
-to the full changelog on GitHub.
+Creates the annotated tag vVERSION on main. Its message links to the
+release's downloads, lists the commits since the previous release, grouped
+by the area in their subject, and links to the full changelog on GitHub.
 
   VERSION          1.2.3, or 1.2.3-rc1 for a prerelease (a leading v is fine)
 
@@ -158,6 +158,36 @@ group_changes() {
     }'
 }
 
+# Links to the release's files, which GitHub serves at a fixed address
+# from the moment the release is published. The names must match what
+# scripts/release/ writes (the .rpm names are nfpm's, release 1).
+downloads() {
+    base=$github/releases/download/$tag
+    image=ghcr.io/$(printf '%s' "${github#https://github.com/}" | tr '[:upper:]' '[:lower:]')
+    link() { printf '[%s](%s/%s)' "${2:-$1}" "$base" "$1"; }
+    if [ "$stable" = true ]; then latest=' (or `:latest`)'; else latest=; fi
+
+    echo "## Downloads"
+    echo
+    echo "| You have | Download |"
+    echo "|---|---|"
+    echo "| Windows 10 or 11 | $(link "Relvia-$version-setup.exe") |"
+    echo "| Linux, most distributions from about 2022 on | $(link "Relvia-$version-x86_64.AppImage") |"
+    echo "| Debian 13, or Ubuntu with Qt 6.8 or newer | $(link "relvia-gui_${version}_amd64.deb") and $(link "relvia-daemon_${version}_amd64.deb") |"
+    echo "| Fedora, openSUSE and other RPM systems | $(link "relvia-daemon-$version-1.x86_64.rpm"), with the AppImage for the app |"
+    echo "| A NAS with Docker | \`docker pull $image:$version\`$latest |"
+    echo
+    echo "**Daemon only, for servers and NAS without Docker:**"
+    echo
+    echo "| | amd64 | arm64 | 32-bit ARM |"
+    echo "|---|---|---|---|"
+    echo "| Debian, Ubuntu | $(link "relvia-daemon_${version}_amd64.deb" .deb) | $(link "relvia-daemon_${version}_arm64.deb" .deb) | $(link "relvia-daemon_${version}_armhf.deb" .deb) |"
+    echo "| Fedora, openSUSE | $(link "relvia-daemon-$version-1.x86_64.rpm" .rpm) | $(link "relvia-daemon-$version-1.aarch64.rpm" .rpm) | $(link "relvia-daemon-$version-1.armv7hl.rpm" .rpm) |"
+    echo "| Any other Linux | $(link "relvia-daemon_${version}_linux_amd64.tar.gz" .tar.gz) | $(link "relvia-daemon_${version}_linux_arm64.tar.gz" .tar.gz) | $(link "relvia-daemon_${version}_linux_armv7.tar.gz" .tar.gz) |"
+    echo
+    echo "The [README]($github#installing) has installation steps for each platform. [Running Relvia on a NAS or server]($github/blob/main/docs/headless.md) covers Docker, systemd, ports and pairing."
+}
+
 message=$(mktemp)
 trap 'rm -f "$message"' EXIT
 {
@@ -167,6 +197,8 @@ trap 'rm -f "$message"' EXIT
         echo "[security] This release fixes a security problem."
         echo
     fi
+    downloads
+    echo
     echo "$heading"
     echo
     printf '%s\n' "$changes" | group_changes
