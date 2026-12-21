@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # nfpm definition of the relvia-daemon package (.deb and .rpm). Built by
 # scripts/release/daemon.sh, which sets VERSION and ARCH (Go names) and
-# replaces BIN with the folder holding relviad and relvia for that ARCH.
+# replaces BIN with the folder holding relviad, relvia and their
+# THIRD-PARTY-NOTICES.txt for that ARCH.
 name: relvia-daemon
 arch: ${ARCH}
 platform: linux
@@ -38,6 +39,9 @@ contents:
     file_info: {mode: 0644}
   - src: LICENSE
     dst: /usr/share/doc/relvia-daemon/copyright
+    file_info: {mode: 0644}
+  - src: ${BIN}/THIRD-PARTY-NOTICES.txt
+    dst: /usr/share/doc/relvia-daemon/THIRD-PARTY-NOTICES
     file_info: {mode: 0644}
 scripts:
   postinstall: packaging/linux/daemon-postinst.sh

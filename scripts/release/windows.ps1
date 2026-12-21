@@ -55,6 +55,41 @@ Invoke-Checked { windeployqt @deploy --dir "$stage\qt" "$stage\relvia-gui.exe" }
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 Copy-Item "$root\docs\headless.md" $stage
 
+Write-Host '== third-party licenses'
+# Go and its modules (daemon and CLI), Qt and what it contains (from Qt's
+# SBOM), and the MinGW runtime DLLs windeployqt copied (packaging/README.md).
+$licenses = "$stage\licenses"
+New-Item -ItemType Directory -Force $licenses | Out-Null
+$runtimeDlls = 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll'
+Push-Location "$root\daemon"
+Invoke-Checked { go run ./tools/notices go -goos windows -goarch amd64 -tags timetzdata `
+    -o "$licenses\relviad-relvia.txt" ./cmd/relviad ./cmd/relvia }
+Invoke-Checked { go run ./tools/notices qt -sbom "$env:QT_DIR\sbom" -texts "$root\packaging\licenses\spdx" `
+    -ignore ($runtimeDlls -join ',') -o "$licenses\qt.txt" "$stage\qt" }
+Pop-Location
+foreach ($dll in $runtimeDlls) {
+    if (-not (Test-Path "$stage\qt\$dll")) { throw "windeployqt didn't copy ${dll}: check what the MinGW notice covers" }
+}
+$gcc = (& "$env:MINGW_DIR\bin\gcc.exe" -dumpfullversion).Trim()
+$rule = '-' * 80
+$notice = @"
+MinGW-w64 runtime
+=================
+
+The Relvia app is built with MinGW-w64 GCC $gcc and includes its runtime
+libraries: libgcc_s_seh-1.dll and libstdc++-6.dll from GCC, under the GNU
+General Public License version 3 with the GCC Runtime Library Exception, and
+libwinpthread-1.dll from MinGW-w64. Their licenses follow. Source code:
+https://gcc.gnu.org/ (GCC $gcc) and https://www.mingw-w64.org/.
+"@
+$notice += "`n`n"
+foreach ($f in 'gcc\COPYING.RUNTIME', 'gcc\COPYING3', 'winpthreads\COPYING', 'mingw-w64\COPYING.MinGW-w64-runtime.txt') {
+    $path = "$env:MINGW_DIR\licenses\$f"
+    if (-not (Test-Path $path)) { throw "$path is missing" }
+    $notice += "$rule`n$($f -replace '\\', '/')`n`n" + ((Get-Content -Raw $path) -replace "`r`n", "`n").TrimEnd() + "`n`n"
+}
+[IO.File]::WriteAllText("$licenses\mingw-runtime.txt", ($notice -replace "`r`n", "`n"))
+
 Write-Host '== installer'
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc -and (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {

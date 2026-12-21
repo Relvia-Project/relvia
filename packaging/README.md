@@ -95,8 +95,40 @@ The site serves `/update/v1.json` from that folder as `application/json`, with `
 `/releases/<version>` to `https://github.com/<owner>/<repo>/releases/tag/v<version>` and
 `/download` to `…/releases/latest`.
 
+## Third-party licenses
+
+Every package carries `LICENSE` and the licenses of what it bundles, written at build time by
+`daemon/tools/notices` (see its doc comment), which fails rather than leave something out:
+
+| Package | What it bundles | Where the notices go |
+|---------|-----------------|----------------------|
+| Tarballs, Windows zip | Go and its modules | `THIRD-PARTY-NOTICES.txt` |
+| `relvia-daemon` .deb/.rpm | Go and its modules | `/usr/share/doc/relvia-daemon/THIRD-PARTY-NOTICES` |
+| Docker image | Go and its modules | `/usr/share/doc/relvia/` |
+| Windows installer | Go and its modules (daemon); Qt and what it contains, the MinGW runtime DLLs (app) | `licenses\` in the install folder |
+| AppImage | Go and its modules; Qt and what it contains; ICU; the system libraries linuxdeploy copies | `usr/share/doc/relvia/`, `usr/share/doc/<debian-package>/copyright` |
+| `relvia-gui` .deb | nothing: it uses the distribution's Qt | |
+
+- **Go** (`notices go`): every module linked into `relviad` and `relvia` for that platform,
+  with the license files beside the linked code, plus Go's own license. A new dependency
+  needs nothing, unless it has no license file, which fails the build.
+- **Qt** (`notices qt`): the Qt libraries and plugins in the package, and the third-party
+  components inside them according to the SBOM Qt installs in `<prefix>/sbom`, with the texts
+  of their licenses: from the SBOM, or from [licenses/](licenses/README.md). A Qt upgrade that
+  brings a new license fails the build until its text is added there.
+- **MinGW runtime** (Windows): `windows.ps1` writes the notice from the license files in
+  `MINGW_DIR\licenses`.
+- **AppImage system libraries**: `appimage.sh` copies each one's Debian `copyright` file, and
+  fails for a library that is neither Qt's nor from a Debian package. ICU comes with Qt; its
+  license is in [licenses/](licenses/README.md) for the ICU version Qt ships.
+
+The app's **Help ▸ About Relvia** names Qt and its license, and links to the licenses folder
+when one is installed beside it. Not covered: the AppImage runtime, the small program at the
+start of the `.AppImage` file that mounts the rest, which comes from the AppImage project.
+
 ## Files
 
+- `licenses/`: license texts for the Qt notices (above).
 - `docker/`: the daemon image and an example Compose file. See [docs/headless.md](../docs/headless.md).
 - `systemd/`: per-user and system-wide units for `relviad`, and the `relvia` system user.
 - `linux/`: the desktop entry, the `relvia-daemon` nfpm definition and its post-install script.

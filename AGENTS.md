@@ -12,7 +12,7 @@ protocols, security model and the phase-by-phase record. This file says how to w
 | `daemon/cmd/relviad`, `daemon/cmd/relvia` | The daemon, and the CLI that drives it over the control API. |
 | `daemon/internal/` | `control` (JSON-RPC server), `remote` (pairing, controllers), `api` (control API types), `peer` (QUIC, friends, NAT traversal, relaying), `index`, `filelist`, `search`, `transfer`, `store` (SQLite), `identity`, `config`, and smaller helpers. |
 | `daemon/proto/` | Peer wire protocol (`.proto` files and generated Go code). |
-| `daemon/tools/` | Development tools (e.g. a fake STUN server). |
+| `daemon/tools/` | Development and release tools (a fake STUN server; `notices`, which writes the packages' third-party licenses). |
 | `gui/` | Qt 6 Widgets client (CMake). |
 | `gui/src/client/` | `relvia_client`: daemon connection, JSON-RPC, profiles, services. Qt Core and Network only, no widgets, unit-tested. |
 | `gui/src/models/`, `gui/src/views/` | Item models; windows, pages and dialogs. |

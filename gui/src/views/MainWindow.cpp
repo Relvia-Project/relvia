@@ -32,6 +32,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenuBar>
@@ -48,6 +49,7 @@
 #include <QPushButton>
 #include <QTimer>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -645,6 +647,21 @@ void MainWindow::showAbout()
                           m_client->status().os.toHtmlEscaped(),
                           m_client->status().arch.toHtmlEscaped());
 
+    // The licenses of what the installer or AppImage bundles (Qt, the Go
+    // modules in the daemon, …). Packages built against the system's Qt
+    // have none of their own.
+    QString licenses;
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    for (const QString &rel : {u"licenses"_s, u"../share/doc/relvia"_s}) {
+        if (appDir.exists(rel)) {
+            licenses = tr("<p>The licenses of Qt and of the other third-party software included "
+                          "are in the <a href=\"%1\">licenses folder</a>.</p>")
+                           .arg(QUrl::fromLocalFile(QDir::cleanPath(appDir.filePath(rel))).toString(
+                               QUrl::FullyEncoded));
+            break;
+        }
+    }
+
     QMessageBox::about(
         this, tr("About Relvia"),
         tr("<h3>Relvia %1</h3>"
@@ -653,8 +670,12 @@ void MainWindow::showAbout()
            "<p>Copyright © 2026 DrakiaXYZ</p>"
            "<p>This program is free software: you can redistribute it and/or modify it under "
            "the terms of the <a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU General "
-           "Public License</a>, version 3 or later.</p>")
-            .arg(QApplication::applicationVersion(), daemon));
+           "Public License</a>, version 3 or later.</p>"
+           "<p>It uses Qt %3, copyright © The Qt Company Ltd. and other contributors, under the "
+           "<a href=\"https://www.gnu.org/licenses/lgpl-3.0.html\">GNU Lesser General Public "
+           "License</a>, version 3.</p>"
+           "%4")
+            .arg(QApplication::applicationVersion(), daemon, QString::fromLatin1(qVersion()), licenses));
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

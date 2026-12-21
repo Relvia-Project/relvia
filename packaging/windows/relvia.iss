@@ -69,6 +69,10 @@ Source: "{#StageDir}\qt\*"; DestDir: "{app}"; Components: gui; Flags: ignorevers
 Source: "{#StageDir}\relviad.exe"; DestDir: "{app}"; Components: daemon; Flags: ignoreversion
 Source: "{#StageDir}\relvia.exe"; DestDir: "{app}"; Components: daemon; Flags: ignoreversion
 Source: "{#StageDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Third-party licenses of what each component includes (packaging/README.md).
+Source: "{#StageDir}\licenses\relviad-relvia.txt"; DestDir: "{app}\licenses"; Components: daemon; Flags: ignoreversion
+Source: "{#StageDir}\licenses\qt.txt"; DestDir: "{app}\licenses"; Components: gui; Flags: ignoreversion
+Source: "{#StageDir}\licenses\mingw-runtime.txt"; DestDir: "{app}\licenses"; Components: gui; Flags: ignoreversion
 Source: "{#StageDir}\headless.md"; DestDir: "{app}"; Components: daemon; Flags: ignoreversion
 
 [Icons]

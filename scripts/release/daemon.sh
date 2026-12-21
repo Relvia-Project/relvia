@@ -23,6 +23,12 @@ build() { # GOOS GOARCH GOARM OUT PACKAGING
             -o "$4/" ./cmd/relviad ./cmd/relvia)
 }
 
+# The licenses of Go and of the modules linked into that build.
+notices() { # GOOS GOARCH FILE
+    (cd "$root/daemon" && go run ./tools/notices go -goos "$1" -goarch "$2" -tags timetzdata \
+        -o "$3" ./cmd/relviad ./cmd/relvia)
+}
+
 for t in amd64: arm64: arm:7; do
     arch=${t%%:*}
     arm=${t#*:}
@@ -31,6 +37,7 @@ for t in amd64: arm64: arm:7; do
     rm -rf "$stage"
     mkdir -p "$stage/systemd"
     build linux "$arch" "$arm" "$stage" archive
+    notices linux "$arch" "$stage/THIRD-PARTY-NOTICES.txt"
     cp "$root/LICENSE" "$root/docs/headless.md" "$stage/"
     cp "$root/packaging/systemd/user/relviad.service" "$stage/systemd/relviad.user.service"
     cp "$root/packaging/systemd/system/relviad.service" "$stage/systemd/relviad.system.service"
@@ -41,6 +48,7 @@ for t in amd64: arm64: arm:7; do
     pkgbin="$dist/stage/pkg-$arch$arm"
     rm -rf "$pkgbin"
     build linux "$arch" "$arm" "$pkgbin" package
+    cp "$stage/THIRD-PARTY-NOTICES.txt" "$pkgbin/"
     # nfpm expands variables in some fields only: fill in the paths here.
     sed "s#\${BIN}#$pkgbin#g" "$root/packaging/linux/relvia-daemon.nfpm.yaml" >"$dist/stage/nfpm.yaml"
     for fmt in deb rpm; do
@@ -55,6 +63,7 @@ stage="$dist/stage/$name"
 rm -rf "$stage"
 mkdir -p "$stage"
 build windows amd64 "" "$stage" archive
+notices windows amd64 "$stage/THIRD-PARTY-NOTICES.txt"
 cp "$root/LICENSE" "$root/docs/headless.md" "$stage/"
 (cd "$dist/stage" && rm -f "$dist/$name.zip" && \
     if command -v zip >/dev/null; then zip -qr "$dist/$name.zip" "$name"; \

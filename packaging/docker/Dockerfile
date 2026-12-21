@@ -25,6 +25,10 @@ RUN GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} CGO_ENABLED=0 \
         -o /out/usr/bin/ ./cmd/relviad ./cmd/relvia \
  && mkdir -p /out/config /out/downloads \
  && chown 1000:1000 /out/config /out/downloads
+# The license, and those of Go and of the modules in this build.
+COPY LICENSE /out/usr/share/doc/relvia/
+RUN go run ./tools/notices go -goos $TARGETOS -goarch $TARGETARCH -tags timetzdata \
+        -o /out/usr/share/doc/relvia/THIRD-PARTY-NOTICES.txt ./cmd/relviad ./cmd/relvia
 
 FROM scratch
 COPY --from=build /out/ /
@@ -44,4 +48,5 @@ ENTRYPOINT ["/usr/bin/relviad"]
 
 LABEL org.opencontainers.image.title="Relvia daemon" \
       org.opencontainers.image.description="Friend-to-friend file sharing: the headless daemon" \
-      org.opencontainers.image.licenses="GPL-3.0-or-later"
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/Relvia-Project/relvia"

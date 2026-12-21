@@ -1400,7 +1400,8 @@ Notes:
     with Qt 6.8 and the daemon (built on Ubuntu 22.04), and an Inno Setup installer (app,
     daemon or both; per-user without administrator rights; start at sign-in; `relvia` on
     PATH). The app icon is rendered from `AppIcon` by `relvia-render-icons`. The headless
-    guide is `docs/headless.md`.
+    guide is `docs/headless.md`. Each package carries the licenses of what it bundles
+    (§16, question 5).
   - Checked: the Docker image runs setup, pairing and remote control; the .debs install on
     a clean Debian 13; the AppImage starts its daemon and the setup wizard on a Debian 12 with
     no Qt; the installer, run silently under Wine, installs each choice, writes the Run and
@@ -1571,7 +1572,11 @@ won't go looking.
    so relaying was moved forward as Phase 6c.
 5. ~~License~~ **Decided:** **GPL-3.0-or-later**, copyright "DrakiaXYZ". `LICENSE` file at the repo
    root, SPDX headers (`SPDX-License-Identifier: GPL-3.0-or-later`) in source files, Qt's LGPL
-   notice and third-party licenses bundled in installers (generated with `go-licenses`).
+   notice and third-party licenses bundled in every package. They are generated at build time
+   by `daemon/tools/notices` rather than `go-licenses`: Go modules from `go list` for each
+   target, Qt's components from the SBOM Qt 6.8+ installs, and the build fails rather than
+   leave something out (`packaging/README.md`, "Third-party licenses"). About Relvia names Qt
+   and links to the licenses folder.
 6. ~~Version control~~ **Decided:** git, remote `origin` = `ssh://git@git.drakia.xyz/Relvia/relvia.git`
    (self-hosted Forgejo). How commits are made is in [AGENTS.md](AGENTS.md).
 7. ~~Public distribution~~ **Decided (2026-12-19):** releases on GitHub (a mirror of the

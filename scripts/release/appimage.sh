@@ -62,8 +62,42 @@ export APPIMAGE_EXTRACT_AND_RUN=1 QMAKE="$qt/bin/qmake" LD_LIBRARY_PATH="$qt/lib
 export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
 ./linuxdeploy-x86_64.AppImage --appdir "$app" --plugin qt \
     --desktop-file "$app/usr/share/applications/relvia.desktop" \
-    --icon-file "$app/usr/share/icons/hicolor/256x256/apps/relvia.png" \
-    --output appimage
+    --icon-file "$app/usr/share/icons/hicolor/256x256/apps/relvia.png"
+
+# Licenses of everything bundled (packaging/README.md): ours, Go and its
+# modules, Qt and what it contains (from Qt's SBOM), ICU (which comes with
+# Qt), and the Debian copyright file of every library taken from the system.
+doc="$app/usr/share/doc/relvia"
+mkdir -p "$doc" "$work/qtfiles"
+cp "$root/LICENSE" "$doc/"
+(cd "$root/daemon" && go run ./tools/notices go -goos linux -goarch amd64 -tags timetzdata \
+    -o "$doc/relviad-relvia.txt" ./cmd/relviad ./cmd/relvia)
+for lib in "$app"/usr/lib/*.so*; do
+    base=${lib##*/}
+    if [ -e "$qt/lib/$base" ]; then
+        touch "$work/qtfiles/$base" # only the names matter
+        continue
+    fi
+    pkg=
+    for dir in /lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu; do
+        pkg=$(dpkg -S "$dir/$base" 2>/dev/null | head -1 | cut -d: -f1) && [ -n "$pkg" ] && break
+    done
+    [ -n "$pkg" ] || { echo "$base comes from neither Qt nor a Debian package: add its license" >&2; exit 1; }
+    [ -f "/usr/share/doc/$pkg/copyright" ] || { echo "$pkg has no copyright file" >&2; exit 1; }
+    mkdir -p "$app/usr/share/doc/$pkg"
+    cp -L "/usr/share/doc/$pkg/copyright" "$app/usr/share/doc/$pkg/copyright"
+done
+(cd "$root/daemon" && go run ./tools/notices qt -sbom "$qt/sbom" -texts "$root/packaging/licenses/spdx" \
+    -ignore 'libicu*' -o "$doc/qt.txt" "$work/qtfiles" "$app/usr/plugins")
+icu=$(ls "$work/qtfiles" | sed -n 's/^libicuuc\.so\.\([0-9][0-9]*\)$/\1/p')
+if [ -n "$icu" ]; then
+    set -- "$root"/packaging/licenses/ICU-"$icu".*.txt
+    [ -f "$1" ] || { echo "Qt ships ICU $icu: add its LICENSE as packaging/licenses/ICU-$icu.x.txt" >&2; exit 1; }
+    cp "$1" "$doc/ICU.txt"
+fi
+chmod 644 "$doc"/*
+
+./linuxdeploy-x86_64.AppImage --appdir "$app" --output appimage
 mkdir -p "$out"
 mv Relvia-*.AppImage "$out/"
 ls -l "$out"/Relvia-*.AppImage
