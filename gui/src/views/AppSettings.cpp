@@ -31,7 +31,7 @@ void AppSettings::setValue(const char *key, bool on)
 
 bool AppSettings::showTray() const { return value("showTray", true); }
 void AppSettings::setShowTray(bool on) { setValue("showTray", on); }
-bool AppSettings::closeToTray() const { return value("closeToTray", false); }
+bool AppSettings::closeToTray() const { return value("closeToTray", true); }
 void AppSettings::setCloseToTray(bool on) { setValue("closeToTray", on); }
 bool AppSettings::notifyDownloads() const { return value("notifyDownloads", true); }
 void AppSettings::setNotifyDownloads(bool on) { setValue("notifyDownloads", on); }
@@ -39,7 +39,7 @@ bool AppSettings::notifyRequests() const { return value("notifyRequests", true);
 void AppSettings::setNotifyRequests(bool on) { setValue("notifyRequests", on); }
 bool AppSettings::notifyOnline() const { return value("notifyOnline", false); }
 void AppSettings::setNotifyOnline(bool on) { setValue("notifyOnline", on); }
-bool AppSettings::stopDaemonOnQuit() const { return value("stopDaemonOnQuit", false); }
+bool AppSettings::stopDaemonOnQuit() const { return value("stopDaemonOnQuit", true); }
 void AppSettings::setStopDaemonOnQuit(bool on) { setValue("stopDaemonOnQuit", on); }
 bool AppSettings::trayHintShown() const { return value("trayHintShown", false); }
 void AppSettings::setTrayHintShown() { setValue("trayHintShown", true); }
