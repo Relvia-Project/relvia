@@ -4,7 +4,7 @@
 # See docs/headless.md.
 services:
   relvia:
-    image: relvia:latest
+    image: ghcr.io/relvia-project/relvia:latest
     container_name: relvia
     restart: unless-stopped
     # The user that owns your files (find it with `id` on the NAS).

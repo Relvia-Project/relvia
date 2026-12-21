@@ -28,7 +28,7 @@ The image has the daemon and the `relvia` tool, for amd64, arm64 and armv7 (32-b
    ```yaml
    services:
      relvia:
-       image: relvia:latest
+       image: ghcr.io/relvia-project/relvia:latest
        container_name: relvia
        restart: unless-stopped
        user: "1000:1000"
@@ -48,7 +48,7 @@ The image has the daemon and the `relvia` tool, for amd64, arm64 and armv7 (32-b
      -e TZ=Europe/London \
      -v /volume1/relvia/config:/config -v /volume1/relvia/downloads:/downloads \
      -v /volume1/music:/shares/music:ro \
-     relvia:latest
+     ghcr.io/relvia-project/relvia:latest
    ```
 
    Every folder you want to share must be mounted into the container. Mount it read-only (`:ro`)
