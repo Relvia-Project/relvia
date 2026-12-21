@@ -1510,9 +1510,10 @@ won't go looking.
   notification, the question on the setup wizard's network page (unticked), Settings ▸
   General ▸ Updates, and the mark for friends on a newer release (`tst_updates`, including a
   real daemon reading a local manifest). Releases: `.github/workflows/release.yml` builds
-  every package, publishes the GitHub release, then the manifest. Left: the site's
-  `/download` and `/releases/<version>` pages and its deploy account, and a first release to
-  try the workflow on.
+  every package, publishes the GitHub release, then the manifest. Site: nginx serves
+  `/update/v1.json` (`Cache-Control: no-cache`, so the daemon's conditional GET revalidates)
+  and redirects `/download` and `/releases/<version>` to GitHub with a 302, so the targets can
+  move later. Checked with v0.0.3, the first release whose manifest the workflow published.
 
 ---
 
