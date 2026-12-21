@@ -171,9 +171,10 @@ QWidget *GeneralSettingsPage::createAppBox()
     m_notifyDownloads = new QCheckBox(tr("A &download finishes"), box);
     m_notifyRequests = new QCheckBox(tr("Someone sends a friend &request"), box);
     m_notifyOnline = new QCheckBox(tr("A friend comes &online"), box);
-    m_stopDaemon = new QCheckBox(tr("S&top the daemon on this computer when I quit Relvia"), box);
+    m_stopDaemon = new QCheckBox(tr("S&top the daemon when I quit Relvia, if Relvia started it"), box);
     m_stopDaemon->setToolTip(tr("Otherwise it keeps sharing and downloading after you quit, until "
-                                "you sign out"));
+                                "you sign out. A daemon started another way, such as a Windows "
+                                "service or a systemd unit, always keeps running."));
     auto *closeRow = new QHBoxLayout;
     closeRow->addSpacing(22);
     closeRow->addWidget(m_closeToTray);

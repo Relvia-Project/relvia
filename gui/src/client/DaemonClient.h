@@ -78,6 +78,11 @@ public:
     // Whether the last connection attempt (or the connection) uses the
     // service's pipe.
     bool viaService() const { return m_viaService; }
+    // Whether we are connected to a daemon this client launched: its
+    // process ID is the one we started. Stays true across reconnects to
+    // the same process; false for a daemon started any other way (the
+    // service, a systemd unit, by hand, or by another GUI).
+    bool startedDaemon() const;
 
     void start();
     // Retry immediately (e.g. the user clicked "Retry"); also re-allows
@@ -138,6 +143,7 @@ private:
     int m_retryDelayMs;
     bool m_launched = false;
     QElapsedTimer m_launchClock;
+    qint64 m_launchedPid = 0; // the daemon we last launched, or 0
 
     QString m_serviceEndpoint;
     bool m_serviceEndpointSet = false;

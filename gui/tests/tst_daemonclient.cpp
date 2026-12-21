@@ -47,6 +47,8 @@ private Q_SLOTS:
         QCOMPARE(c.status().hostname, QStringLiteral("nas"));
         QCOMPARE(c.status().startedAt, QDateTime(QDate(2026, 12, 17), QTime(10, 0), QTimeZone::UTC));
         QVERIFY(c.status().features.isEmpty()); // not reported: none
+        // It was running already: not ours to stop.
+        QVERIFY(!c.startedDaemon());
     }
 
     void readsFeatures()
@@ -265,6 +267,26 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
         QVERIFY(c.status().isValid());
         QCOMPARE(QFileInfo(c.status().dataDir).canonicalFilePath(), QFileInfo(home.path()).canonicalFilePath());
+        QVERIFY(c.startedDaemon());
+
+        // Another client finds it running: for that one, it was started
+        // by someone else.
+        DaemonClient other;
+        other.setProfile(c.profile());
+        other.setDaemonExecutable(exe);
+        other.start();
+        QTRY_COMPARE_WITH_TIMEOUT(other.state(), DaemonClient::State::Connected, 5000);
+        QCOMPARE(other.status().pid, c.status().pid);
+        QVERIFY(!other.startedDaemon());
+        other.setDaemonExecutable({});
+        other.disconnectFromDaemon();
+
+        // A reconnect to the same process keeps it ours.
+        c.disconnectFromDaemon();
+        QVERIFY(!c.startedDaemon());
+        c.start();
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 5000);
+        QVERIFY(c.startedDaemon());
 
         bool shutdown = false;
         c.rpc()->call(QStringLiteral("daemon.shutdown"), {}, nullptr, [&](const QJsonValue &) { shutdown = true; });

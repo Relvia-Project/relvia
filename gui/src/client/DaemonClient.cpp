@@ -51,6 +51,7 @@ void DaemonClient::setProfile(const ConnectionProfile &profile)
     disconnectFromDaemon();
     m_profile = profile;
     m_launched = false;
+    m_launchedPid = 0;
     m_problem = Problem::None;
     m_lastError.clear();
 }
@@ -115,6 +116,12 @@ void DaemonClient::disconnectFromDaemon()
         m_status = {};
         Q_EMIT statusChanged();
     }
+}
+
+bool DaemonClient::startedDaemon() const
+{
+    return m_state == State::Connected && m_profile.isLocal() && !m_viaService && !m_status.service
+           && m_launchedPid > 0 && m_status.pid == m_launchedPid;
 }
 
 int DaemonClient::secondsUntilRetry() const
@@ -345,7 +352,11 @@ bool DaemonClient::launchDaemon()
         a->flags |= CREATE_NO_WINDOW;
     });
 #endif
-    return proc.startDetached();
+    qint64 pid = 0;
+    if (!proc.startDetached(&pid))
+        return false;
+    m_launchedPid = pid;
+    return true;
 }
 
 void DaemonClient::setState(State s)

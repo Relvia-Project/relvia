@@ -725,10 +725,9 @@ void MainWindow::quit()
         return;
     m_quitting = true;
     saveSettings();
-    // Windows starts and stops the service, which others may be using.
-    const bool stopDaemon = AppSettings::instance()->stopDaemonOnQuit() && m_client->profile().isLocal()
-                            && m_client->state() == DaemonClient::State::Connected
-                            && !m_client->status().service;
+    // Only a daemon we started: one started otherwise (the Windows service,
+    // a systemd unit, by hand) was meant to run without us.
+    const bool stopDaemon = AppSettings::instance()->stopDaemonOnQuit() && m_client->startedDaemon();
     if (!stopDaemon) {
         QApplication::quit();
         return;
