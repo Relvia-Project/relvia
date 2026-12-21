@@ -34,6 +34,18 @@ QColor tinted(const QColor &tint)
 }
 } // namespace
 
+QColor friendColor(const QString &friendId)
+{
+    // FNV-1a over the UTF-8: qHash differs between processes, even with a
+    // seed given.
+    quint32 h = 2166136261u;
+    for (const char c : friendId.toUtf8()) {
+        h ^= quint8(c);
+        h *= 16777619u;
+    }
+    return QColor::fromHsv(int(h % 360), 150 + int((h >> 9) % 60), 190 + int((h >> 15) % 40));
+}
+
 QColor alreadyHave()
 {
     return tinted(online());

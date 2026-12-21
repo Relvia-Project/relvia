@@ -22,8 +22,6 @@ public:
 
     void setMap(const QByteArray &cells, const QStringList &peers);
     void clear();
-    // The colour chunks from a friend are drawn in (also used in legends).
-    static QColor friendColor(const QString &friendId);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;

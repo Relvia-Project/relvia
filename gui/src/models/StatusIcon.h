@@ -17,6 +17,10 @@ QColor alreadyHave();
 // Text colour for friends' files we're downloading: tinted blue.
 QColor downloading();
 
+// The colour of a friend in chunk maps and their legends: a hue spread by
+// a hash of the ID, the same in every run of the GUI.
+QColor friendColor(const QString &friendId);
+
 // A small filled circle.
 QIcon dot(const QColor &color, int size = 10);
 // A small amber warning triangle.

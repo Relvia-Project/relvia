@@ -3,6 +3,7 @@
 
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
+#include "models/StatusIcon.h"
 #include "views/UiHelpers.h"
 
 #include <QHBoxLayout>
@@ -74,13 +75,6 @@ void ChunkMap::clear()
     setMap({}, {});
 }
 
-QColor ChunkMap::friendColor(const QString &friendId)
-{
-    // A stable hue per friend, spread by a hash of their ID.
-    const size_t h = qHash(friendId, 0x5eed);
-    return QColor::fromHsv(int(h % 360), 150 + int((h >> 9) % 60), 190 + int((h >> 15) % 40));
-}
-
 void ChunkMap::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -99,7 +93,7 @@ void ChunkMap::paintEvent(QPaintEvent *)
         requested.setAlpha(110);
         QList<QColor> peerColors;
         for (const QString &id : m_peers)
-            peerColors.append(friendColor(id));
+            peerColors.append(StatusIcon::friendColor(id));
         for (int i = 0; i < n; ++i) {
             const quint8 c = quint8(m_cells.at(i));
             QColor color;
@@ -292,7 +286,7 @@ void DownloadDetailPane::showDetail(const DownloadDetail &det)
                 item->setTextAlignment(c, Qt::AlignRight | Qt::AlignVCenter);
         }
         item->setText(FriendCol, friendName(s.friendId));
-        item->setIcon(FriendCol, swatch(ChunkMap::friendColor(s.friendId)));
+        item->setIcon(FriendCol, swatch(StatusIcon::friendColor(s.friendId)));
         QString state;
         if (s.state == "active"_L1)
             state = tr("Sending");

@@ -3,6 +3,7 @@
 #include "client/Friends.h"
 #include "client/FriendsService.h"
 #include "models/FriendsModel.h"
+#include "models/StatusIcon.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -34,6 +35,14 @@ class TestFriends : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    // A friend's colour is the same in every run of the GUI (qHash isn't),
+    // so the chunk map and the website's screenshots keep it.
+    void friendColorIsStable()
+    {
+        QCOMPARE(StatusIcon::friendColor(u"k7d2xq4m9pz3r8vt5bnc6wyh2a"_s), QColor::fromHsv(180, 171, 214));
+        QVERIFY(StatusIcon::friendColor(u"friend-one"_s) != StatusIcon::friendColor(u"friend-two"_s));
+    }
+
     void parseJson()
     {
         const QJsonObject o{
