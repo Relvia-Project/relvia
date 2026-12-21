@@ -154,7 +154,8 @@ the **Friends** tab, and accepting it adds them. You can turn friend requests of
   result to download it, or right-click for **Download To…**. A download from a friend who is
   offline starts when they come back online.
 - **Browse** shows one friend's shared folders the way a file manager would. You can download
-  single files or whole folders.
+  single files or whole folders: right-click a folder in the tree on the left to download it, or
+  Ctrl+click to pick several first.
 - **Transfers** lists your downloads and what friends are downloading from you, with speed,
   time left and how many friends a file is coming from. Double-click a finished download to open
   it.

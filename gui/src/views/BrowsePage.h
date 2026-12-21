@@ -87,6 +87,11 @@ private:
     void onTreeSelected();
     void selectInTree(const Place &place);
     static Place placeOf(const QStandardItem *item);
+    // The folders selected in the tree, leaving out any inside another one.
+    QList<Place> selectedTreePlaces() const;
+    void showTreeMenu(const QPoint &pos);
+    // Download (or Download To…, dir chosen first) whole folders.
+    void downloadFolders(const QList<Place> &places, bool chooseFolder);
 
     // Download (or Download To…, dir chosen first) the selected entries.
     void downloadSelected(bool chooseFolder);
