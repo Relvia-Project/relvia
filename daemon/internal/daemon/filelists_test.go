@@ -433,10 +433,31 @@ func TestFileListUpdatesPerFriend(t *testing.T) {
 	}
 	indexed(filmsShare.ID, 1)
 	indexed(hiddenShare.ID, 1)
-	aID, _ := befriend(t, alice, bob)
+	aID, bID := befriend(t, alice, bob)
 	eventually(t, "Bob has Alice's list", func() bool {
 		f, _ := friendState(t, bob, aID.ID)
 		return f.ListState == "synced" && f.SharedFiles == 1
+	})
+	// Both dialed, so the connection Bob synced over may still lose the
+	// duplicate race, and the one that replaces it starts another fetch.
+	// Count from when the connection and Bob's fetches have settled.
+	var last [3]int64
+	stable := 0
+	eventually(t, "one settled connection", func() bool {
+		fa, _ := friendState(t, alice, bID.ID)
+		fb, _ := friendState(t, bob, aID.ID)
+		if fa.State != api.FriendOnline || fb.State != api.FriendOnline || fa.ConnectedAt == nil ||
+			fb.ConnectedAt == nil || fb.ListState != "synced" {
+			stable = 0
+			return false
+		}
+		now := [3]int64{int64(served.Load()), fa.ConnectedAt.UnixNano(), fb.ConnectedAt.UnixNano()}
+		if now != last {
+			last, stable = now, 0
+			return false
+		}
+		stable++
+		return stable >= 40 // a second
 	})
 	before := served.Load()
 
