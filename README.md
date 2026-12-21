@@ -1,14 +1,269 @@
 # Relvia
 
-Friend-to-friend file sharing for small, trusted groups: encrypted connections, friend codes,
-fuzzy search across friends' shares, and multi-source chunked downloads. A headless daemon (Go)
-does the work, and a native desktop GUI (C++/Qt 6) controls it, locally or remotely (e.g. a
-daemon on a NAS).
+Relvia shares files between friends. You pick folders to share, send your friend code to the
+people you trust, and they do the same. After that you can search everything your friends
+share, browse their folders, and download from them.
 
-See [PLAN.md](PLAN.md) for the architecture and roadmap, and [AGENTS.md](AGENTS.md) for how to
-work on the code (build, test, commit and coding rules).
+Only people you have added can connect to you, and every connection is encrypted. Nothing goes
+through a central server and there are no accounts to sign up for. When several friends have
+the same file, Relvia downloads pieces of it from all of them at once.
 
-To run the daemon on a NAS or server (Docker, systemd), see [docs/headless.md](docs/headless.md).
+Relvia runs on Windows and Linux. It can also run on a NAS or home server and be controlled from
+the desktop app on another computer.
+
+- [Download](#download)
+- [Installing](#installing): [Windows](#windows), [Linux](#linux), [NAS or server](#nas-or-server), [macOS](#macos)
+- [Getting started](#getting-started)
+- [Everyday use](#everyday-use)
+- [Connecting to friends](#connecting-to-friends): ports and routers
+- [Backups](#back-up-your-identity), [updates](#updates), [logs](#when-something-goes-wrong)
+- [Command line](#command-line)
+
+## Download
+
+Get the latest version from the
+[releases page](https://github.com/Relvia-Project/relvia/releases/latest).
+
+| You have | Download |
+|---|---|
+| Windows 10 or 11 | `Relvia-<version>-setup.exe` |
+| Linux, any distribution from about 2022 on | `Relvia-<version>-x86_64.AppImage` |
+| Debian 13, or Ubuntu with Qt 6.8 or newer | `relvia-gui_<version>_amd64.deb` and `relvia-daemon_<version>_amd64.deb` |
+| Fedora, openSUSE and other RPM systems | the `relvia-daemon` `.rpm` (daemon only; use the AppImage for the app) |
+| A NAS with Docker | the image `ghcr.io/relvia-project/relvia:latest` |
+| A Debian, Ubuntu or RPM-based server | the `relvia-daemon` `.deb` or `.rpm` for its architecture (amd64, arm64 or 32-bit ARM) |
+| Any other Linux server or NAS without Docker | `relvia-daemon_<version>_linux_<arch>.tar.gz` (amd64, arm64 or armv7) |
+
+## How it fits together
+
+Relvia comes in two parts:
+
+- The **daemon** (`relviad`) does the actual work: it keeps your identity and friend list,
+  indexes your shared folders, talks to friends and runs downloads. It has no window.
+- The **app** is the window you use. It controls a daemon, either the one on the same computer
+  or one on a NAS or server.
+
+On a normal desktop install you get both and never have to think about it: the app starts the
+daemon when it opens and stops it when you quit.
+
+## Installing
+
+### Windows
+
+Run `Relvia-<version>-setup.exe`. It installs for your Windows account and doesn't need
+administrator rights. Setup asks what to install:
+
+- **App and daemon**: pick this unless you have a reason not to.
+- **App only**: for controlling Relvia on a NAS or another computer. Nothing runs in the
+  background on this PC.
+- **Daemon only**: Relvia runs in the background at sign-in, with no app. You control it with
+  the `relvia` command or from the app on another computer.
+
+If you choose to install for all users (this asks for administrator rights), setup also offers
+to **run the daemon as a Windows service**. Relvia then keeps sharing and downloading while
+nobody is signed in, and one daemon serves the whole PC. Only the user who installed it may
+control it at first; an administrator can add others with `relvia service allow-user NAME`.
+Sign out and back in before you open the app.
+
+Uninstall from **Settings ▸ Apps**. Your identity, friends and settings stay in
+`%APPDATA%\Relvia` in case you reinstall.
+
+### Linux
+
+**AppImage** (works on most distributions): download it, make it executable, and run it.
+
+```sh
+chmod +x Relvia-*-x86_64.AppImage
+./Relvia-*-x86_64.AppImage
+```
+
+The AppImage contains both the app and the daemon. It needs glibc 2.35 or newer (Ubuntu 22.04,
+Debian 12, Fedora 36 and later).
+
+**Debian 13 and recent Ubuntu**: install both packages. The app package needs Qt 6.8, which
+Debian 13 has; on older releases such as Ubuntu 24.04, use the AppImage.
+
+```sh
+sudo apt install ./relvia-daemon_*_amd64.deb ./relvia-gui_*_amd64.deb
+```
+
+Relvia then appears in your applications menu. Opening it starts the daemon for you. If you'd
+rather keep the daemon running from login to logout whether the app is open or not, run
+`systemctl --user enable --now relviad`. Quitting the app then leaves the daemon running.
+
+**Fedora and other RPM distributions**: there is an `.rpm` for the daemon, but no app package
+yet. Install the daemon from the `.rpm` and use the AppImage for the app, or just use the
+AppImage on its own.
+
+### NAS or server
+
+The daemon runs headless in Docker (Synology, QNAP, Unraid, TrueNAS and others) or as a systemd
+service, on amd64, arm64 and 32-bit ARM. You then pair the desktop app with it and use it as if
+it were local. [docs/headless.md](docs/headless.md) walks through it step by step, including
+ports, backups and opening downloaded files from your desktop.
+
+### macOS
+
+There is no macOS version. Relvia might build there from source, but nobody tests it.
+
+## Getting started
+
+### 1. Set up
+
+The first time you open Relvia, a setup wizard asks for:
+
+- **Your name**, which friends see next to your files. It can be anything and you can change it
+  later.
+- **A download folder.** "Share files you download with your friends" is ticked by default, so
+  that friends downloading the same files can get pieces from you too. Untick it if you prefer.
+- **Folders to share.** You can skip this and add them later under **My Shares**.
+
+It then checks whether friends will be able to reach you (see
+[Connecting to friends](#connecting-to-friends)) and shows your friend code.
+
+If you installed only the app, the first window asks you to connect to a remote daemon instead.
+See [docs/headless.md](docs/headless.md#controlling-it-from-the-desktop-app).
+
+### 2. Swap friend codes
+
+A friend code is a long line of text starting with `relvia1:`. It holds your public key and
+the addresses where friends can reach you. Get yours from **Friends ▸ Copy My Friend Code**
+and send it to a friend by chat or email.
+
+The code is not a secret, but whoever adds it can see what you share with them, so only add
+codes you got from the person directly. To be extra careful, compare fingerprints (like
+`RLV-7QK4-M2XD-9HFA`) over the phone. The Add Friend dialog shows the fingerprint of the code
+you pasted, and your friend can find theirs under **Friends ▸ My Friend Code**.
+
+### 3. Add each other
+
+Choose **Friends ▸ Add Friend** (Ctrl+Shift+A), paste the code, and click **Add Friend**.
+
+Only one of you has to do this. When your friend's Relvia connects, you get a friend request on
+the **Friends** tab, and accepting it adds them. You can turn friend requests off under
+**Settings ▸ Privacy**, and block anyone who sends requests you don't want.
+
+### 4. Find and download files
+
+- **Search** looks through the files of every friend who is online. Results update as you type.
+  Double-click a result to download it, or right-click for **Download To…**.
+- **Browse** shows one friend's shared folders the way a file manager would. You can download
+  single files or whole folders.
+- **Transfers** lists your downloads and what friends are downloading from you, with speed,
+  time left and how many friends a file is coming from. Double-click a finished download to open
+  it.
+
+Downloads keep going while the window is closed, and pick up where they left off after a
+restart or when a friend comes back online.
+
+## Everyday use
+
+**Sharing folders.** Add and remove shared folders on the **My Shares** tab. Each folder can be
+shared with all friends or only some of them; friends who aren't allowed never see the folder,
+not even its name. Relvia reads each file once to index it (the status bar shows the progress)
+and notices new and changed files after that. To check what a friend can see, open **Browse**,
+pick **My Shares**, and choose that friend under **Show**.
+
+**Speed limits.** **Settings ▸ Transfers** sets overall upload and download limits, how many
+downloads run at once, and a second set of limits on a weekly schedule (for example, slower
+during working hours). You can also limit a single friend from the **Friends** tab.
+
+**Removing a friend** disconnects them at once, stops their uploads and downloads, and forgets
+their file list. **Block** also stops them from sending you a friend request again.
+
+**Closing the window** leaves Relvia running in the notification area (the system tray), where
+it keeps sharing and downloading and tells you when something happens. To stop it, right-click
+the tray icon and choose **Quit Relvia**, or use **File ▸ Quit**. If the app started the
+daemon, quitting stops it too, and friends can't download from you until you open Relvia
+again. A daemon started some other way keeps running: a Windows service, a systemd unit, or a
+daemon on another computer.
+
+**Settings ▸ General** changes both: closing the window can quit the app, and quitting can
+leave the daemon running in the background. It can also start Relvia when you sign in.
+
+**Notifications** tell you when a download finishes, a friend comes online or someone sends a
+friend request.
+
+## Connecting to friends
+
+Relvia uses two ports:
+
+| Port | Protocol | For | Open on your router? |
+|---|---|---|---|
+| 47530 | UDP | Connections with friends | Ideally, yes |
+| 47531 | TCP | The app controlling a daemon on another computer | No. Use a VPN from outside your home network |
+
+Often nothing needs setting up. Relvia asks your router to open port 47530 (UPnP or NAT-PMP),
+finds friends on the same network by itself, and when neither side can be reached it tries
+to connect through both routers at once. That last trick fails on some routers and mobile
+networks. If a friend never connects, forward **UDP port 47530** on your router to the computer
+running Relvia.
+
+**Settings ▸ Network** shows whether you can be reached and why not. If your home IP address
+changes and you use a dynamic DNS name, add it there so it goes into your friend code.
+
+When two of your friends can't reach each other at all, Relvia can pass their connection through
+a third friend who has turned on relaying (it's off by default). The relaying friend can't read
+the traffic.
+
+## Back up your identity
+
+Your identity is a key stored on your computer. If you lose it, for example when a disk dies,
+every friend has to add you again. Make a backup under **Settings ▸ General ▸ Export Identity**
+(or `relvia identity export FILE`). It holds your key, your name, your friends and your blocked
+list, protected by a passphrase you choose. **Import Identity** restores it on a new install.
+
+## Updates
+
+Relvia can tell you when a new version comes out. The check is off until you turn it on
+(during setup or under **Settings ▸ General ▸ Updates**), because it contacts relvia.drakai.xyz once a day. That site
+learns your IP address and Relvia version and nothing else, and nothing is downloaded for you.
+
+To update, install the new version over the old one. Your friends, shares and settings stay.
+For Docker, pull the new image and recreate the container.
+
+## When something goes wrong
+
+- **Settings ▸ Advanced ▸ View Log** shows what the daemon is doing. **Settings ▸ Advanced** can
+  also make the log more detailed for a while.
+- From a terminal, `relvia log -f` follows the log and `relvia status` shows the daemon's state.
+- If the daemon crashes, it writes `crash.log` in its log folder. Attach it when you report the
+  problem.
+
+Where Relvia keeps its files:
+
+| | Windows | Linux |
+|---|---|---|
+| Identity, friends, database | `%APPDATA%\Relvia` | `~/.local/share/relvia` |
+| Daemon settings | `%APPDATA%\Relvia\config.toml` | `~/.config/relvia/config.toml` |
+| Logs and crash reports | `%LOCALAPPDATA%\Relvia\logs` | `~/.local/state/relvia/logs` |
+| Windows service (all of the above) | `%ProgramData%\Relvia` | |
+
+Report problems on the [issue tracker](https://github.com/Relvia-Project/relvia/issues).
+
+## Command line
+
+Everything the app does is also available from the `relvia` command, which comes with the
+daemon. This is mostly useful on a NAS or server. A few examples:
+
+```sh
+relvia status                  # is the daemon running, and how is it doing
+relvia setup                   # the setup wizard, in the terminal
+relvia code                    # print your friend code
+relvia friends add relvia1:…   # add a friend
+relvia shares add ~/Music      # share a folder
+relvia search pink floyd       # search friends' files
+relvia downloads               # list downloads
+relvia net                     # can friends reach you?
+```
+
+`relvia help` lists every command.
+
+## Building from source
+
+Relvia is a Go daemon and a C++/Qt 6 app. [AGENTS.md](AGENTS.md) explains how to build and test
+both, and [gui/README.md](gui/README.md) has the app's build presets. Release packaging is
+covered in [packaging/README.md](packaging/README.md).
 
 ## License
 
@@ -21,13 +276,3 @@ License, or (at your option) any later version.
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 [LICENSE](LICENSE) file for details.
-
-## Building
-
-- **Daemon** (Go 1.26.12+): `cd daemon && go build -o bin/ ./cmd/...` produces `relviad`
-  (the daemon) and `relvia` (the CLI).
-- **GUI** (Qt 6.8+, CMake, Ninja): see [gui/README.md](gui/README.md).
-- **CI checks locally:** `scripts/ci/daemon.sh`, `scripts/ci/gui-linux.sh` and
-  `scripts/ci/windows.ps1` run the same steps as [the CI workflow](.github/workflows/ci.yml).
-- **Releases** are built and published by [the release workflow](.github/workflows/release.yml)
-  when a version tag reaches the GitHub mirror; see [packaging/README.md](packaging/README.md).
