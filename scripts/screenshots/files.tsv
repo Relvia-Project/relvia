@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The screenshot data: size in bytes, modification time, path under the work folder.
+# Files are zero-filled, so files of equal size have equal content (and hash).
+5967091	2026-09-12 11:07	sam/Photos/2026-09 Lisbon/IMG_4501.jpg
+4515999	2026-09-12 12:14	sam/Photos/2026-09 Lisbon/IMG_4502.jpg
+6562604	2026-09-12 13:21	sam/Photos/2026-09 Lisbon/IMG_4503.jpg
+3655640	2026-09-12 14:28	sam/Photos/2026-09 Lisbon/IMG_4504.jpg
+3858224	2026-09-12 15:35	sam/Photos/2026-09 Lisbon/IMG_4505.jpg
+7745889	2026-09-12 16:42	sam/Photos/2026-09 Lisbon/IMG_4506.jpg
+4040205	2026-09-12 17:49	sam/Photos/2026-09 Lisbon/IMG_4507.jpg
+6318205	2026-09-12 18:56	sam/Photos/2026-09 Lisbon/IMG_4508.jpg
+8139365	2026-09-13 10:03	sam/Photos/2026-09 Lisbon/IMG_4509.jpg
+3737115	2026-09-13 11:10	sam/Photos/2026-09 Lisbon/IMG_4510.jpg
+7507264	2026-09-13 12:17	sam/Photos/2026-09 Lisbon/IMG_4511.jpg
+5051603	2026-09-13 13:24	sam/Photos/2026-09 Lisbon/IMG_4512.jpg
+3565121	2026-09-13 14:31	sam/Photos/2026-09 Lisbon/IMG_4513.jpg
+3971562	2026-09-13 15:38	sam/Photos/2026-09 Lisbon/IMG_4514.jpg
+6888268	2026-09-13 16:45	sam/Photos/2026-09 Lisbon/IMG_4515.jpg
+6758467	2026-09-13 17:52	sam/Photos/2026-09 Lisbon/IMG_4516.jpg
+3836574	2026-09-14 18:59	sam/Photos/2026-09 Lisbon/IMG_4517.jpg
+5269412	2026-09-14 10:06	sam/Photos/2026-09 Lisbon/IMG_4518.jpg
+4011540	2026-09-14 11:13	sam/Photos/2026-09 Lisbon/IMG_4519.jpg
+7873104	2026-09-14 12:20	sam/Photos/2026-09 Lisbon/IMG_4520.jpg
+6811710	2026-09-14 13:27	sam/Photos/2026-09 Lisbon/IMG_4521.jpg
+3746439	2026-09-14 14:34	sam/Photos/2026-09 Lisbon/IMG_4522.jpg
+7993954	2026-09-14 15:41	sam/Photos/2026-09 Lisbon/IMG_4523.jpg
+4289111	2026-09-14 16:48	sam/Photos/2026-09 Lisbon/IMG_4524.jpg
+5123249	2026-09-15 17:55	sam/Photos/2026-09 Lisbon/IMG_4525.jpg
+8141117	2026-09-15 18:02	sam/Photos/2026-09 Lisbon/IMG_4526.jpg
+3769521	2026-09-15 10:09	sam/Photos/2026-09 Lisbon/IMG_4527.jpg
+8091675	2026-09-15 11:16	sam/Photos/2026-09 Lisbon/IMG_4528.jpg
+8162462	2026-09-15 12:23	sam/Photos/2026-09 Lisbon/IMG_4529.jpg
+6578182	2026-09-15 13:30	sam/Photos/2026-09 Lisbon/IMG_4530.jpg
+3666570	2026-09-15 14:37	sam/Photos/2026-09 Lisbon/IMG_4531.jpg
+5105153	2026-09-15 15:44	sam/Photos/2026-09 Lisbon/IMG_4532.jpg
+3641348	2026-09-16 16:51	sam/Photos/2026-09 Lisbon/IMG_4533.jpg
+7920228	2026-09-16 17:58	sam/Photos/2026-09 Lisbon/IMG_4534.jpg
+4367736	2026-09-16 18:05	sam/Photos/2026-09 Lisbon/IMG_4535.jpg
+5680003	2026-09-16 10:12	sam/Photos/2026-09 Lisbon/IMG_4536.jpg
+6766578	2026-09-16 11:19	sam/Photos/2026-09 Lisbon/IMG_4537.jpg
+4460684	2026-09-16 12:26	sam/Photos/2026-09 Lisbon/IMG_4538.jpg
+7786186	2026-09-16 13:33	sam/Photos/2026-09 Lisbon/IMG_4539.jpg
+4238697	2026-09-16 14:40	sam/Photos/2026-09 Lisbon/IMG_4540.jpg
+5967091	2026-09-12 11:07	priya/Lisbon 2026/From Sam/IMG_4501.jpg
+4515999	2026-09-12 12:14	priya/Lisbon 2026/From Sam/IMG_4502.jpg
+6562604	2026-09-12 13:21	priya/Lisbon 2026/From Sam/IMG_4503.jpg
+3655640	2026-09-12 14:28	priya/Lisbon 2026/From Sam/IMG_4504.jpg
+3858224	2026-09-12 15:35	priya/Lisbon 2026/From Sam/IMG_4505.jpg
+7745889	2026-09-12 16:42	priya/Lisbon 2026/From Sam/IMG_4506.jpg
+4040205	2026-09-12 17:49	priya/Lisbon 2026/From Sam/IMG_4507.jpg
+6318205	2026-09-12 18:56	priya/Lisbon 2026/From Sam/IMG_4508.jpg
+8139365	2026-09-13 10:03	priya/Lisbon 2026/From Sam/IMG_4509.jpg
+3737115	2026-09-13 11:10	priya/Lisbon 2026/From Sam/IMG_4510.jpg
+7507264	2026-09-13 12:17	priya/Lisbon 2026/From Sam/IMG_4511.jpg
+5051603	2026-09-13 13:24	priya/Lisbon 2026/From Sam/IMG_4512.jpg
+3565121	2026-09-13 14:31	priya/Lisbon 2026/From Sam/IMG_4513.jpg
+3971562	2026-09-13 15:38	priya/Lisbon 2026/From Sam/IMG_4514.jpg
+6888268	2026-09-13 16:45	priya/Lisbon 2026/From Sam/IMG_4515.jpg
+6758467	2026-09-13 17:52	priya/Lisbon 2026/From Sam/IMG_4516.jpg
+3836574	2026-09-14 18:59	priya/Lisbon 2026/From Sam/IMG_4517.jpg
+5269412	2026-09-14 10:06	priya/Lisbon 2026/From Sam/IMG_4518.jpg
+4011540	2026-09-14 11:13	priya/Lisbon 2026/From Sam/IMG_4519.jpg
+7873104	2026-09-14 12:20	priya/Lisbon 2026/From Sam/IMG_4520.jpg
+6811710	2026-09-14 13:27	priya/Lisbon 2026/From Sam/IMG_4521.jpg
+3746439	2026-09-14 14:34	priya/Lisbon 2026/From Sam/IMG_4522.jpg
+7993954	2026-09-14 15:41	priya/Lisbon 2026/From Sam/IMG_4523.jpg
+4289111	2026-09-14 16:48	priya/Lisbon 2026/From Sam/IMG_4524.jpg
+1468006400	2026-09-16 19:40	sam/Photos/2026-09 Lisbon/Lisbon drone footage.mp4
+646487449	2026-09-21 22:05	sam/Photos/2026-09 Lisbon/Lisbon trip highlights.mp4
+5733461	2026-08-02 14:12	sam/Photos/2026-08 Climbing/IMG_4410.jpg
+4661770	2026-08-02 14:13	sam/Photos/2026-08 Climbing/IMG_4411.jpg
+4010221	2026-08-02 15:40	sam/Photos/2026-08 Climbing/IMG_4415.jpg
+789577728	2026-11-15 09:12	sam/Software/debian-13.2.0-amd64-netinst.iso
+4746274	2026-09-13 09:00	priya/Lisbon 2026/PXL_20260913_100000.jpg
+4702671	2026-09-13 10:13	priya/Lisbon 2026/PXL_20260913_107919.jpg
+4986664	2026-09-13 11:26	priya/Lisbon 2026/PXL_20260913_115838.jpg
+3094855	2026-09-13 12:39	priya/Lisbon 2026/PXL_20260913_123757.jpg
+3868815	2026-09-14 13:52	priya/Lisbon 2026/PXL_20260914_131676.jpg
+2715520	2026-09-14 14:05	priya/Lisbon 2026/PXL_20260914_139595.jpg
+4604273	2026-09-14 15:18	priya/Lisbon 2026/PXL_20260914_147514.jpg
+2570223	2026-09-14 16:31	priya/Lisbon 2026/PXL_20260914_155433.jpg
+4673999	2026-09-15 17:44	priya/Lisbon 2026/PXL_20260915_163352.jpg
+2556852	2026-09-15 18:57	priya/Lisbon 2026/PXL_20260915_171271.jpg
+4903181	2026-09-15 19:10	priya/Lisbon 2026/PXL_20260915_179190.jpg
+3170720	2026-09-15 20:23	priya/Lisbon 2026/PXL_20260915_187109.jpg
+1468006400	2026-09-17 08:30	priya/Lisbon 2026/Lisbon drone footage.mp4
+574836	2026-08-28 21:14	priya/Lisbon 2026/Lisbon itinerary.pdf
+43266	2026-09-10 18:02	priya/Lisbon 2026/Lisbon restaurants.ods
+976979	2026-10-02 17:45	priya/Recipes/Pastéis de nata.pdf
+433896	2026-10-02 17:50	priya/Recipes/Bifanas.pdf
+1468006400	2026-09-18 12:00	jonas/Videos/Lisbon drone footage.mp4
+303817180	2026-09-14 11:31	jonas/Videos/Lisbon tram 28.mov
+472080279	2026-09-15 16:02	jonas/Videos/Sintra hike.mov
+789577728	2026-11-16 20:30	jonas/ISOs/debian-13.2.0-amd64-netinst.iso
+29071575	2026-09-14 12:00	mei/Camera/2026-09 Lisbon/DSC_0112.NEF
+30077872	2026-09-14 12:11	mei/Camera/2026-09 Lisbon/DSC_0113.NEF
+28967410	2026-09-14 12:22	mei/Camera/2026-09 Lisbon/DSC_0114.NEF
+28198996	2026-09-14 13:33	mei/Camera/2026-09 Lisbon/DSC_0115.NEF
+27680451	2026-09-14 13:44	mei/Camera/2026-09 Lisbon/DSC_0116.NEF
+27249777	2026-09-14 13:55	mei/Camera/2026-09 Lisbon/DSC_0117.NEF
+26673816	2026-09-14 14:06	mei/Camera/2026-09 Lisbon/DSC_0118.NEF
+27213453	2026-09-14 14:17	mei/Camera/2026-09 Lisbon/DSC_0119.NEF
+25852473	2026-09-14 14:28	mei/Camera/2026-09 Lisbon/DSC_0120.NEF
+29984439	2026-09-14 15:39	mei/Camera/2026-09 Lisbon/DSC_0121.NEF
+193781024	2026-09-19 23:10	mei/Camera/2026-09 Lisbon/Lisbon panorama.tif
+5123249	2026-09-15 17:55	alex/Photos/2026-09 Lisbon/IMG_4525.jpg
+8141117	2026-09-15 18:02	alex/Photos/2026-09 Lisbon/IMG_4526.jpg
+3769521	2026-09-15 10:09	alex/Photos/2026-09 Lisbon/IMG_4527.jpg
+8091675	2026-09-15 11:16	alex/Photos/2026-09 Lisbon/IMG_4528.jpg
+8162462	2026-09-15 12:23	alex/Photos/2026-09 Lisbon/IMG_4529.jpg
+6578182	2026-09-15 13:30	alex/Photos/2026-09 Lisbon/IMG_4530.jpg
+3666570	2026-09-15 14:37	alex/Photos/2026-09 Lisbon/IMG_4531.jpg
+5105153	2026-09-15 15:44	alex/Photos/2026-09 Lisbon/IMG_4532.jpg
+6774777	2025-12-24 15:00	alex/Photos/2025-12 Christmas/IMG_3120.jpg
+5502722	2025-12-24 15:17	alex/Photos/2025-12 Christmas/IMG_3123.jpg
+6386534	2025-12-24 15:34	alex/Photos/2025-12 Christmas/IMG_3126.jpg
+5036837	2025-12-24 16:51	alex/Photos/2025-12 Christmas/IMG_3129.jpg
+3235493	2025-12-24 16:08	alex/Photos/2025-12 Christmas/IMG_3132.jpg
+3611847	2025-12-24 16:25	alex/Photos/2025-12 Christmas/IMG_3135.jpg
+6128908	2025-12-25 17:42	alex/Photos/2025-12 Christmas/IMG_3138.jpg
+4005242	2025-12-25 17:59	alex/Photos/2025-12 Christmas/IMG_3141.jpg
+5490812	2025-12-25 17:16	alex/Photos/2025-12 Christmas/IMG_3144.jpg
+3896378	2025-12-25 18:33	alex/Photos/2025-12 Christmas/IMG_3147.jpg
+6723159	2025-12-25 18:50	alex/Photos/2025-12 Christmas/IMG_3150.jpg
+6158902	2025-12-25 18:07	alex/Photos/2025-12 Christmas/IMG_3153.jpg
+2950334	2025-12-26 19:24	alex/Photos/2025-12 Christmas/IMG_3156.jpg
+3272567	2025-12-26 19:41	alex/Photos/2025-12 Christmas/IMG_3159.jpg
+29401987	2026-06-03 20:00	alex/Music/Kalimba Collective - Field Notes (CC BY 4.0)/01 Morning.flac
+30286980	2026-06-03 20:00	alex/Music/Kalimba Collective - Field Notes (CC BY 4.0)/02 Low Tide.flac
+30624404	2026-06-03 20:00	alex/Music/Kalimba Collective - Field Notes (CC BY 4.0)/03 Paper Boats.flac
+35540008	2026-06-03 20:00	alex/Music/Kalimba Collective - Field Notes (CC BY 4.0)/04 Quiet Street.flac
+34182078	2026-06-03 20:00	alex/Music/Kalimba Collective - Field Notes (CC BY 4.0)/05 Field Notes.flac
+21181669	2026-06-03 20:00	alex/Music/Kalimba Collective - Field Notes (CC BY 4.0)/06 Long Way Home.flac
+1769149	2026-03-08 12:00	alex/Family/Grandma's recipes.pdf
+175619	2026-04-11 19:20	alex/Family/Family tree.ged
+12365633	2026-05-01 10:00	alex/Family/Old photos/scan_001.png
+14235820	2026-05-01 10:00	alex/Family/Old photos/scan_002.png
+13959920	2026-05-01 10:00	alex/Family/Old photos/scan_003.png
+8933867	2026-05-01 10:00	alex/Family/Old photos/scan_004.png
+8897540	2026-05-01 10:00	alex/Family/Old photos/scan_005.png
+14522017	2026-05-01 10:00	alex/Family/Old photos/scan_006.png

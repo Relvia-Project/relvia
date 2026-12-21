@@ -18,7 +18,7 @@ Rules and practical notes for anyone changing this repository, people and coding
 | `gui/tests/` | Qt Test suites. `FakeDaemon.h` scripts daemon replies; `DaemonProcess.h` runs a real `relviad`. |
 | `packaging/`, `scripts/release/` | Installers, AppImage, .deb, Docker image, systemd units. |
 | `deploy.sh`, `deploy.bat` | Tag a release (packaging/README.md, "Releasing"). |
-| `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed. |
+| `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed, `scripts/screenshots/` re-creates the website's screenshots. |
 | `docs/` | User documentation (headless/NAS setup). |
 | `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. CI only starts for changes to the paths listed in `ci.yml`. A new folder the build or tests read must be added there. |
 
