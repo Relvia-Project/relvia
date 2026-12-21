@@ -209,3 +209,6 @@ mentions a new version and how to get it.
 - **Docker:** `docker logs relvia`. Log files are also in `/config/logs`.
 - **systemd:** `journalctl --user -u relviad` or `journalctl -u relviad`.
 - In the app: **Settings ▸ Advanced ▸ View Log**.
+- If the daemon crashes, its crash report is in `crash.log` in the log folder (moved to
+  `crash.previous.log` when it starts again, which the log then mentions). Include it when you
+  report the problem.

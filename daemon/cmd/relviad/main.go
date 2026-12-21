@@ -110,6 +110,10 @@ func runDaemon(ctx context.Context, a daemonArgs) error {
 	}
 	defer lock.Release()
 
+	// Crash reports go to the log folder as well: started by the GUI, the
+	// service manager or at sign-in, the daemon's stderr goes nowhere.
+	prevCrash, crashErr := logging.CaptureCrashes(paths.LogDir)
+
 	// Config warnings are collected until the logger exists.
 	var warnings [][]any
 	cfg, err := config.Load(paths.ConfigFile(), func(msg string, args ...any) {
@@ -139,6 +143,12 @@ func runDaemon(ctx context.Context, a daemonArgs) error {
 	slog.SetDefault(log)
 	for _, w := range warnings {
 		log.Warn(w[0].(string), w[1:]...)
+	}
+	if crashErr != nil {
+		log.Warn("crash reports may not be kept", "err", crashErr)
+	}
+	if prevCrash != "" {
+		log.Warn("relviad crashed the last time it ran", "report", prevCrash)
 	}
 
 	ep := a.endpoint

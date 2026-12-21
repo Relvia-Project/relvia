@@ -730,7 +730,7 @@ list names, types and sizes only. They never return file contents.
 |---|---|---|
 | Config | `%APPDATA%\Relvia\config.toml` | `$XDG_CONFIG_HOME/relvia/config.toml` |
 | Identity key, DB | `%APPDATA%\Relvia\` | `$XDG_DATA_HOME/relvia/` |
-| Logs | `%LOCALAPPDATA%\Relvia\logs\` | `$XDG_STATE_HOME/relvia/logs/` |
+| Logs, crash reports | `%LOCALAPPDATA%\Relvia\logs\` | `$XDG_STATE_HOME/relvia/logs/` |
 | IPC | `\\.\pipe\relvia-<user>` | `$XDG_RUNTIME_DIR/relvia/daemon.sock` |
 | Autostart | Startup registry key / optional Windows service | systemd `--user` unit, or a system unit for servers/NAS |
 | GUI profiles & path mappings | `QSettings` (registry, `HKCU\Software\Relvia`) | `QSettings` (`~/.config/Relvia/relvia-gui.conf`) |
@@ -1377,7 +1377,10 @@ Notes:
     `index.getSettings` / `index.setSettings`, `relvia index settings` and Settings ▸ Sharing.
   - Logs: the daemon keeps its last 1000 lines for `log.tail`; `log.setLevel` changes the
     level at once and keeps it (`--log-level` still wins). CLI `relvia log [-n N] [-f]` and
-    `relvia log level`.
+    `relvia log level`. The Go runtime's report of a crash (an unrecovered panic or a fatal
+    error) also goes to `crash.log` in the log folder (`debug.SetCrashOutput`), since the GUI
+    starts the daemon with no stderr and the Windows release build has no console. The next
+    start moves it to `crash.previous.log` and logs a warning naming it.
   - First-run setup: `daemon.status.setupDone`, set by `daemon.setupComplete` (a daemon with
     friends or shares already counts as set up). The GUI's setup wizard asks for the name, the
     download folder with the pre-ticked "Share files you download…", folders to share, shows

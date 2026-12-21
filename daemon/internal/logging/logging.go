@@ -5,10 +5,12 @@ package logging
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 
 	"gopkg.in/natefinch/lumberjack.v2"
@@ -51,6 +53,40 @@ func Setup(o Options) *Log {
 	level.Set(o.Level)
 	h := slog.NewTextHandler(io.MultiWriter(ws...), &slog.HandlerOptions{Level: level})
 	return &Log{Logger: slog.New(h), Level: level, Tail: ring, file: file}
+}
+
+// CrashFile, in the log folder, receives the Go runtime's report of a crash
+// (an unrecovered panic or a fatal error). The runtime writes it only to
+// stderr otherwise, which goes nowhere when the GUI, the service manager or
+// sign-in started the daemon.
+const CrashFile = "crash.log"
+
+// PreviousCrashFile keeps the last crash report once the daemon starts again.
+const PreviousCrashFile = "crash.previous.log"
+
+// CaptureCrashes makes the runtime write crash reports to dir/CrashFile as
+// well as stderr, for the rest of the process. A report left by the previous
+// run is first moved to PreviousCrashFile; previous names the file holding
+// it, or is empty if the previous run didn't crash. If the report can't be
+// moved, it stays in CrashFile and a new one is appended.
+func CaptureCrashes(dir string) (previous string, err error) {
+	path := filepath.Join(dir, CrashFile)
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	var moveErr error
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		previous = filepath.Join(dir, PreviousCrashFile)
+		if moveErr = os.Rename(path, previous); moveErr != nil {
+			previous = path
+			flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		}
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return previous, errors.Join(moveErr, err)
+	}
+	// SetCrashOutput keeps its own duplicate of the file.
+	defer f.Close()
+	return previous, errors.Join(moveErr, debug.SetCrashOutput(f, debug.CrashOptions{}))
 }
 
 // RingLines is how many lines a log's Ring keeps.
