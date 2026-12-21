@@ -85,8 +85,8 @@ Look at all six images before using them. Things to check:
 - My Shares: only Music and Photos, the summary "What Sam gets in your file list".
 - Status bar: "Connected to daemon VERSION on alex-pc" and "3/4 friends online".
 
-Then copy them to `website/img/` (the default `OUT_DIR` does this). The website is deployed by hand
-and `website/` is kept out of Git, so the images are never committed. `website/index.html` uses
+Then copy them to `website/img/` (the default `OUT_DIR` does this). Committing them to `main`
+deploys the website (packaging/README.md, "The website"). `website/index.html` uses
 them in `<picture>` elements with the light image's `width` and `height`; if a window size
 changes in `capture.cpp`, update those attributes (half the PNG's pixel size).
 

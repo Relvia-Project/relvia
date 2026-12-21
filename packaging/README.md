@@ -95,6 +95,25 @@ The site serves `/update/v1.json` from that folder as `application/json`, with `
 `/releases/<version>` to `https://github.com/<owner>/<repo>/releases/tag/v<version>` and
 `/download` to `…/releases/latest`.
 
+### The website
+
+`website/` is the site's front page. [website.yml](../.github/workflows/website.yml) deploys it
+whenever a commit to `main` changes it (or by hand, from the **Actions** tab), independent of
+releases. It uses rsync over SSH as the same account, so rsync must be installed on the server
+and reachable for that account: in an ISPConfig jail, add it to the jail; the
+`ForceCommand internal-sftp` setup above rules it out. Only changed files are sent, and nothing
+on the server is deleted, so `update/v1.json` and the hosting panel's own files stay. A file
+removed from `website/` has to be removed from the server by hand.
+
+| Kind | Name | Value |
+|------|------|-------|
+| Variable | `WEBSITE_PATH` | optional: the site's document root, as the account sees it over SSH (default `/web`) |
+| Secret (environment `website`) | `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | the same values as in `release` |
+
+`DEPLOY_HOST`, `DEPLOY_USER` and `DEPLOY_PORT` are shared with the release. Create the
+`website` environment restricted to the `main` branch: the `release` environment only lets
+`v*` tags read the key.
+
 ## Third-party licenses
 
 Every package carries `LICENSE` and the licenses of what it bundles, written at build time by

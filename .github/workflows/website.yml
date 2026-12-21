@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Deploys website/ to the project's site whenever a commit to main changes it
+# (or this workflow), with rsync over SSH. workflow_dispatch deploys by hand.
+#
+# It uploads as the release's SSH account (see the top of release.yml).
+#
+# Repository settings:
+#   Variables  DEPLOY_HOST, DEPLOY_USER, DEPLOY_PORT  shared with release.yml
+#              WEBSITE_PATH  optional, the site's document root as the account
+#                            sees it over SSH (default /web)
+#   Secrets    DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS  as in release.yml, but in
+#              the "website" environment (restricted to main), since the
+#              "release" environment only lets v* tags read them.
+#
+# The server needs rsync on its PATH for that account (inside the jail, for a
+# jailed hosting-panel account).
+
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer commit's deploy waits for the running one.
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: website
+    steps:
+      - uses: actions/checkout@v7
+      - name: Upload the site
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          WEBSITE_PATH: ${{ vars.WEBSITE_PATH || '/web' }}
+        run: |
+          for v in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_HOST DEPLOY_USER; do
+            eval "[ -n \"\${$v}\" ]" || { echo "::error::$v isn't set (see the top of website.yml)"; exit 1; }
+          done
+          case "$WEBSITE_PATH" in *'"'*|*"'"*|*'\'*|*' '*|*':'*) false ;; esac &&
+            [ "$(printf '%s' "$WEBSITE_PATH" | wc -l)" -eq 0 ] ||
+            { echo "::error::WEBSITE_PATH can't contain quotes, backslashes, spaces, colons or line breaks"; exit 1; }
+          dir="${WEBSITE_PATH%/}/"
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" >~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >~/.ssh/known_hosts
+          # --checksum: the checkout gives every file a new time, so compare
+          # contents and send only what changed. --delay-updates: the changed
+          # files are renamed into place together at the end, so a visitor
+          # rarely sees a new page with an old stylesheet. Nothing on the
+          # server is deleted: the document root also holds update/v1.json
+          # and the hosting panel's own files (error pages, statistics).
+          rsync -rpv --checksum --delay-updates --chmod=D755,F644 \
+            -e "ssh -i $HOME/.ssh/deploy -p $DEPLOY_PORT -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes" \
+            website/ "$DEPLOY_USER@$DEPLOY_HOST:$dir"
+          rm -f ~/.ssh/deploy
