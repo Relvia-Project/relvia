@@ -135,12 +135,15 @@ func TestDownloadsEndToEnd(t *testing.T) {
 		t.Fatalf("completed %+v", d)
 	}
 	sameContent(t, d.Path, big)
-	if !bobEvents.has(func(m string, p json.RawMessage) bool {
-		var ev api.Download
-		return m == "download.state" && json.Unmarshal(p, &ev) == nil && ev.ID == d.ID && ev.State == api.DownloadCompleted
-	}) {
-		t.Fatal("no download.state event for the completion")
-	}
+	// The manager's state changes before the event is sent, so polling
+	// can see the completion before the event has arrived.
+	eventually(t, "a download.state event for the completion", func() bool {
+		return bobEvents.has(func(m string, p json.RawMessage) bool {
+			var ev api.Download
+			return m == "download.state" && json.Unmarshal(p, &ev) == nil && ev.ID == d.ID &&
+				ev.State == api.DownloadCompleted
+		})
+	})
 	// Indexed at once, without hashing it again: Alice's file shows as had.
 	eventually(t, "marked as had", func() bool {
 		h := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin").Have

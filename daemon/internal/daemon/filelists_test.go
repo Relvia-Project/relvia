@@ -198,9 +198,9 @@ func TestFileListsEndToEnd(t *testing.T) {
 	if got := searchNames(t, bob, api.SearchParams{Text: "moon"}); !slices.Equal(got, []string{"Moon (2009).mkv"}) {
 		t.Fatalf("new file not searchable: %q", got)
 	}
-	if !bobEvents.has(func(m string, _ json.RawMessage) bool { return m == "filelist.changed" }) {
-		t.Fatal("no filelist.changed event")
-	}
+	eventually(t, "a filelist.changed event", func() bool {
+		return bobEvents.has(func(m string, _ json.RawMessage) bool { return m == "filelist.changed" })
+	})
 
 	// Visibility and names: the private share opens to Bob, Films is renamed.
 	call[api.Share](t, alice, "shares.update", api.ShareUpdateParams{ID: privShare.ID, Friends: &[]string{bID.ID}})
