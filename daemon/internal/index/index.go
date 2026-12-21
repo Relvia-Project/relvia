@@ -72,7 +72,7 @@ type Options struct {
 // burst of activity and reset when the indexer goes idle and starts again.
 type Status struct {
 	State       string // idle, scanning, hashing or paused
-	FilesTotal  int64  // files queued for hashing
+	FilesTotal  int64  // files to hash, counted before hashing starts
 	FilesDone   int64
 	BytesTotal  int64
 	BytesDone   int64
@@ -99,9 +99,9 @@ type Indexer struct {
 	vols    map[string]chan struct{}
 	errs    map[int64]string
 	current string
-	started time.Time
-	active  int // running share jobs
-	hashing int // files being hashed
+	started time.Time // when hashing began; zero while only counting
+	active  int       // running share jobs
+	hashing int       // files being hashed
 
 	filesTotal, filesDone, bytesTotal, bytesDone, errCount atomic.Int64
 }
@@ -237,7 +237,7 @@ func (ix *Indexer) Status() Status {
 	case ix.active > 0:
 		st.State = "scanning"
 	}
-	if el := time.Since(ix.started).Seconds(); ix.active > 0 && el > 0.5 {
+	if el := time.Since(ix.started).Seconds(); ix.active > 0 && !ix.started.IsZero() && el > 0.5 {
 		st.BytesPerSec = float64(st.BytesDone) / el
 	}
 	return st
@@ -249,7 +249,7 @@ func (ix *Indexer) resetCounters() {
 	ix.bytesTotal.Store(0)
 	ix.bytesDone.Store(0)
 	ix.errCount.Store(0)
-	ix.started = time.Now()
+	ix.started = time.Time{}
 }
 
 func (ix *Indexer) runJob(ctx context.Context, id int64, j *shareJob) {
@@ -312,7 +312,9 @@ func statOf(info fs.FileInfo) store.FileStat {
 // scan brings the index for one subdirectory of a share up to date. It
 // works one folder at a time: each folder's entries are compared with that
 // folder's cached rows, and changed files stream into the hashing pipeline,
-// so memory doesn't grow with the size of the share.
+// so memory doesn't grow with the size of the share. A first pass only
+// counts the changed files, so progress and time left cover the whole scan
+// from the start rather than the few files queued ahead of the hashers.
 func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) error {
 	rootInfo, err := os.Stat(sh.Path)
 	if err != nil || !rootInfo.IsDir() {
@@ -337,7 +339,11 @@ func (ix *Indexer) scan(ctx context.Context, sh store.Share, subdir string) erro
 		visited: map[string]bool{},
 		hash:    ix.startHashing(ctx, sh, rootInfo),
 	}
-	werr := w.walk(ctx, subdir, filepath.Join(sh.Path, filepath.FromSlash(subdir)))
+	abs := filepath.Join(sh.Path, filepath.FromSlash(subdir))
+	werr := w.count(ctx, subdir, abs)
+	if werr == nil {
+		werr = w.walk(ctx, subdir, abs)
+	}
 	if werr == nil {
 		werr = w.flushRemovals(ctx, true)
 	}
@@ -403,36 +409,37 @@ func joinRel(dir, name string) string {
 	return dir + "/" + name
 }
 
-func (w *walker) walk(ctx context.Context, rel, abs string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+type dirFile struct {
+	name string
+	stat store.FileStat
+}
+
+// dirList is what a folder holds that the index cares about.
+type dirList struct {
+	readErr  error // the folder couldn't be listed (fs.ErrNotExist: gone)
+	excluded bool  // an excluded folder: listed as empty
+	files    []dirFile
+	subdirs  []string
+	cached   map[string]store.FileStat // the folder's indexed files
+}
+
+// list reads one folder and its indexed files. Only a database error is
+// returned as err; a folder that can't be read sets readErr.
+func (w *walker) list(ctx context.Context, rel, abs string) (dirList, error) {
 	// A share inside an excluded folder counts as empty, so what was
 	// indexed there goes. (Excluded folders within it aren't walked.)
-	excluded := w.private.excludesDir(rel)
+	l := dirList{excluded: w.private.excludesDir(rel)}
 	ownFiles := w.private.excludesFiles(rel)
 	var entries []os.DirEntry
-	if !excluded {
-		var err error
-		if entries, err = os.ReadDir(abs); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // gone: removeVanishedDirs drops its files
-			}
-			w.ix.opts.Log.Debug("can't list folder", "path", abs, "err", err)
-			w.failed = append(w.failed, rel)
-			return nil
+	if !l.excluded {
+		if entries, l.readErr = os.ReadDir(abs); l.readErr != nil {
+			return l, nil
 		}
 	}
-	w.visited[rel] = true
-	if !excluded && w.ix.opts.OnDir != nil {
-		w.ix.opts.OnDir(w.sh.ID, abs)
+	var err error
+	if l.cached, err = w.ix.opts.Store.DirFileStats(ctx, w.sh.ID, rel); err != nil {
+		return l, err
 	}
-	cached, err := w.ix.opts.Store.DirFileStats(ctx, w.sh.ID, rel)
-	if err != nil {
-		return err
-	}
-	var subdirs []string
-	present := make(map[string]bool, len(cached))
 	for _, e := range entries {
 		name := e.Name()
 		if e.Type()&fs.ModeSymlink != 0 || w.ix.ignored(name) {
@@ -444,22 +451,79 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 		}
 		if e.IsDir() {
 			if !w.private.excludesDir(joinRel(rel, name)) {
-				subdirs = append(subdirs, name)
+				l.subdirs = append(l.subdirs, name)
 			}
 			continue
 		}
 		if ownFiles || !info.Mode().IsRegular() || info.Size() > MaxFileSize {
 			continue
 		}
-		st := statOf(info)
-		present[name] = true
-		if c, ok := cached[name]; !ok || c != st {
-			if !w.hash.feed(ctx, walked{rel: joinRel(rel, name), abs: filepath.Join(abs, name), stat: st}) {
+		l.files = append(l.files, dirFile{name, statOf(info)})
+	}
+	return l, nil
+}
+
+// changed reports whether a file differs from what the index holds.
+func (l *dirList) changed(f dirFile) bool {
+	c, ok := l.cached[f.name]
+	return !ok || c != f.stat
+}
+
+// count adds the files under rel that walk will hash to the progress
+// totals, without reading them.
+func (w *walker) count(ctx context.Context, rel, abs string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l, err := w.list(ctx, rel, abs)
+	if err != nil || l.readErr != nil {
+		return err
+	}
+	for _, f := range l.files {
+		if l.changed(f) {
+			w.hash.expect(f.stat.Size)
+		}
+	}
+	subdirs := l.subdirs
+	l = dirList{}
+	for _, name := range subdirs {
+		if err := w.count(ctx, joinRel(rel, name), filepath.Join(abs, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *walker) walk(ctx context.Context, rel, abs string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l, err := w.list(ctx, rel, abs)
+	if err != nil {
+		return err
+	}
+	if l.readErr != nil {
+		if errors.Is(l.readErr, fs.ErrNotExist) {
+			return nil // gone: removeVanishedDirs drops its files
+		}
+		w.ix.opts.Log.Debug("can't list folder", "path", abs, "err", l.readErr)
+		w.failed = append(w.failed, rel)
+		return nil
+	}
+	w.visited[rel] = true
+	if !l.excluded && w.ix.opts.OnDir != nil {
+		w.ix.opts.OnDir(w.sh.ID, abs)
+	}
+	present := make(map[string]bool, len(l.files))
+	for _, f := range l.files {
+		present[f.name] = true
+		if l.changed(f) {
+			if !w.hash.feed(ctx, walked{rel: joinRel(rel, f.name), abs: filepath.Join(abs, f.name), stat: f.stat}) {
 				return ctx.Err()
 			}
 		}
 	}
-	for name := range cached {
+	for name := range l.cached {
 		if !present[name] {
 			w.removals = append(w.removals, joinRel(rel, name))
 		}
@@ -467,7 +531,8 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 	if err := w.flushRemovals(ctx, false); err != nil {
 		return err
 	}
-	cached, present, entries = nil, nil, nil
+	subdirs := l.subdirs
+	l, present = dirList{}, nil
 	for _, name := range subdirs {
 		if err := w.walk(ctx, joinRel(rel, name), filepath.Join(abs, name)); err != nil {
 			return err
@@ -569,6 +634,11 @@ type hashPipeline struct {
 	ix   *Indexer
 	in   chan walked
 	errc chan error
+
+	// Files and bytes counted ahead (expect) and fed so far. Files can
+	// change between the two passes: totals grow when more is fed than was
+	// counted, and shrink by what was counted but never fed.
+	counted, countedBytes, fed, fedBytes int64
 }
 
 func (ix *Indexer) startHashing(ctx context.Context, sh store.Share, rootInfo fs.FileInfo) *hashPipeline {
@@ -602,10 +672,20 @@ func (ix *Indexer) startHashing(ctx context.Context, sh store.Share, rootInfo fs
 	return p
 }
 
+// expect adds a file that will be fed to the progress totals.
+func (p *hashPipeline) expect(size int64) {
+	p.counted++
+	p.countedBytes += size
+	p.ix.filesTotal.Add(1)
+	p.ix.bytesTotal.Add(size)
+}
+
 // feed queues a file; false if ctx was cancelled.
 func (p *hashPipeline) feed(ctx context.Context, w walked) bool {
-	p.ix.filesTotal.Add(1)
-	p.ix.bytesTotal.Add(w.stat.Size)
+	p.ix.filesTotal.Add(max(p.fed+1, p.counted) - max(p.fed, p.counted))
+	p.ix.bytesTotal.Add(max(p.fedBytes+w.stat.Size, p.countedBytes) - max(p.fedBytes, p.countedBytes))
+	p.fed++
+	p.fedBytes += w.stat.Size
 	select {
 	case p.in <- w:
 		return true
@@ -616,6 +696,8 @@ func (p *hashPipeline) feed(ctx context.Context, w walked) bool {
 
 // finish waits for queued files to be hashed and committed.
 func (p *hashPipeline) finish() error {
+	p.ix.filesTotal.Add(-max(0, p.counted-p.fed))
+	p.ix.bytesTotal.Add(-max(0, p.countedBytes-p.fedBytes))
 	close(p.in)
 	return <-p.errc
 }
@@ -672,6 +754,9 @@ func (ix *Indexer) hashOne(ctx context.Context, h *hasher, sem chan struct{}, sh
 	ix.mu.Lock()
 	ix.hashing++
 	ix.current = w.abs
+	if ix.started.IsZero() {
+		ix.started = time.Now() // the speed covers hashing, not counting
+	}
 	ix.mu.Unlock()
 	defer func() {
 		ix.mu.Lock()

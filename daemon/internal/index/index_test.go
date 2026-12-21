@@ -5,6 +5,7 @@ package index
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -227,6 +228,37 @@ func TestPause(t *testing.T) {
 	e.scan("")
 	if len(e.files()) != 1 {
 		t.Fatal("file not indexed after resume")
+	}
+}
+
+// The totals cover the whole scan before hashing gets far, not just the
+// few files queued ahead of the hashers.
+func TestScanCountsBeforeHashing(t *testing.T) {
+	e := newEnv(t)
+	e.write("old.txt", "already indexed")
+	e.scan("")
+	const n = 40
+	for i := range n {
+		e.write(filepath.Join("d"+string(rune('a'+i%4)), fmt.Sprintf("f%d.txt", i)), strings.Repeat("x", i))
+	}
+	want := int64(n * (n - 1) / 2)
+
+	e.ix.Pause()
+	e.ix.Scan(e.sh, "")
+	deadline := time.Now().Add(10 * time.Second)
+	for st := e.ix.Status(); st.FilesTotal != n || st.BytesTotal != want; st = e.ix.Status() {
+		if time.Now().After(deadline) {
+			t.Fatalf("totals while paused: %+v, want %d files, %d bytes", st, n, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.ix.Resume()
+	e.scan("")
+	if st := e.ix.Status(); st.FilesDone != n || st.FilesTotal != n || st.BytesDone != want {
+		t.Fatalf("status after scan: %+v", st)
+	}
+	if len(e.files()) != n+1 {
+		t.Fatalf("indexed %d files", len(e.files()))
 	}
 }
 
