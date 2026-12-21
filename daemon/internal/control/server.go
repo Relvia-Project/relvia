@@ -283,10 +283,12 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, opts ServeOptions
 	}()
 
 	writerDone := make(chan struct{})
-	go func() {
+	// The writer gets the logger as it is now: the read loop below adds
+	// the user to log once it knows it, which would race with a read here.
+	go func(log *slog.Logger) {
 		defer close(writerDone)
 		sess.writeLoop(log)
-	}()
+	}(log)
 	stop := context.AfterFunc(ctx, sess.close)
 	defer stop()
 

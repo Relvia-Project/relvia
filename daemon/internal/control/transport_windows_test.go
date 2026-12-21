@@ -5,8 +5,12 @@
 package control
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
@@ -219,5 +223,43 @@ func TestPeerUser(t *testing.T) {
 	}
 	if want := domain + `\` + name; !strings.EqualFold(r.user, want) {
 		t.Fatalf("PeerUser = %q, want %q", r.user, want)
+	}
+}
+
+// TestSharedSessionLogger: a session on the shared pipe adds its user to
+// its logger after the first message, while the writer runs. Under -race
+// this caught the writer reading the logger variable the read loop
+// reassigned.
+func TestSharedSessionLogger(t *testing.T) {
+	srv := NewServer(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv.Register("test.echo", func(_ context.Context, _ *Session, p json.RawMessage) (any, error) {
+		return p, nil
+	})
+	endpoint := testEndpoint(t)
+	l, err := ListenShared(endpoint, "S-1-5-32-545")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ctx, l, ServeOptions{Shared: true}) }()
+	defer func() {
+		cancel()
+		<-served
+	}()
+
+	for i := range 3 {
+		conn, err := DialLocal(context.Background(), endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"test.echo","params":1}` + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := bufio.NewReader(conn).ReadString('\n')
+		conn.Close()
+		if err != nil || !strings.Contains(reply, `"result":1`) {
+			t.Fatalf("session %d: reply %q, %v", i, reply, err)
+		}
 	}
 }
