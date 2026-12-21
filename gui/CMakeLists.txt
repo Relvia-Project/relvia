@@ -190,6 +190,8 @@ if(UNIX AND NOT APPLE)
                 DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
                 RENAME relvia.png)
     endforeach()
+    install(FILES ${RELVIA_PACKAGING_DIR}/icons/relvia.svg
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 endif()
 
 # Renders views/AppIcon to packaging/icons (run by hand after changing it).

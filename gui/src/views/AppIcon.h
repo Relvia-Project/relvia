@@ -8,7 +8,7 @@ class QRectF;
 
 namespace AppIcon {
 
-// Paints the Relvia logo (three linked friends on a rounded square) into
+// Paints the Relvia logo (seven linked friends) into
 // rect. Dimmed: grey, for "not connected".
 void paint(QPainter *p, const QRectF &rect, bool dimmed = false);
 // The logo at the usual icon sizes.
