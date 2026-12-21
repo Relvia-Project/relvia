@@ -10,11 +10,25 @@
 
 name: CI
 
+# Only changes that can affect a CI result start it: the code, the CI steps,
+# and the icons (the Windows GUI build compiles relvia.ico in). Documentation,
+# packaging and other scripts don't. The release always runs it in full, as
+# path filters don't apply to workflow_call; workflow_dispatch starts it by
+# hand. The pull_request list is the push list (a YAML anchor).
 on:
   push:
     branches: [main]
+    paths: &paths
+      - 'daemon/**'
+      - 'gui/**'
+      - 'packaging/icons/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/ci.yml'
+      - '!**/*.md'
   pull_request:
+    paths: *paths
   workflow_call: # the release runs it first
+  workflow_dispatch:
 
 permissions:
   contents: read

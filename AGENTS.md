@@ -20,7 +20,7 @@ Rules and practical notes for anyone changing this repository, people and coding
 | `deploy.sh`, `deploy.bat` | Tag a release (packaging/README.md, "Releasing"). |
 | `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed. |
 | `docs/` | User documentation (headless/NAS setup). |
-| `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. |
+| `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. CI only starts for changes to the paths listed in `ci.yml`. A new folder the build or tests read must be added there. |
 
 ## Building and testing
 
