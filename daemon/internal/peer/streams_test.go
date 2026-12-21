@@ -163,29 +163,28 @@ func TestHandlerPanics(t *testing.T) {
 // TestHelloFirst: a message sent to a session the friend dialed, between
 // registering it and our Hello reply, waits for the Hello: the dialer
 // must read Hello first, or it drops the connection.
+//
+// Only Alice dials (Bob has no address for her): if both did, the early
+// message could go out on the connection that loses the duplicate race,
+// and the winner's Hello would put the old name back.
 func TestHelloFirst(t *testing.T) {
 	a, b := newNode(t, "Alice", false), newNode(t, "Bob", false)
 	var injected atomic.Int32
-	for _, n := range []*node{a, b} {
-		m := n.m
-		hook := func(p identity.PeerID) {
-			injected.Add(1)
-			go m.Send(p, &pb.Envelope{Msg: &pb.Envelope_ProfileUpdate{ProfileUpdate: &pb.ProfileUpdate{
-				DisplayName: "Renamed"}}})
-			time.Sleep(100 * time.Millisecond) // let it try to go first
-		}
-		m.beforeHello.Store(&hook)
+	hook := func(p identity.PeerID) {
+		injected.Add(1)
+		go b.m.Send(p, &pb.Envelope{Msg: &pb.Envelope_ProfileUpdate{ProfileUpdate: &pb.ProfileUpdate{
+			DisplayName: "Renamed"}}})
+		time.Sleep(100 * time.Millisecond) // let it try to go first
 	}
+	b.m.beforeHello.Store(&hook)
+	b.addNoAddr(a)
 	a.add(b)
-	b.add(a)
 	connected(t, a, b)
 	if injected.Load() == 0 {
 		t.Fatal("no incoming connection went through the hook")
 	}
 	// The early message arrived, after the Hello.
-	waitFor(t, "renamed", 10*time.Second, func() bool {
-		return a.state(b).Name == "Renamed" || b.state(a).Name == "Renamed"
-	})
+	waitFor(t, "renamed", 10*time.Second, func() bool { return a.state(b).Name == "Renamed" })
 }
 
 // TestStopWaitsForStreamHandlers: Stop returns only after every OnStream
