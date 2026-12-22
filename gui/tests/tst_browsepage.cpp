@@ -10,6 +10,7 @@
 #include "views/DownloadActions.h"
 #include "views/FileActions.h"
 #include "views/FilterHeader.h"
+#include "views/UiHelpers.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -111,6 +112,21 @@ private Q_SLOTS:
         QVERIFY(m_settingsDir.isValid());
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+    }
+
+    // The platform's file icons are drawn by the system on every paint
+    // (on Windows, from images up to 256 px), which made resizing a long
+    // list lag: rows get plain pixmaps of row-icon sizes instead.
+    void fileIconsArePlainPixmaps()
+    {
+        for (const QIcon &icon : {Ui::fileIcon(u"film.mkv"_s), Ui::folderIcon()}) {
+            QVERIFY(!icon.isNull());
+            const QList<QSize> sizes = icon.availableSizes();
+            QVERIFY(!sizes.isEmpty());
+            for (const QSize &s : sizes)
+                QVERIFY2(s.width() <= 128, qPrintable(u"%1 px"_s.arg(s.width())));
+            QVERIFY(!icon.pixmap(16, 16).isNull());
+        }
     }
 
     void init()

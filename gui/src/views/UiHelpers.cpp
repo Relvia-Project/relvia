@@ -161,6 +161,22 @@ QFileIconProvider &iconProvider()
     static QFileIconProvider provider;
     return provider;
 }
+
+// The platform's file icons are drawn by the system each time they're
+// painted, which made resizing a list of results lag: copy them into
+// pixmaps once, at the sizes a list row needs on any scale.
+QIcon plainIcon(const QIcon &icon)
+{
+    QIcon plain;
+    for (const int px : {16, 20, 24, 32, 48, 64}) {
+        // The system answers with its own sizes for the screen's scale, and
+        // a matching pixel ratio; by their pixels, Qt picks the right one.
+        QPixmap pm = icon.pixmap(QSize(px, px), 1.0);
+        pm.setDevicePixelRatio(1);
+        plain.addPixmap(pm);
+    }
+    return plain.isNull() ? icon : plain;
+}
 } // namespace
 
 QIcon fileIcon(const QString &name)
@@ -177,13 +193,14 @@ QIcon fileIcon(const QString &name)
     }
     if (icon.isNull())
         icon = iconProvider().icon(QAbstractFileIconProvider::File);
+    icon = plainIcon(icon);
     cache.insert(suffix, icon);
     return icon;
 }
 
 QIcon folderIcon()
 {
-    static const QIcon icon = iconProvider().icon(QAbstractFileIconProvider::Folder);
+    static const QIcon icon = plainIcon(iconProvider().icon(QAbstractFileIconProvider::Folder));
     return icon;
 }
 
