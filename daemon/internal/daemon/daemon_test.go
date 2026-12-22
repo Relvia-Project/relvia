@@ -106,6 +106,11 @@ func TestRestart(t *testing.T) {
 	if ok := call[bool](t, c, "daemon.restart", nil); !ok {
 		t.Fatal("restart refused")
 	}
+	// The old run closes our session (StartedAt has whole seconds, so it
+	// can't tell the runs apart).
+	eventually(t, "old run gone", func() bool {
+		return c.Call(ctxT(t), "daemon.status", nil, nil) != nil
+	})
 	paths, _ := config.ResolvePaths(home)
 	var after api.Status
 	var c2 *control.Client
@@ -114,7 +119,7 @@ func TestRestart(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		if cl.Call(ctxT(t), "daemon.status", nil, &after) != nil || !after.StartedAt.After(before.StartedAt) {
+		if cl.Call(ctxT(t), "daemon.status", nil, &after) != nil {
 			cl.Close()
 			return false
 		}
