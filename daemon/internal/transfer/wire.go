@@ -129,7 +129,7 @@ func fetchHashes(ctx context.Context, peers Peers, p identity.PeerID, root []byt
 		return nil, ErrTooLarge
 	}
 	hashes := make([]byte, index.ChunkCount(size)*index.HashSize)
-	if err := readFull(ctx, st, hashes, nil); err != nil {
+	if err := readFull(ctx, st, hashes, nil, nil); err != nil {
 		return nil, err
 	}
 	if string(index.RootHash(size, hashes)) != string(root) {
@@ -139,9 +139,10 @@ func fetchHashes(ctx context.Context, peers Peers, p identity.PeerID, root []byt
 }
 
 // fetchChunk downloads chunk i into buf (which must be the chunk's length),
-// within the speed limits, and checks it against its hash.
+// within the speed limits, and checks it against its hash. got (if not nil)
+// is told of the bytes as they come.
 func fetchChunk(ctx context.Context, peers Peers, limits *Limits, p identity.PeerID, root []byte, size int64,
-	i int64, buf []byte, want []byte) error {
+	i int64, buf []byte, want []byte, got func(n int)) error {
 	st, reply, err := request(ctx, peers, p, &pb.Envelope{Msg: &pb.Envelope_ChunkRequest{
 		ChunkRequest: &pb.ChunkRequest{RootHash: root, Size: uint64(size), Index: uint64(i)}}})
 	if err != nil {
@@ -156,7 +157,7 @@ func fetchChunk(ctx context.Context, peers Peers, limits *Limits, p identity.Pee
 		return err
 	}
 	wait := func(n int) error { return limits.wait(ctx, p, false, n) }
-	if err := readFull(ctx, st, buf, wait); err != nil {
+	if err := readFull(ctx, st, buf, wait, got); err != nil {
 		return err
 	}
 	if sum := blake3.Sum256(buf); string(sum[:]) != string(want) {
@@ -166,8 +167,9 @@ func fetchChunk(ctx context.Context, peers Peers, limits *Limits, p identity.Pee
 }
 
 // readFull reads len(buf) bytes, giving each read ioTimeout. If wait is
-// set, it's called for each piece before reading it (speed limits).
-func readFull(ctx context.Context, st *quic.Stream, buf []byte, wait func(n int) error) error {
+// set, it's called for each piece before reading it (speed limits), and got
+// after each read.
+func readFull(ctx context.Context, st *quic.Stream, buf []byte, wait func(n int) error, got func(n int)) error {
 	stop := context.AfterFunc(ctx, func() { st.CancelRead(streamFailed) })
 	defer stop()
 	end := len(buf) // allowed so far
@@ -185,6 +187,9 @@ func readFull(ctx context.Context, st *quic.Stream, buf []byte, wait func(n int)
 		st.SetReadDeadline(time.Now().Add(ioTimeout))
 		n, err := st.Read(buf[off:end])
 		off += n
+		if got != nil && n > 0 {
+			got(n)
+		}
 		if err != nil {
 			if off == len(buf) && errors.Is(err, io.EOF) {
 				break

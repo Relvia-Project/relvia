@@ -116,7 +116,13 @@ type Info struct {
 	BytesPerSec float64
 	Chunks      int64
 	ChunksDone  int64
+	// Receiving is how much has arrived of chunks that aren't complete (and
+	// so not in DoneBytes) yet.
+	Receiving int64
 }
+
+// Left is how many bytes are still to come.
+func (in Info) Left() int64 { return max(in.Size-in.DoneBytes-in.Receiving, 0) }
 
 // Manager queues and runs downloads.
 type Manager struct {
@@ -152,16 +158,16 @@ type Manager struct {
 }
 
 type job struct {
-	rec     store.Download
-	have    bitfield // nil until known
-	hashes  []byte   // loaded when running
-	status  string
-	rate    float64
-	sampled int64 // DoneBytes at the last rate sample
-	// While running: the sources and the chunks requested, as last
-	// published by the swarm.
+	rec    store.Download
+	have   bitfield // nil until known
+	hashes []byte   // loaded when running
+	status string
+	speed  meter // of this run
+	// While running: the sources, the chunks requested and how much of those
+	// has arrived, as last published by the swarm.
 	sources   []SourceInfo
 	requested []int64
+	receiving int64
 	wake      chan struct{} // new availability for a running download
 	// origin says which friend each chunk came from: originPeers[v-1], 0
 	// if unknown (from an earlier run of the daemon).
@@ -228,7 +234,6 @@ func (m *Manager) Start() error {
 			j.have = bitfield(d.Have)
 		}
 		j.rec.Have = nil
-		j.sampled = d.DoneBytes
 		m.addJobLocked(j)
 	}
 	for _, g := range groups {
@@ -296,11 +301,8 @@ func (m *Manager) changed(ids []int64, list bool) {
 func (m *Manager) loop() {
 	t := time.NewTicker(scheduleEvery)
 	defer t.Stop()
-	rate := time.NewTicker(time.Second)
-	defer rate.Stop()
 	have := time.NewTicker(500 * time.Millisecond)
 	defer have.Stop()
-	last := time.Now()
 	for {
 		select {
 		case <-m.ctx.Done():
@@ -309,30 +311,8 @@ func (m *Manager) loop() {
 			m.schedule()
 		case <-t.C:
 			m.schedule()
-		case now := <-rate.C:
-			m.sampleRates(now.Sub(last))
-			last = now
 		case <-have.C:
 			m.flushHave()
-		}
-	}
-}
-
-// sampleRates updates the download speeds.
-func (m *Manager) sampleRates(dt time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, j := range m.jobs {
-		if !j.running() {
-			j.rate, j.sampled = 0, j.rec.DoneBytes
-			continue
-		}
-		r := float64(j.rec.DoneBytes-j.sampled) / dt.Seconds()
-		j.sampled = j.rec.DoneBytes
-		if j.rate == 0 {
-			j.rate = r
-		} else {
-			j.rate = 0.6*j.rate + 0.4*r
 		}
 	}
 }
@@ -399,7 +379,7 @@ func (m *Manager) Add(ctx context.Context, group *store.DownloadGroup, reqs []Re
 }
 
 func (m *Manager) infoLocked(j *job) Info {
-	in := Info{Download: j.rec, Status: j.status, BytesPerSec: j.rate, Chunks: index.ChunkCount(j.rec.Size)}
+	in := Info{Download: j.rec, Status: j.status, Receiving: j.receiving, Chunks: index.ChunkCount(j.rec.Size)}
 	best := -1.0
 	for _, src := range j.sources {
 		if src.State == SourceActive {
@@ -421,7 +401,8 @@ func (m *Manager) infoLocked(j *job) Info {
 	}
 	if !j.running() {
 		in.Current = identity.PeerID{}
-		in.BytesPerSec = 0
+	} else {
+		in.BytesPerSec = j.speed.rate(time.Now())
 	}
 	return in
 }
@@ -1041,6 +1022,7 @@ func (m *Manager) start(j *job) bool {
 	j.cancel, j.done, j.stopped = cancel, make(chan struct{}), false
 	m.running[j.rec.ID] = j
 	j.status = StatusConnecting
+	j.speed.reset()
 	select {
 	case <-j.wake: // drop a stale wake-up
 	default:
@@ -1219,7 +1201,7 @@ func (m *Manager) run(ctx context.Context, j *job) error {
 		}
 	}
 	m.mu.Lock()
-	j.have, j.rec.DoneBytes, j.sampled = have, done, done
+	j.have, j.rec.DoneBytes = have, done
 	m.mu.Unlock()
 
 	if err := checkSpace(rec.PartPath, rec.Size-done); err != nil {
@@ -1297,6 +1279,21 @@ func (m *Manager) save(j *job, f *os.File) error {
 	return m.opts.Store.SaveDownloadProgress(context.WithoutCancel(m.ctx), id, have, done)
 }
 
+// dataComing marks a download as downloading once the first bytes of this
+// run arrive, which on a slow line is long before the first whole chunk.
+func (m *Manager) dataComing(j *job) {
+	m.mu.Lock()
+	changed := j.running() && j.rec.State == StateQueued && j.status != StatusDownloading
+	if changed {
+		j.status, j.rec.Error = StatusDownloading, ""
+	}
+	id := j.rec.ID
+	m.mu.Unlock()
+	if changed {
+		m.changed([]int64{id}, false)
+	}
+}
+
 // chunkDone records a verified chunk from p.
 func (m *Manager) chunkDone(j *job, i, n int64, p identity.PeerID) {
 	m.mu.Lock()
@@ -1312,20 +1309,12 @@ func (m *Manager) chunkDone(j *job, i, n int64, p identity.PeerID) {
 			j.origin[i] = byte(k + 1)
 		}
 	}
-	first := j.status != StatusDownloading
-	j.status = StatusDownloading
-	if first {
-		j.rec.Error, j.backoff = "", 0
-	}
+	j.backoff = 0
 	k := j.key()
 	if len(m.subs[k]) > 0 {
 		m.pending[k] = append(m.pending[k], uint64(i))
 	}
-	id := j.rec.ID
 	m.mu.Unlock()
-	if first {
-		m.changed([]int64{id}, false)
-	}
 }
 
 // complete moves a finished file into place (or creates it, when empty).

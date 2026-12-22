@@ -365,7 +365,7 @@ func TestUploadPermissionsAndStaleFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := make([]byte, 1000)
-	err = fetchChunk(ctx, bob.pm, nil, alice.id.ID, f.RootHash, f.Size, 0, buf, f.ChunkHashes)
+	err = fetchChunk(ctx, bob.pm, nil, alice.id.ID, f.RootHash, f.Size, 0, buf, f.ChunkHashes, nil)
 	if !errors.Is(err, ErrUnavailable) || alice.stale.Load() == 0 {
 		t.Fatalf("changed file: %v (stale %d)", err, alice.stale.Load())
 	}
@@ -381,7 +381,7 @@ func TestUploadPermissionsAndStaleFiles(t *testing.T) {
 		t.Skip("can't restore the file's stat on this filesystem")
 	}
 	buf = make([]byte, 2000)
-	if err := fetchChunk(ctx, bob.pm, nil, alice.id.ID, g.RootHash, g.Size, 0, buf, g.ChunkHashes); !errors.Is(err, ErrUnavailable) {
+	if err := fetchChunk(ctx, bob.pm, nil, alice.id.ID, g.RootHash, g.Size, 0, buf, g.ChunkHashes, nil); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("edited in place: %v", err)
 	}
 
@@ -439,7 +439,7 @@ func TestResume(t *testing.T) {
 		t.Fatalf("fetched %d chunks after the restart, want %d", again, n-4)
 	}
 	ups := alice.up.Uploads()
-	if len(ups) != 1 || ups[0].Peer != bob.id.ID || ups[0].Bytes != int64(len(data)) || ups[0].Name != "big.bin" {
+	if len(ups) != 1 || ups[0].Peer != bob.id.ID || ups[0].Bytes < int64(len(data)) || ups[0].Name != "big.bin" {
 		t.Fatalf("uploads: %+v", ups)
 	}
 }

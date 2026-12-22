@@ -9,6 +9,8 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
@@ -100,17 +102,20 @@ type source struct {
 	bits     bitfield // what a partial source has (nil if complete)
 	inflight int
 	target   int
-	rate     float64 // bytes/s, smoothed
-	window   int64   // bytes since the last sample
-	avgTime  time.Duration
-	chunks   int64
-	bytes    int64
-	strikes  int
-	lastAt   time.Time
-	busy     time.Time // don't ask before
-	next     int64     // where its next rarest-first pick starts looking
-	dropped  bool
-	err      string
+	// rate is what it delivers in whole chunks, for planning requests; speed
+	// counts bytes as they come, for people.
+	rate    float64 // bytes/s, smoothed
+	window  int64   // bytes since the last sample
+	speed   meter
+	avgTime time.Duration
+	chunks  int64
+	bytes   int64
+	strikes int
+	lastAt  time.Time
+	busy    time.Time // don't ask before
+	next    int64     // where its next rarest-first pick starts looking
+	dropped bool
+	err     string
 }
 
 func (s *source) has(i int64) bool { return s.complete || s.bits.has(i) }
@@ -129,6 +134,7 @@ type chunkReq struct {
 	chunk  int64
 	start  time.Time
 	cancel context.CancelFunc
+	got    atomic.Int64 // bytes received so far
 }
 
 type result struct {
@@ -159,6 +165,7 @@ type swarm struct {
 	results  chan result
 	queried  map[identity.PeerID]bool
 	lastErr  error
+	coming   sync.Once // the first bytes of this run
 
 	refreshedAt time.Time
 	sampledAt   time.Time
@@ -527,7 +534,13 @@ func (s *swarm) launch(src *source, i int64, now time.Time) {
 		defer m.bufs.Put(bp)
 		buf := (*bp)[:chunkLen(s.size, i)]
 		want := s.hashes[i*index.HashSize : (i+1)*index.HashSize]
-		err := fetchChunk(ctx, m.opts.Peers, m.opts.Limits, src.id, s.root, s.size, i, buf, want)
+		err := fetchChunk(ctx, m.opts.Peers, m.opts.Limits, src.id, s.root, s.size, i, buf, want, func(n int) {
+			now := time.Now()
+			r.got.Add(int64(n))
+			src.speed.add(now, int64(n))
+			j.speed.add(now, int64(n))
+			s.coming.Do(func() { m.dataComing(j) })
+		})
 		if err == nil {
 			m.mu.Lock()
 			had := j.have.has(i)
@@ -577,6 +590,7 @@ func (s *swarm) handle(res result, now time.Time) error {
 		}
 		s.left--
 		s.m.chunkDone(s.j, i, int64(res.n), src.id)
+		s.publishReceiving()
 	case s.ctx.Err() != nil:
 	case errors.Is(err, context.Canceled):
 		// A duplicate we cancelled, or a source we dropped.
@@ -636,7 +650,7 @@ func (s *swarm) sample(now time.Time) {
 func (s *swarm) publish(now time.Time) {
 	infos := make([]SourceInfo, 0, len(s.sources))
 	for _, src := range s.sources {
-		in := SourceInfo{Peer: src.id, Complete: src.complete, Available: src.count(s.n), BytesPerSec: src.rate,
+		in := SourceInfo{Peer: src.id, Complete: src.complete, Available: src.count(s.n), BytesPerSec: src.speed.rate(now),
 			InFlight: src.inflight, Pipeline: src.target, Chunks: src.chunks, Bytes: src.bytes,
 			Strikes: src.strikes, Error: src.err}
 		switch {
@@ -666,6 +680,23 @@ func (s *swarm) publish(now time.Time) {
 	}
 	s.m.mu.Lock()
 	s.j.sources, s.j.requested = infos, flight
+	s.m.mu.Unlock()
+	s.publishReceiving()
+}
+
+// publishReceiving adds up what has arrived of the chunks being fetched. Of
+// a chunk fetched twice, only the copy that is further along counts.
+func (s *swarm) publishReceiving() {
+	var sum int64
+	for _, reqs := range s.inflight {
+		var most int64
+		for _, r := range reqs {
+			most = max(most, r.got.Load())
+		}
+		sum += most
+	}
+	s.m.mu.Lock()
+	s.j.receiving = sum
 	s.m.mu.Unlock()
 }
 
@@ -764,6 +795,6 @@ func (s *swarm) finish() {
 			HaveCancel: &pb.HaveCancel{RootHash: s.root, Size: uint64(s.size)}}})
 	}
 	s.m.mu.Lock()
-	s.j.sources, s.j.requested = nil, nil
+	s.j.sources, s.j.requested, s.j.receiving = nil, nil, 0
 	s.m.mu.Unlock()
 }

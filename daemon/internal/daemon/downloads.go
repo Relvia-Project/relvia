@@ -444,7 +444,7 @@ func toAPIDownload(in transfer.Info) api.Download {
 		ID: in.ID, GroupID: in.GroupID, Name: in.Name, Hash: hex.EncodeToString(in.RootHash), Size: in.Size,
 		RelDir: in.RelDir, Dir: in.Dir, Path: in.Path, Friend: in.Source.String(), State: in.State,
 		Status: in.Status, Error: in.Error, DoneBytes: in.DoneBytes, BytesPerSec: in.BytesPerSec,
-		EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec), Chunks: in.Chunks, ChunksDone: in.ChunksDone,
+		EtaSeconds: eta(in.Left(), in.BytesPerSec), Chunks: in.Chunks, ChunksDone: in.ChunksDone,
 		Sources: in.Sources, Position: in.Position, Sequential: in.Sequential, AddedAt: in.AddedAt.UTC(),
 	}
 	if !in.CompletedAt.IsZero() {
@@ -838,7 +838,7 @@ func (d *downloads) progressLoop(ctx context.Context) {
 			for _, in := range d.m.Active() {
 				pr := api.DownloadProgress{ID: in.ID, Status: in.Status, DoneBytes: in.DoneBytes,
 					ChunksDone: in.ChunksDone, BytesPerSec: in.BytesPerSec,
-					EtaSeconds: eta(in.Size-in.DoneBytes, in.BytesPerSec), Sources: in.Sources}
+					EtaSeconds: eta(in.Left(), in.BytesPerSec), Sources: in.Sources}
 				if in.Current != (identity.PeerID{}) {
 					pr.Current = in.Current.String()
 				}

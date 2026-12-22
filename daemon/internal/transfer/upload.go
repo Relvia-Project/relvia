@@ -29,8 +29,8 @@ const (
 	// most openIdle without a request.
 	openFiles = 16
 	openIdle  = 30 * time.Second
-	// uploadIdle is how long after its last request an upload counts as
-	// finished; finished uploads are listed for uploadKeep.
+	// uploadIdle is how long after its last request was served an upload
+	// counts as finished; finished uploads are listed for uploadKeep.
 	uploadIdle = 15 * time.Second
 	uploadKeep = 10 * time.Minute
 )
@@ -105,8 +105,8 @@ type Uploader struct {
 
 type upload struct {
 	Upload
-	window   int64 // bytes since windowAt
-	windowAt time.Time
+	speed   meter
+	serving int // requests being served, or waiting for a slot
 }
 
 type openFile struct {
@@ -282,6 +282,8 @@ func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.
 		refuseChunk(st, pb.TransferStatus_TRANSFER_MISSING_CHUNK)
 		return
 	}
+	up := u.begin(p, f)
+	defer u.end(up)
 	ctx, cancel := context.WithCancel(u.ctx)
 	defer cancel()
 	stop := context.AfterFunc(st.Context(), cancel)
@@ -300,6 +302,7 @@ func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.
 		if f.partial == nil {
 			u.stale(f.share.ID, f.file.RelPath)
 		}
+		u.failed(up) // before they hear of it
 		refuseChunk(st, pb.TransferStatus_TRANSFER_UNAVAILABLE)
 		return
 	}
@@ -307,17 +310,19 @@ func (u *Uploader) serveChunk(p identity.PeerID, req *pb.ChunkRequest, st *quic.
 		st.CancelWrite(streamFailed)
 		return
 	}
-	if err := u.send(ctx, p, st, buf); err != nil {
+	if err := u.send(ctx, p, st, buf, up); err != nil {
 		st.CancelWrite(streamFailed)
 		return
 	}
 	st.Close()
 	st.CancelRead(streamDone)
-	u.record(p, f, int64(len(buf)))
+	u.mu.Lock()
+	up.Chunks++
+	u.mu.Unlock()
 }
 
-// send writes a chunk within the speed limits.
-func (u *Uploader) send(ctx context.Context, p identity.PeerID, st *quic.Stream, buf []byte) error {
+// send writes a chunk within the speed limits, counting it for up.
+func (u *Uploader) send(ctx context.Context, p identity.PeerID, st *quic.Stream, buf []byte, up *upload) error {
 	w := deadlineWriter{st}
 	for len(buf) > 0 {
 		n := min(len(buf), piece)
@@ -327,6 +332,7 @@ func (u *Uploader) send(ctx context.Context, p identity.PeerID, st *quic.Stream,
 		if _, err := w.Write(buf[:n]); err != nil {
 			return err
 		}
+		u.sent(up, int64(n))
 		buf = buf[n:]
 	}
 	return nil
@@ -421,8 +427,8 @@ func (u *Uploader) Close() {
 	u.files = nil
 }
 
-// record counts bytes sent for the uploads list.
-func (u *Uploader) record(p identity.PeerID, f found, n int64) {
+// begin lists a request as (part of) an upload; end must follow.
+func (u *Uploader) begin(p identity.PeerID, f found) *upload {
 	var k uploadKey
 	k.peer, k.size = p, f.file.Size
 	copy(k.hash[:], f.file.RootHash)
@@ -430,26 +436,49 @@ func (u *Uploader) record(p identity.PeerID, f found, n int64) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	up := u.uploads[k]
-	if up == nil || now.Sub(up.LastActive) > uploadIdle {
-		up = &upload{Upload: Upload{Peer: p, RootHash: k.hash, Size: k.size, StartedAt: now}, windowAt: now}
+	if up == nil || !up.activeLocked(now) {
+		up = &upload{Upload: Upload{Peer: p, RootHash: k.hash, Size: k.size, StartedAt: now}}
 		u.uploads[k] = up
 	}
 	up.Name = path.Base(f.file.RelPath)
 	up.ShareID, up.RelPath = f.share.ID, f.file.RelPath
 	up.Partial = f.partial != nil
-	up.Bytes += n
-	up.Chunks++
 	up.LastActive = now
-	up.window += n
-	if d := now.Sub(up.windowAt); d >= time.Second {
-		rate := float64(up.window) / d.Seconds()
-		if up.BytesPerSec == 0 {
-			up.BytesPerSec = rate
-		} else {
-			up.BytesPerSec = 0.5*up.BytesPerSec + 0.5*rate
-		}
-		up.window, up.windowAt = 0, now
+	up.serving++
+	return up
+}
+
+func (u *Uploader) end(up *upload) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	up.serving--
+	up.LastActive = time.Now()
+}
+
+// failed unlists an upload whose file can't be read, if nothing was sent.
+func (u *Uploader) failed(up *upload) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	k := uploadKey{peer: up.Peer, hash: up.RootHash, size: up.Size}
+	if up.Bytes == 0 && up.serving == 1 && u.uploads[k] == up {
+		delete(u.uploads, k)
 	}
+}
+
+// sent counts bytes sent.
+func (u *Uploader) sent(up *upload, n int64) {
+	now := time.Now()
+	up.speed.add(now, n)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	up.Bytes += n
+	up.LastActive = now
+}
+
+// activeLocked: a request is being served, which may take minutes on a slow
+// line, or was until recently.
+func (up *upload) activeLocked(now time.Time) bool {
+	return up.serving > 0 || now.Sub(up.LastActive) <= uploadIdle
 }
 
 // Uploads lists current uploads and those that finished recently, newest
@@ -461,18 +490,14 @@ func (u *Uploader) Uploads() []Upload {
 	u.closeIdleLocked(now)
 	out := make([]Upload, 0, len(u.uploads))
 	for k, up := range u.uploads {
-		idle := now.Sub(up.LastActive)
-		if idle > uploadKeep {
+		active := up.activeLocked(now)
+		if !active && (up.Bytes == 0 || now.Sub(up.LastActive) > uploadKeep) {
 			delete(u.uploads, k)
 			continue
 		}
 		v := up.Upload
-		v.Active = idle <= uploadIdle
-		if !v.Active {
-			v.BytesPerSec = 0
-		} else if d := now.Sub(up.windowAt); d > 3*time.Second {
-			// Nothing for a while: the rate decays towards what's arriving.
-			v.BytesPerSec = float64(up.window) / d.Seconds()
+		if v.Active = active; active {
+			v.BytesPerSec = up.speed.rate(now)
 		}
 		out = append(out, v)
 	}
