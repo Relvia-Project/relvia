@@ -109,7 +109,7 @@ SharesPage::SharesPage(DaemonClient *client, SharesService *shares, FriendsServi
     m_stack->addWidget(m_list);
     m_stack->addWidget(empty);
 
-    m_add->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::ListAdd));
+    m_add->setIcon(Ui::themeIcon(QIcon::ThemeIcon::ListAdd));
     m_edit->setToolTip(tr("Change the name friends see and who can see it"));
     m_remove->setToolTip(tr("Stop sharing this folder. Nothing on disk is deleted."));
     m_rescan->setToolTip(tr("Look for changes now instead of waiting for the next check"));
@@ -161,7 +161,7 @@ void SharesPage::reload()
         auto *item = new QTreeWidgetItem(m_list, {s.name, QLocale().toString(s.files),
                                                   formatBytes(s.bytes), vis, s.path});
         item->setData(0, Qt::UserRole, s.id);
-        item->setIcon(0, QIcon::fromTheme(s.error.isEmpty() ? QIcon::ThemeIcon::FolderOpen
+        item->setIcon(0, Ui::themeIcon(s.error.isEmpty() ? QIcon::ThemeIcon::FolderOpen
                                                             : QIcon::ThemeIcon::DialogWarning));
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);

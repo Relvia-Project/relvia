@@ -56,13 +56,6 @@
 
 using namespace Qt::StringLiterals;
 
-namespace {
-QIcon themeIcon(QIcon::ThemeIcon icon)
-{
-    return QIcon::fromTheme(icon);
-}
-} // namespace
-
 MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *parent)
     : QMainWindow(parent)
     , m_client(client)
@@ -179,17 +172,17 @@ void MainWindow::createPages()
 {
     m_friendsPage = new FriendsPage(m_friends, this);
     m_friendsRow = m_tabs->count();
-    addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
+    addPage(Ui::themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
     m_transfersPage = new TransfersPage(m_client, m_transfers, m_friends, m_shares, m_files, this);
     m_transfersRow = m_tabs->count();
     // Arrows up and down (Fluent "Sort"): downloads and uploads.
     addPage(Ui::symbolIcon(0xE8CB, QIcon::fromTheme(u"network-transmit-receive"_s,
-                                                    themeIcon(QIcon::ThemeIcon::GoDown))),
+                                                    Ui::themeIcon(QIcon::ThemeIcon::GoDown))),
             tr("Transfers"), m_transfersPage);
     m_searchPage = new SearchPage(m_friends, m_lists, m_downloads, this);
-    addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
+    addPage(Ui::themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
     m_browsePage = new BrowsePage(m_friends, m_lists, m_shares, m_downloads, this);
-    addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
+    addPage(Ui::themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
     connect(m_searchPage, &SearchPage::showInBrowse, this,
             [this](const QString &friendId, qint64 shareId, const QString &path, const QString &name) {
                 showPage(m_browsePage);
@@ -204,7 +197,7 @@ void MainWindow::createPages()
             [this](const QString &path) { editPathMappings({}, path); });
     // A folder with an arrow out of it (Fluent "MoveToFolder"): folders you give out.
     addPage(Ui::symbolIcon(0xE8DE, QIcon::fromTheme(u"folder-publicshare"_s,
-                                                    themeIcon(QIcon::ThemeIcon::DriveHarddisk))),
+                                                    Ui::themeIcon(QIcon::ThemeIcon::DriveHarddisk))),
             tr("My Shares"), m_sharesPage);
     m_tabs->setCurrentIndex(0);
     // Room between the tabs and a page's content: half the tabs' height.
@@ -227,14 +220,14 @@ void MainWindow::createMenus()
 {
     QMenu *file = menuBar()->addMenu(tr("&File"));
     m_connectMenu = file->addMenu(tr("&Connect To"));
-    m_connectMenu->setIcon(themeIcon(QIcon::ThemeIcon::NetworkWired));
+    m_connectMenu->setIcon(Ui::themeIcon(QIcon::ThemeIcon::NetworkWired));
     connect(m_connectMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildConnectMenu);
     rebuildConnectMenu(); // so the menu isn't empty (and has shortcuts) before first shown
     QAction *reconnect = file->addAction(tr("&Reconnect to Daemon"), m_client,
                                          &DaemonClient::reconnectNow);
-    reconnect->setIcon(themeIcon(QIcon::ThemeIcon::ViewRefresh));
+    reconnect->setIcon(Ui::themeIcon(QIcon::ThemeIcon::ViewRefresh));
     QAction *stop = file->addAction(tr("S&top Daemon"), this, &MainWindow::stopDaemon);
-    stop->setIcon(themeIcon(QIcon::ThemeIcon::ProcessStop));
+    stop->setIcon(Ui::themeIcon(QIcon::ThemeIcon::ProcessStop));
     QAction *restart = file->addAction(tr("R&estart Daemon"), this, &MainWindow::restartDaemon);
     QAction *mappings = file->addAction(tr("Path &Mappings…"), this, [this] { editPathMappings(); });
     mappings->setToolTip(tr("Where this daemon's folders are mounted on this computer"));
@@ -254,11 +247,11 @@ void MainWindow::createMenus()
                                        &MainWindow::showSettings);
     if (m_settingsAction->shortcut().isEmpty())
         m_settingsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
-    m_settingsAction->setIcon(themeIcon(QIcon::ThemeIcon::DocumentProperties));
+    m_settingsAction->setIcon(Ui::themeIcon(QIcon::ThemeIcon::DocumentProperties));
     m_settingsAction->setMenuRole(QAction::PreferencesRole);
     file->addSeparator();
     QAction *quit = file->addAction(tr("&Quit"), QKeySequence::Quit, this, &MainWindow::quit);
-    quit->setIcon(themeIcon(QIcon::ThemeIcon::ApplicationExit));
+    quit->setIcon(Ui::themeIcon(QIcon::ThemeIcon::ApplicationExit));
     quit->setMenuRole(QAction::QuitRole);
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
@@ -279,7 +272,7 @@ void MainWindow::createMenus()
         m_pageActions.first()->setChecked(true);
 
     QMenu *friends = menuBar()->addMenu(tr("F&riends"));
-    QAction *addFriend = friends->addAction(themeIcon(QIcon::ThemeIcon::ContactNew),
+    QAction *addFriend = friends->addAction(Ui::themeIcon(QIcon::ThemeIcon::ContactNew),
                                             tr("&Add Friend…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A),
                                             this, [this] {
                                                 showFriendsPage();
@@ -290,11 +283,11 @@ void MainWindow::createMenus()
         m_friendsPage->showMyCode();
     });
     myCode->setToolTip(tr("Show the code to send to friends"));
-    QAction *copyCode = friends->addAction(themeIcon(QIcon::ThemeIcon::EditCopy),
+    QAction *copyCode = friends->addAction(Ui::themeIcon(QIcon::ThemeIcon::EditCopy),
                                            tr("&Copy My Friend Code"), this, &MainWindow::copyMyCode);
     m_connectedActions = {addFriend, myCode, copyCode};
 
-    QAction *find = new QAction(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("&Find Files…"), this);
+    QAction *find = new QAction(Ui::themeIcon(QIcon::ThemeIcon::SystemSearch), tr("&Find Files…"), this);
     find->setShortcut(QKeySequence::Find);
     connect(find, &QAction::triggered, this, [this] {
         showPage(m_searchPage);
@@ -307,7 +300,7 @@ void MainWindow::createMenus()
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
     QAction *about = help->addAction(tr("&About Relvia"), this, &MainWindow::showAbout);
-    about->setIcon(themeIcon(QIcon::ThemeIcon::HelpAbout));
+    about->setIcon(Ui::themeIcon(QIcon::ThemeIcon::HelpAbout));
     about->setMenuRole(QAction::AboutRole);
     help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt)->setMenuRole(QAction::AboutQtRole);
 }

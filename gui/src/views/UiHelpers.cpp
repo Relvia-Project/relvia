@@ -9,10 +9,12 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QHash>
 #include <QIconEngine>
 #include <QPainter>
+#include <QPainterPath>
 #include <QLabel>
 #include <QMimeDatabase>
 #include <QSpinBox>
@@ -24,7 +26,11 @@ using namespace Qt::StringLiterals;
 namespace {
 
 // Draws one glyph of an icon font, coloured from the current palette at
-// paint time so it follows light and dark themes.
+// paint time so it follows light and dark themes. Qt's own engine for the
+// Windows theme icons draws the glyph as text, filling the icon's box: with
+// ClearType's coloured edges and hinting that made them look jagged, and
+// large beside Windows' own menus. This one fills the glyph's outline,
+// antialiased, at 7/8 of the box.
 class GlyphIconEngine : public QIconEngine
 {
 public:
@@ -36,16 +42,19 @@ public:
 
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State) override
     {
+        const int side = std::min(rect.width(), rect.height());
+        const qreal em = side * 7 / 8.0;
         QFont font(m_family);
-        font.setPixelSize(std::min(rect.width(), rect.height()));
-        const QPalette palette = QGuiApplication::palette();
-        const QColor color = mode == QIcon::Disabled
-                                 ? palette.color(QPalette::Disabled, QPalette::WindowText)
-                                 : palette.color(QPalette::Active, QPalette::WindowText);
+        font.setPixelSize(std::max(1, qRound(em)));
+        font.setHintingPreference(QFont::PreferNoHinting);
+        QPainterPath path;
+        path.addText(0, 0, font, m_text);
+        // The font's em square, centred in the box.
+        const QPointF origin(rect.center().x() + 0.5 - em / 2,
+                             rect.center().y() + 0.5 - em / 2 + QFontMetricsF(font).ascent());
         painter->save();
-        painter->setFont(font);
-        painter->setPen(color);
-        painter->drawText(rect, Qt::AlignCenter, m_text);
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->fillPath(path.translated(origin), color(mode));
         painter->restore();
     }
 
@@ -56,12 +65,20 @@ public:
 
     QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
     {
+        // Lists paint their rows' icons on every repaint: draw each once.
+        const QString key = u"%1 %2 %3 %4 %5"_s.arg(size.width()).arg(size.height()).arg(scale)
+                                .arg(int(mode)).arg(color(mode).rgba());
+        if (auto it = m_cache.constFind(key); it != m_cache.cend())
+            return *it;
         QPixmap pm(size * scale);
         pm.setDevicePixelRatio(scale);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
-        p.setRenderHint(QPainter::TextAntialiasing);
         paint(&p, QRect(QPoint(), size), mode, state);
+        p.end();
+        if (m_cache.size() > 32)
+            m_cache.clear();
+        m_cache.insert(key, pm);
         return pm;
     }
 
@@ -71,9 +88,64 @@ public:
     bool isNull() override { return false; }
 
 private:
+    static QColor color(QIcon::Mode mode)
+    {
+        const QPalette palette = QGuiApplication::palette();
+        return mode == QIcon::Disabled ? palette.color(QPalette::Disabled, QPalette::WindowText)
+                                       : palette.color(QPalette::Active, QPalette::WindowText);
+    }
+
     QString m_family;
     QString m_text;
+    QHash<QString, QPixmap> m_cache;
 };
+
+// The Segoe Fluent Icons glyphs Qt's Windows theme uses for these icons
+// (qwindowsiconengine.cpp), and ours where it has none; 0 for Qt's icon.
+char32_t themeGlyph(QIcon::ThemeIcon icon)
+{
+    using T = QIcon::ThemeIcon;
+    switch (icon) {
+    case T::AddressBookNew:
+        return 0xE780;
+    case T::ApplicationExit:
+        return 0xE8BB;
+    case T::Computer:
+        return 0xE7F8;
+    case T::ContactNew:
+        return 0xE8FA;
+    case T::DialogWarning:
+        return 0xE7BA;
+    case T::DocumentProperties:
+        return 0xE90F;
+    case T::DriveHarddisk:
+        return 0xEDA2;
+    case T::EditCopy:
+        return 0xE8C8;
+    case T::EditDelete:
+        return 0xE74D;
+    case T::FolderOpen:
+        return 0xE838;
+    case T::GoDown:
+        return 0xE74B;
+    case T::GoUp:
+        return 0xE74A;
+    case T::HelpAbout:
+        return 0xE946;
+    case T::ListAdd:
+        return 0xE710;
+    case T::NetworkWired:
+        return 0xE968;
+    case T::ProcessStop:
+        return 0xE7E8; // Power: Qt has none, and its fallback stood out
+    case T::SystemSearch:
+        return 0xE721;
+    case T::ViewRefresh:
+        return 0xE72C;
+    default:
+        return 0;
+    }
+}
 
 } // namespace
 
@@ -89,6 +161,14 @@ QIcon symbolIcon(char32_t glyph, const QIcon &fallback)
             return QIcon(new GlyphIconEngine(family, glyph));
     }
     return fallback;
+}
+
+QIcon themeIcon(QIcon::ThemeIcon icon)
+{
+    // Where the font is missing (not Windows), Qt's theme icon.
+    if (const char32_t glyph = themeGlyph(icon))
+        return symbolIcon(glyph, QIcon::fromTheme(icon));
+    return QIcon::fromTheme(icon);
 }
 
 void makeHeading(QLabel *label, qreal scale)

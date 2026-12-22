@@ -3,6 +3,7 @@
 
 #include "client/ConnectionProfile.h"
 #include "views/PairDialog.h"
+#include "views/UiHelpers.h"
 
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
@@ -85,7 +86,7 @@ void ConnectionsDialog::reload(const QString &selectId)
         item->setData(0, Qt::UserRole, p.id);
         item->setText(0, p.name);
         item->setText(1, p.isLocal() ? tr("This computer") : p.target());
-        item->setIcon(0, QIcon::fromTheme(p.isLocal() ? QIcon::ThemeIcon::Computer
+        item->setIcon(0, Ui::themeIcon(p.isLocal() ? QIcon::ThemeIcon::Computer
                                                       : QIcon::ThemeIcon::NetworkWired));
         if (p.id == m_currentId) {
             QFont f = item->font(0);

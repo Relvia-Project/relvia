@@ -83,7 +83,7 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
 {
     m_query->setPlaceholderText(tr("Search your friends' files"));
     m_query->setClearButtonEnabled(true);
-    m_query->addAction(QIcon::fromTheme(QIcon::ThemeIcon::SystemSearch), QLineEdit::LeadingPosition);
+    m_query->addAction(Ui::themeIcon(QIcon::ThemeIcon::SystemSearch), QLineEdit::LeadingPosition);
     m_query->setAccessibleName(tr("Search"));
     connect(m_query, &QLineEdit::textChanged, this, [this] { scheduleSearch(TypingDelayMs); });
     connect(m_query, &QLineEdit::returnPressed, this, [this] { scheduleSearch(0); });
@@ -148,9 +148,9 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     connect(m_downloads->transfers(), &TransfersService::downloadsReset, m_model, &SearchModel::refreshMarks);
     connect(m_downloads->transfers(), &TransfersService::downloadChanged, m_model, &SearchModel::refreshMarks);
 
-    auto *showAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::FolderOpen), tr("Show in &Browse"), this);
+    auto *showAction = new QAction(Ui::themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Show in &Browse"), this);
     connect(showAction, &QAction::triggered, this, &SearchPage::showSelectedInBrowse);
-    auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
+    auto *copyName = new QAction(Ui::themeIcon(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
     copyName->setShortcut(QKeySequence::Copy);
     copyName->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_view->addAction(copyName);
@@ -162,7 +162,7 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
                 if (!m_view->indexAt(pos).isValid())
                     return;
                 QMenu menu(this);
-                QAction *download = menu.addAction(QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+                QAction *download = menu.addAction(Ui::themeIcon(QIcon::ThemeIcon::GoDown),
                                                    tr("&Download"), this,
                                                    [this] { downloadSelected(false); });
                 menu.setDefaultAction(download);

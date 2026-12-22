@@ -33,7 +33,7 @@ RemoteFolderDialog::RemoteFolderDialog(DaemonClient *client, const QString &star
     auto *hint = new QLabel(tr("Folders on the machine running the daemon:"), this);
     m_roots->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_roots->setAccessibleName(tr("Drive"));
-    m_up->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::GoUp));
+    m_up->setIcon(Ui::themeIcon(QIcon::ThemeIcon::GoUp));
     m_pathEdit->setPlaceholderText(tr("Type a path and press Enter"));
     m_pathEdit->setAccessibleName(tr("Folder path"));
     m_list->setAccessibleName(tr("Subfolders"));
@@ -85,7 +85,7 @@ void RemoteFolderDialog::loadRoots(const QString &start)
             const QJsonObject o = r.toObject();
             const QString path = o.value("path"_L1).toString();
             const QString name = o.value("name"_L1).toString();
-            m_roots->addItem(QIcon::fromTheme(QIcon::ThemeIcon::DriveHarddisk),
+            m_roots->addItem(Ui::themeIcon(QIcon::ThemeIcon::DriveHarddisk),
                              name.isEmpty() || name == path ? path : u"%1 (%2)"_s.arg(name, path),
                              path);
         }
@@ -116,7 +116,7 @@ void RemoteFolderDialog::open(const QString &path)
                 const QJsonObject eo = e.toObject();
                 if (!eo.value("isDir"_L1).toBool() || eo.value("hidden"_L1).toBool())
                     continue;
-                m_list->addItem(new QListWidgetItem(QIcon::fromTheme(QIcon::ThemeIcon::FolderOpen),
+                m_list->addItem(new QListWidgetItem(Ui::themeIcon(QIcon::ThemeIcon::FolderOpen),
                                                     eo.value("name"_L1).toString()));
             }
             m_error->hide();

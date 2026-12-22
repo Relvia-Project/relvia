@@ -37,6 +37,9 @@ QIcon folderIcon();
 // on Windows 10), drawn in the palette's text colour like Qt's own theme
 // icons there; fallback where neither font has it.
 QIcon symbolIcon(char32_t glyph, const QIcon &fallback);
+// Qt's theme icon, drawn like symbolIcon() where the Windows icon font has
+// it: crisper, and a little smaller, than Qt draws it.
+QIcon themeIcon(QIcon::ThemeIcon icon);
 // A spin box for a speed limit in KiB/s, showing "No limit" at 0. Use
 // limitValue/setLimitValue to read and set it in bytes per second.
 QSpinBox *limitSpinBox(QWidget *parent);

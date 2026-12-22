@@ -52,7 +52,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     , m_block(new QPushButton(tr("&Block…"), this))
 {
     // --- Header ---------------------------------------------------------
-    auto *add = new QPushButton(QIcon::fromTheme(QIcon::ThemeIcon::ContactNew), tr("A&dd Friend…"), this);
+    auto *add = new QPushButton(Ui::themeIcon(QIcon::ThemeIcon::ContactNew), tr("A&dd Friend…"), this);
     add->setToolTip(tr("Add a friend from the friend code they sent you"));
     auto *myCode = new QPushButton(tr("My Friend &Code…"), this);
     myCode->setToolTip(tr("Show the code to send to friends"));
@@ -131,13 +131,13 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_renameAction = new QAction(tr("Re&name…"), this);
     m_renameAction->setShortcut(Qt::Key_F2);
     m_renameAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    m_removeAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditDelete), tr("&Remove…"), this);
+    m_removeAction = new QAction(Ui::themeIcon(QIcon::ThemeIcon::EditDelete), tr("&Remove…"), this);
     m_removeAction->setShortcut(QKeySequence::Delete);
     m_removeAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_blockAction = new QAction(tr("&Block…"), this);
-    m_copyFingerprintAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy),
+    m_copyFingerprintAction = new QAction(Ui::themeIcon(QIcon::ThemeIcon::EditCopy),
                                           tr("&Copy Fingerprint"), this);
-    m_browseAction = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::FolderOpen), tr("&Browse Files"), this);
+    m_browseAction = new QAction(Ui::themeIcon(QIcon::ThemeIcon::FolderOpen), tr("&Browse Files"), this);
     connect(m_browseAction, &QAction::triggered, this, [this] {
         if (const QString id = currentId(); !id.isEmpty())
             Q_EMIT browseRequested(id);

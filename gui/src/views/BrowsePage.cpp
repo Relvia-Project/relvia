@@ -153,7 +153,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     top->addWidget(m_status, 1);
 
     // Path bar.
-    m_up->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::GoUp));
+    m_up->setIcon(Ui::themeIcon(QIcon::ThemeIcon::GoUp));
     m_up->setToolTip(tr("Up one folder (Alt+Up)"));
     m_up->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Up));
     m_up->setAutoRaise(true);
@@ -245,7 +245,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     noMatchesLayout->addStretch(1);
     m_noMatches->hide();
 
-    auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
+    auto *copyName = new QAction(Ui::themeIcon(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
     copyName->setShortcut(QKeySequence::Copy);
     copyName->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_view->addAction(copyName);
@@ -293,7 +293,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
                 if (!isOwn()) { // nothing to download from ourselves
                     const qsizetype count = m_view->selectionModel()->selectedRows(NameColumn).size();
                     QAction *download = menu.addAction(
-                        QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+                        Ui::themeIcon(QIcon::ThemeIcon::GoDown),
                         folder && count == 1 ? tr("&Download Folder") : tr("&Download"), this,
                         [this] { downloadSelected(false); });
                     if (!folder)
@@ -1126,13 +1126,13 @@ void BrowsePage::showTreeMenu(const QPoint &pos)
     QAction *open = menu.addAction(tr("&Open"), this, [this, place = placeOf(item)] { navigate(place); });
     menu.setDefaultAction(open);
     if (!isOwn()) { // nothing to download from ourselves
-        menu.addAction(QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+        menu.addAction(Ui::themeIcon(QIcon::ThemeIcon::GoDown),
                        places.size() == 1 ? tr("&Download Folder") : tr("&Download"), this,
                        [this, places] { downloadFolders(places, false); });
         menu.addAction(tr("Download &To…"), this, [this, places] { downloadFolders(places, true); });
     }
     menu.addSeparator();
-    menu.addAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this, [this] {
+    menu.addAction(Ui::themeIcon(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this, [this] {
         QStringList names;
         for (const QModelIndex &i : m_tree->selectionModel()->selectedRows())
             if (const QStandardItem *it = m_treeModel->itemFromIndex(i); it && !isDummy(it))
