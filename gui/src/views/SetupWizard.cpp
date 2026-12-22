@@ -203,8 +203,9 @@ public:
 
     void initializePage() override { showShared(); }
 
-    // Lists the folders already shared (the download folder, or from
-    // before) above the ones chosen here.
+    // Lists the folders that are shares already (the download folder, or
+    // from before) above the ones chosen here, with who can see each: the
+    // download folder stays a share when it isn't shared, visible to nobody.
     void showShared()
     {
         for (int i = m_list->count() - 1; i >= 0; --i) {
@@ -213,7 +214,12 @@ public:
         }
         int row = 0;
         for (const Share &s : m_shares->shares()) {
-            auto *item = new QListWidgetItem(Ui::folderIcon(), tr("%1 (already shared)").arg(s.path));
+            const qsizetype n = s.friends.size();
+            const QString who = s.allFriends ? tr("%1 (shared with all friends)")
+                                : n == 0     ? tr("%1 (only you can see it)")
+                                : n == 1     ? tr("%1 (shared with 1 friend)")
+                                             : tr("%1 (shared with %n friends)", nullptr, int(n));
+            auto *item = new QListWidgetItem(Ui::folderIcon(), who.arg(s.path));
             item->setForeground(palette().color(QPalette::PlaceholderText));
             m_list->insertItem(row++, item);
         }
