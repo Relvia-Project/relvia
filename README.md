@@ -160,7 +160,8 @@ requests in anyone else's name. On their side, the request reads "sent through" 
   offline starts when they come back online.
 - **Browse** shows one friend's shared folders the way a file manager would. You can download
   single files or whole folders: right-click a folder in the tree on the left to download it, or
-  Ctrl+click to pick several first.
+  Ctrl+click to pick several first. Type in **Filter this folder** to show only the names in the
+  open folder that contain that text.
 - **Transfers** lists your downloads and what friends are downloading from you, with speed,
   time left and how many friends a file is coming from. Double-click a finished download to open
   it.

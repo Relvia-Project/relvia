@@ -15,6 +15,7 @@ struct Friend;
 class SharesService;
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QSortFilterProxyModel;
 class QStackedWidget;
 class QStandardItem;
@@ -113,6 +114,7 @@ private:
     QLabel *m_status;
     QToolButton *m_up;
     QLabel *m_breadcrumb;
+    QLineEdit *m_filter; // narrows the open folder's list by name
     QTreeView *m_tree;
     QStandardItemModel *m_treeModel;
     QStackedWidget *m_contentStack;

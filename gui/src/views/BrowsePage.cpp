@@ -17,6 +17,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
 #include <QSettings>
@@ -111,6 +112,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     , m_status(new QLabel(this))
     , m_up(new QToolButton(this))
     , m_breadcrumb(new QLabel(this))
+    , m_filter(new QLineEdit(this))
     , m_tree(new QTreeView(this))
     , m_treeModel(new QStandardItemModel(this))
     , m_contentStack(new QStackedWidget(this))
@@ -171,6 +173,18 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     pathBar->setSpacing(4);
     pathBar->addWidget(m_up);
     pathBar->addWidget(m_breadcrumb, 1);
+    m_filter->setPlaceholderText(tr("Filter this folder"));
+    m_filter->setAccessibleName(tr("Filter this folder"));
+    m_filter->setToolTip(tr("Show only the names in this folder that contain this text. Esc clears it."));
+    m_filter->setClearButtonEnabled(true);
+    m_filter->addAction(QIcon::fromTheme(QIcon::ThemeIcon::EditFind), QLineEdit::LeadingPosition);
+    m_filter->setFixedWidth(260);
+    auto *clearFilter = new QAction(m_filter);
+    clearFilter->setShortcut(Qt::Key_Escape);
+    clearFilter->setShortcutContext(Qt::WidgetShortcut);
+    connect(clearFilter, &QAction::triggered, m_filter, &QLineEdit::clear);
+    m_filter->addAction(clearFilter);
+    pathBar->addWidget(m_filter);
 
     // Folder tree.
     m_treeModel->setSortRole(TreeSortRole);
@@ -191,6 +205,9 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     m_model->setSortRole(ContentSortRole);
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(ContentSortRole);
+    m_proxy->setFilterKeyColumn(NameColumn);
+    m_proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    connect(m_filter, &QLineEdit::textChanged, m_proxy, &QSortFilterProxyModel::setFilterFixedString);
     m_view->setModel(m_proxy);
     m_view->setRootIsDecorated(false);
     m_view->setUniformRowHeights(true);
@@ -202,11 +219,11 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->setAccessibleName(tr("Folder contents"));
     QHeaderView *hdr = m_view->header();
-    hdr->setStretchLastSection(false);
-    hdr->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
+    // Every column can be dragged. The last one takes the spare width.
+    hdr->setStretchLastSection(true);
+    hdr->resizeSection(NameColumn, 420);
     hdr->resizeSection(SizeColumn, 90);
     hdr->resizeSection(TypeColumn, 100);
-    hdr->resizeSection(ModifiedColumn, 140);
     connect(m_view, &QTreeView::activated, this, &BrowsePage::openIndex);
 
     auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
@@ -290,7 +307,10 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     auto *splitter = new QSplitter(Qt::Horizontal, this);
     splitter->setObjectName(u"browseSplit"_s);
     m_tree->setObjectName(u"browseFolders"_s);
-    m_view->setObjectName(u"browseFiles"_s);
+    // The saved column layout is kept under this name. It changed when
+    // Name stopped filling the spare width, so an old layout does not
+    // bring back a Name column that cannot be resized.
+    m_view->setObjectName(u"browseFileList"_s);
     splitter->addWidget(m_tree);
     splitter->addWidget(m_contentStack);
     splitter->setStretchFactor(1, 1);
@@ -469,6 +489,7 @@ void BrowsePage::setFriend(const QString &friendId)
     m_model->removeRows(0, m_model->rowCount());
     m_haveListing = false;
     m_place = {};
+    m_filter->clear();
     updateStatus();
     if (friendId.isEmpty()) {
         ++m_request;
@@ -562,6 +583,8 @@ void BrowsePage::navigate(const Place &place, const QString &select)
 {
     if (m_friendId.isEmpty())
         return;
+    if (place != m_place)
+        m_filter->clear(); // a filter belongs to one folder
     m_place = place;
     updateBreadcrumb();
     selectInTree(place);
