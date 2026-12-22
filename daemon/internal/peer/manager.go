@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +44,8 @@ const (
 	helloTimeout = 10 * time.Second
 	dialTimeout  = 10 * time.Second
 	dialStagger  = 250 * time.Millisecond
+	// maxNameAddrs caps how many addresses of one DNS name are tried.
+	maxNameAddrs = 4
 	backoffMin   = 2 * time.Second
 	backoffMax   = 5 * time.Minute
 	// After a friend recorded our connection as a friend request, retry
@@ -169,6 +172,8 @@ type Options struct {
 	localAddrs func() []netip.Addr
 	// canDial, in tests, refuses direct dials to some addresses.
 	canDial func(netip.AddrPort) bool
+	// lookupIP, in tests, resolves DNS names instead of the system.
+	lookupIP func(ctx context.Context, host string) ([]netip.Addr, error)
 	// protocolVersion, in tests, replaces ProtocolVersion in our Hello.
 	protocolVersion uint32
 	// withoutFeatures, in tests, leaves these out of our Hello, as an
@@ -1722,9 +1727,10 @@ func (m *Manager) setDialing(f *friend, dialing bool, err error) {
 }
 
 type dialResult struct {
-	conn *quic.Conn
-	addr string
-	err  error
+	conn   *quic.Conn
+	target string // the friend's address, as listed
+	ip     string // which of its addresses, if target is a DNS name
+	err    error
 }
 
 // dialFriend tries every known address of a friend at once (staggered) and
@@ -1749,8 +1755,9 @@ func (m *Manager) dialFriend(ctx context.Context, f *friend) error {
 
 // dialAddrs tries the given addresses of a friend at once (staggered),
 // keeps the first connection that completes the handshake and registers
-// it. A connection made to lanTarget is recorded as via "lan", others as
-// via.
+// it. A DNS name counts as all of its addresses, since often only one of
+// them works (IPv4 forwarded on the router, IPv6 blocked). A connection made
+// to lanTarget is recorded as via "lan", others as via.
 func (m *Manager) dialAddrs(ctx context.Context, f *friend, targets []string, via, lanTarget string) error {
 	m.mu.Lock()
 	pub := ed25519.PublicKey(f.rec.PublicKey)
@@ -1761,46 +1768,42 @@ func (m *Manager) dialAddrs(ctx context.Context, f *friend, targets []string, vi
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
-	results := make(chan dialResult, len(targets))
-	for i, addr := range targets {
-		go func() {
-			if i > 0 {
-				t := time.NewTimer(time.Duration(i) * dialStagger)
-				select {
-				case <-t.C:
-				case <-dctx.Done():
-					t.Stop()
-					results <- dialResult{addr: addr, err: dctx.Err()}
-					return
-				}
-			}
-			conn, err := m.dial(dctx, addr, pub)
-			results <- dialResult{conn: conn, addr: addr, err: err}
-		}()
+	results := make(chan dialResult, len(targets)*maxNameAddrs)
+	// An address listed both as an IP and through a name is dialed once, as
+	// the IP: that needs no lookup, and lanTarget is one.
+	claimed := newDialClaims(targets)
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		wg.Go(func() {
+			m.dialTarget(dctx, target, time.Duration(i)*dialStagger, pub, claimed, results)
+		})
 	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
 	var conn *quic.Conn
 	var connAddr string
 	var errs []error
-	got := 0
-	for got < len(targets) && conn == nil {
-		r := <-results
-		got++
-		if r.err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", r.addr, closeReason(r.err)))
-			continue
+	for r := range results {
+		if r.err == nil {
+			conn, connAddr = r.conn, r.target
+			break
 		}
-		conn, connAddr = r.conn, r.addr
+		label := r.target
+		if r.ip != "" {
+			label += " (" + r.ip + ")"
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", label, closeReason(r.err)))
 	}
 	cancel()
-	if remaining := len(targets) - got; remaining > 0 {
-		go func() {
-			for range remaining {
-				if r := <-results; r.conn != nil {
-					r.conn.CloseWithError(codeNormal, "")
-				}
+	go func() {
+		for r := range results {
+			if r.conn != nil {
+				r.conn.CloseWithError(codeNormal, "")
 			}
-		}()
-	}
+		}
+	}()
 	if conn == nil {
 		return summarizeDialErrors(errs)
 	}
@@ -1840,23 +1843,118 @@ func (m *Manager) handshake(ctx context.Context, id identity.PeerID, conn *quic.
 	return err
 }
 
-func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) (*quic.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
+// dialClaims are the addresses one dialAddrs call has taken on already.
+type dialClaims struct {
+	mu   sync.Mutex
+	seen map[netip.AddrPort]bool
+}
+
+// newDialClaims claims the targets that are IP addresses.
+func newDialClaims(targets []string) *dialClaims {
+	c := &dialClaims{seen: map[netip.AddrPort]bool{}}
+	for _, t := range targets {
+		if ap, err := netip.ParseAddrPort(t); err == nil {
+			c.claim(ap)
+		}
+	}
+	return c
+}
+
+// claim reports whether ap was still free.
+func (c *dialClaims) claim(ap netip.AddrPort) bool {
+	ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen[ap] {
+		return false
+	}
+	c.seen[ap] = true
+	return true
+}
+
+// dialTarget dials one of a friend's addresses after delay and sends the
+// outcome to results; for a DNS name, one for each address dialed. Names
+// are resolved during the delay, so a slow DNS server holds up only them.
+func (m *Manager) dialTarget(ctx context.Context, target string, delay time.Duration, pub ed25519.PublicKey, claimed *dialClaims, results chan<- dialResult) {
+	start := time.NewTimer(delay)
+	defer start.Stop()
+	wait := func(t *time.Timer) bool {
+		select {
+		case <-t.C:
+			return true
+		case <-ctx.Done():
+			results <- dialResult{target: target, err: ctx.Err()}
+			return false
+		}
+	}
+	if ap, err := netip.ParseAddrPort(target); err == nil {
+		if wait(start) {
+			conn, err := m.dial(ctx, ap, pub)
+			results <- dialResult{conn: conn, target: target, err: err}
+		}
+		return
+	}
+	aps, err := m.resolveTarget(ctx, target)
+	if err != nil {
+		results <- dialResult{target: target, err: err}
+		return
+	}
+	if !wait(start) {
+		return
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	dialed := false
+	for _, ap := range aps {
+		if !claimed.claim(ap) {
+			continue
+		}
+		if dialed && !wait(time.NewTimer(dialStagger)) {
+			return
+		}
+		dialed = true
+		wg.Go(func() {
+			conn, err := m.dial(ctx, ap, pub)
+			results <- dialResult{conn: conn, target: target, ip: ap.Addr().String(), err: err}
+		})
+	}
+}
+
+// resolveTarget looks up the addresses to dial for a DNS name and port.
+func (m *Manager) resolveTarget(ctx context.Context, target string) ([]netip.AddrPort, error) {
+	host, portStr, err := net.SplitHostPort(target)
 	if err != nil {
 		return nil, err
 	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil {
+		return nil, err
+	}
+	lookup := m.opts.lookupIP
+	if lookup == nil {
+		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}
+	}
+	ips, err := lookup(ctx, host)
 	if err != nil {
 		return nil, err
 	}
 	local := m.listenAddr().Addr()
-	ip, ok := pickDialAddr(ips, local)
-	if !ok {
+	ips = pickDialAddrs(ips, local)
+	if len(ips) == 0 {
 		return nil, fmt.Errorf("%s has no address of the same IP version as our socket (%s)", host, local)
 	}
-	ap, err := netip.ParseAddrPort(net.JoinHostPort(ip.String(), port))
-	if err != nil {
-		return nil, err
+	aps := make([]netip.AddrPort, len(ips))
+	for i, ip := range ips {
+		aps[i] = netip.AddrPortFrom(ip, uint16(port))
+	}
+	return aps, nil
+}
+
+func (m *Manager) dial(ctx context.Context, ap netip.AddrPort, pub ed25519.PublicKey) (*quic.Conn, error) {
+	if local := m.listenAddr().Addr(); !canSendTo(local, ap.Addr()) {
+		return nil, fmt.Errorf("not of the same IP version as our socket (%s)", local)
 	}
 	if m.opts.canDial != nil && !m.opts.canDial(ap) {
 		return nil, errors.New("blocked (test)")
@@ -1868,20 +1966,41 @@ func (m *Manager) dial(ctx context.Context, addr string, pub ed25519.PublicKey) 
 	return tr.Dial(ctx, net.UDPAddrFromAddrPort(ap), m.clientTLS(pub), m.quicConf)
 }
 
-// pickDialAddr picks the first of a host's addresses that a socket bound
-// to local can send to: any if it's bound to :: (dual-stack), else one of
-// the same IP version. A DNS answer listing IPv6 first mustn't fail on an
-// IPv4 socket.
-func pickDialAddr(ips []netip.Addr, local netip.Addr) (netip.Addr, bool) {
+// canSendTo reports whether a socket bound to local can send to ip: always
+// if it's bound to :: (dual-stack), else if they're the same IP version.
+func canSendTo(local, ip netip.Addr) bool {
 	local = local.Unmap()
 	dualStack := !local.IsValid() || (local.IsUnspecified() && local.Is6())
+	return dualStack || ip.Unmap().Is4() == local.Is4()
+}
+
+// pickDialAddrs picks which of a DNS name's addresses to dial from a socket
+// bound to local, and in which order: at most maxNameAddrs of those it can
+// send to, alternating between IPv6 and IPv4 so that neither version uses
+// up the limit. The resolver's first choice stays first.
+func pickDialAddrs(ips []netip.Addr, local netip.Addr) []netip.Addr {
+	var first, second []netip.Addr // of the first address's version, and the other
 	for _, ip := range ips {
 		ip = ip.Unmap()
-		if dualStack || ip.Is4() == local.Is4() {
-			return ip, true
+		if !canSendTo(local, ip) || slices.Contains(first, ip) || slices.Contains(second, ip) {
+			continue
+		}
+		if len(first) == 0 || first[0].Is4() == ip.Is4() {
+			first = append(first, ip)
+		} else {
+			second = append(second, ip)
 		}
 	}
-	return netip.Addr{}, false
+	var out []netip.Addr
+	for i := range max(len(first), len(second)) {
+		if i < len(first) {
+			out = append(out, first[i])
+		}
+		if i < len(second) {
+			out = append(out, second[i])
+		}
+	}
+	return out[:min(len(out), maxNameAddrs)]
 }
 
 // summarizeDialErrors prefers a meaningful answer over timeouts on other
