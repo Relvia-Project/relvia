@@ -82,6 +82,10 @@ struct Friend
     int failedAttempts = 0;
 
     QString displayName() const { return nickname.isEmpty() ? name : nickname; }
+    // The nickname followed by the name they chose, "Bobby (Bob)", so a
+    // nickname can't be mistaken for their own name. For friend lists and
+    // pickers; sentences use displayName().
+    QString fullName() const;
     bool isOnline() const { return state == QLatin1String("online"); }
     bool isConnecting() const { return state == QLatin1String("connecting"); }
     static Friend fromJson(const QJsonObject &o);

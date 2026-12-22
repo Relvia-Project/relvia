@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/Friends.h"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 
 using namespace Qt::StringLiterals;
@@ -51,6 +52,14 @@ Identity Identity::fromJson(const QJsonObject &o)
     i.listenAddress = o.value("listenAddress"_L1).toString();
     i.listenError = o.value("listenError"_L1).toString();
     return i;
+}
+
+QString Friend::fullName() const
+{
+    if (nickname.isEmpty() || name.isEmpty() || nickname == name)
+        return displayName();
+    return QCoreApplication::translate("Friend", "%1 (%2)", "nickname (their own name)")
+        .arg(nickname, name);
 }
 
 Friend Friend::fromJson(const QJsonObject &o)

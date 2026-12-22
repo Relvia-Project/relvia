@@ -68,7 +68,7 @@ ShareDialog::ShareDialog(DaemonClient *client, SharesService *shares, FriendsSer
     }
     (existing && !existing->allFriends ? m_some : m_all)->setChecked(true);
     for (const Friend &f : friends->friends()) {
-        auto *item = new QListWidgetItem(f.displayName(), m_friendList);
+        auto *item = new QListWidgetItem(f.fullName(), m_friendList);
         item->setData(Qt::UserRole, f.id);
         item->setToolTip(f.fingerprint);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);

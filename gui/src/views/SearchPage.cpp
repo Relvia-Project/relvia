@@ -238,7 +238,7 @@ void SearchPage::rebuildFriendFilter()
     // Rebuild only when the list or a name changed, so an open popup stays.
     QStringList want{tr("All friends")};
     for (const Friend *f : list)
-        want << f->displayName();
+        want << f->fullName();
     QStringList have;
     for (int i = 0; i < m_friendFilter->count(); ++i)
         have << m_friendFilter->itemText(i);
@@ -248,7 +248,7 @@ void SearchPage::rebuildFriendFilter()
     m_friendFilter->clear();
     m_friendFilter->addItem(tr("All friends"));
     for (const Friend *f : list)
-        m_friendFilter->addItem(f->displayName(), f->id);
+        m_friendFilter->addItem(f->fullName(), f->id);
     const int row = m_friendFilter->findData(current);
     m_friendFilter->setCurrentIndex(row < 0 ? 0 : row);
     if (!current.isEmpty() && row < 0)

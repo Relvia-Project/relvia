@@ -73,6 +73,13 @@ private Q_SLOTS:
                                                 {u"state"_s, u"offline"_s},
                                                 {u"requestSent"_s, true}});
         QCOMPARE(g.displayName(), u"C"_s);
+        // Lists show their own name after a nickname, but not twice.
+        QCOMPARE(f.fullName(), u"Bob"_s);
+        QCOMPARE(g.fullName(), u"C (Carol)"_s);
+        g.nickname = u"Carol"_s;
+        QCOMPARE(g.fullName(), u"Carol"_s);
+        g.nickname = u"C"_s;
+        QCOMPARE(Friend::fromJson(QJsonObject{{u"nickname"_s, u"D"_s}}).fullName(), u"D"_s);
         QCOMPARE(g.latencyMs, -1.0);
         QVERIFY(g.version.isEmpty()); // an older daemon, or not online
         QCOMPARE(FriendsModel::latencyText(g), QString());
@@ -152,7 +159,7 @@ private Q_SLOTS:
         // Alice adds Bob; Bob sees a request and accepts it.
         QVERIFY(wait([&](auto done) { a.addFriend(bobCode, u"Bobby"_s, nullptr, done); }));
         QVERIFY(QTest::qWaitFor([&] { return aModel.rowCount() == 1; }, 5000));
-        QCOMPARE(aModel.data(aModel.index(0, FriendsModel::NameColumn)).toString(), u"Bobby"_s);
+        QCOMPARE(aModel.data(aModel.index(0, FriendsModel::NameColumn)).toString(), u"Bobby (Bob)"_s);
         QVERIFY(QTest::qWaitFor([&] { return b.requests().size() == 1; }, 10000));
         QCOMPARE(b.requests().first().name, u"Alice"_s);
         QVERIFY(wait([&](auto done) { b.acceptRequest(b.requests().first().id, nullptr, done); }));
@@ -175,7 +182,7 @@ private Q_SLOTS:
         QSignalSpy reset(&bModel, &QAbstractItemModel::modelReset);
         QVERIFY(wait([&](auto done) { b.renameFriend(a.identity().id, u"Ally"_s, nullptr, done); }));
         QVERIFY(QTest::qWaitFor(
-            [&] { return bModel.data(bModel.index(0, 0)).toString() == u"Ally"_s; }, 5000));
+            [&] { return bModel.data(bModel.index(0, 0)).toString() == u"Ally (Alice)"_s; }, 5000));
         QCOMPARE(reset.count(), 0);
 
         // Alice removes Bob: Bob's side drops at once.

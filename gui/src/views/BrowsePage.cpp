@@ -369,7 +369,7 @@ void BrowsePage::rebuildFriends()
             m_friendCombo->insertSeparator(1);
     }
     for (const Friend *f : list)
-        m_friendCombo->addItem(f->displayName(), f->id);
+        m_friendCombo->addItem(f->fullName(), f->id);
     m_friendCombo->setEnabled(m_friendCombo->count() > 0);
     const bool viewerGone = rebuildViewers(list);
 
@@ -410,7 +410,7 @@ void BrowsePage::updateFriendNames()
         const Friend *f = m_friends->findFriend(m_friendCombo->itemData(i).toString());
         if (!f)
             continue;
-        m_friendCombo->setItemText(i, f->displayName());
+        m_friendCombo->setItemText(i, f->fullName());
         m_friendCombo->setItemIcon(
             i, Ui::statusDot(f->isOnline() ? QColor(0x2e, 0x9d, 0x4e)
                                            : palette().color(QPalette::PlaceholderText)));

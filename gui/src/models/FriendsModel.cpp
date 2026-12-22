@@ -145,7 +145,7 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole:
         switch (index.column()) {
         case NameColumn:
-            return f->displayName();
+            return f->fullName();
         case StatusColumn:
             return statusText(*f);
         case SharedColumn:
@@ -197,10 +197,6 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
         break;
     case Qt::ToolTipRole:
         switch (index.column()) {
-        case NameColumn:
-            if (!f->nickname.isEmpty() && f->nickname != f->name)
-                return tr("Calls themselves \"%1\"").arg(f->name);
-            break;
         case StatusColumn:
             if (f->requestSent)
                 return tr("Your friend request reached them. You'll connect once they accept it.");
