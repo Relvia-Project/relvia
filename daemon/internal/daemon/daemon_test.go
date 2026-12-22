@@ -94,3 +94,38 @@ func TestStatusAndShutdown(t *testing.T) {
 		t.Fatal("daemon did not stop after daemon.shutdown")
 	}
 }
+
+// TestRestart: daemon.restart starts a new run in the same process, on the
+// same endpoint and data, and the daemon keeps running (Run doesn't return).
+func TestRestart(t *testing.T) {
+	home := t.TempDir()
+	c, _ := startDaemonIn(t, home, "")
+	before := call[api.Status](t, c, "daemon.status", nil)
+	name := call[api.Identity](t, c, "identity.get", nil)
+
+	if ok := call[bool](t, c, "daemon.restart", nil); !ok {
+		t.Fatal("restart refused")
+	}
+	paths, _ := config.ResolvePaths(home)
+	var after api.Status
+	var c2 *control.Client
+	eventually(t, "daemon back", func() bool {
+		cl, err := control.Dial(ctxT(t), control.DefaultEndpoint(paths))
+		if err != nil {
+			return false
+		}
+		if cl.Call(ctxT(t), "daemon.status", nil, &after) != nil || !after.StartedAt.After(before.StartedAt) {
+			cl.Close()
+			return false
+		}
+		c2 = cl
+		return true
+	})
+	defer c2.Close()
+	if after.PID != before.PID {
+		t.Fatalf("pid %d, was %d", after.PID, before.PID)
+	}
+	if id := call[api.Identity](t, c2, "identity.get", nil); id.ID != name.ID {
+		t.Fatalf("identity %s, was %s", id.ID, name.ID)
+	}
+}

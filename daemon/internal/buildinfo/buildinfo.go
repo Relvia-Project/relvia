@@ -28,4 +28,5 @@ var APIFeatures = []string{
 	"friends.rejectAll", // friends.rejectAll
 	"update",            // update.status, update.setSettings, update.checkNow, update.changed
 	"shares.browse",     // shares.browse
+	"daemon.restart",    // daemon.restart
 }
