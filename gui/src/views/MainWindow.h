@@ -57,6 +57,8 @@ private:
     void rebuildConnectMenu();
     void updateTitle();
     void addRemoteDaemon();
+    // Stops the local daemon, after asking (File ▸ Stop Daemon).
+    void stopDaemon();
     void manageConnections();
     // Opens the path mapping editor for a profile (default: the current
     // one), optionally adding a rule suggested for daemonPath.

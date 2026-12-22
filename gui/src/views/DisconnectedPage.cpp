@@ -99,12 +99,16 @@ void DisconnectedPage::refresh()
                                         ? m_profiles->tokenStatus(profile.id)
                                         : TokenStatus::Found;
     const QString keychain = m_profiles->secretStoreName();
+    const bool canLaunch = !m_client->daemonExecutable().isEmpty();
     m_retry->setVisible(!busy);
-    m_retry->setText(problem == DaemonClient::Problem::NoToken
-                             || problem == DaemonClient::Problem::ServiceDenied
-                             || problem == DaemonClient::Problem::ServiceSignIn
-                         ? tr("&Try Again")
-                         : tr("&Retry Now"));
+    if (problem == DaemonClient::Problem::Stopped)
+        m_retry->setText(canLaunch ? tr("&Start Daemon") : tr("&Retry Now"));
+    else if (problem == DaemonClient::Problem::NoToken
+             || problem == DaemonClient::Problem::ServiceDenied
+             || problem == DaemonClient::Problem::ServiceSignIn)
+        m_retry->setText(tr("&Try Again"));
+    else
+        m_retry->setText(tr("&Retry Now"));
     m_pairAgain->setVisible(!busy && !profile.isLocal()
                             && (problem == DaemonClient::Problem::NotAuthorized
                                 || problem == DaemonClient::Problem::IdentityChanged
@@ -172,6 +176,13 @@ void DisconnectedPage::refresh()
                                  ? tr("The Relvia daemon doesn't match this version of Relvia")
                                  : tr("%1 doesn't match this version of Relvia").arg(profile.name));
             break; // lastError says which side to update
+        case DaemonClient::Problem::Stopped:
+            m_title->setText(tr("The Relvia daemon is stopped"));
+            detail = canLaunch ? tr("Friends can't download from you until it runs again. Click "
+                                    "Start Daemon to start it.")
+                               : tr("Friends can't download from you until it runs again. Start "
+                                    "it the way it was started before, then click Retry Now.");
+            break;
         case DaemonClient::Problem::None:
             m_title->setText(profile.isLocal() ? tr("Not connected to the Relvia daemon")
                                                : tr("Not connected to %1").arg(profile.name));

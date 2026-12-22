@@ -184,7 +184,8 @@ the tray icon and choose **Quit Relvia**, or use **File ▸ Quit**. If the app s
 daemon, quitting stops it too, and friends can't download from you until you open Relvia
 again. So does connecting to a daemon on another computer from **File ▸ Connect To**. A daemon
 started some other way keeps running: a Windows service, a systemd unit, or a daemon on another
-computer.
+computer. **File ▸ Stop Daemon** stops the daemon on this computer without quitting the app,
+whoever started it (except the Windows service), until you click **Start Daemon**.
 
 **Settings ▸ General** changes both: closing the window can quit the app, and quitting can
 leave the daemon running in the background. It can also start Relvia when you sign in.

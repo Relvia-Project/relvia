@@ -7,6 +7,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QUuid>
 
 #ifdef Q_OS_WIN
@@ -313,6 +314,81 @@ private Q_SLOTS:
                      true);
         QTest::qWait(500);
         QCOMPARE(d.callCount("daemon.shutdown"), 0);
+    }
+
+    // Stopping the local daemon keeps it stopped: no retries and no
+    // launch, which would undo the stop, until reconnectNow().
+    void stopDaemonStaysStopped()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.shutdown", [&d](const QJsonValue &, bool &) {
+            QTimer::singleShot(50, &d, [&d] {
+                d.close();
+                d.dropClients();
+            });
+            return true;
+        });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        // Doesn't exist: an attempt to launch it fails, which shows.
+        c.setDaemonExecutable(QStringLiteral("relviad-test-missing.exe"));
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(c.canStopDaemon());
+
+        c.stopDaemon([](const QString &message) { QFAIL(qPrintable(message)); });
+        QTRY_COMPARE(c.problem(), DaemonClient::Problem::Stopped);
+        QCOMPARE(c.state(), DaemonClient::State::Disconnected);
+        QCOMPARE(c.secondsUntilRetry(), 0);
+        QTest::qWait(1500); // past the first automatic retry
+        QCOMPARE(c.problem(), DaemonClient::Problem::Stopped);
+        QCOMPARE(c.state(), DaemonClient::State::Disconnected);
+
+        QVERIFY(d.listen()); // started again
+        c.reconnectNow();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QCOMPARE(c.problem(), DaemonClient::Problem::None);
+    }
+
+    // The Windows service isn't ours to stop, and a refusal is reported
+    // without leaving the client waiting for a stop.
+    void stopDaemonRefused()
+    {
+        bool service = true;
+        FakeDaemon d;
+        d.on("daemon.status", [&](const QJsonValue &, bool &) {
+            QJsonObject st = statusJson();
+            st.insert("service", service);
+            return st;
+        });
+        d.on("daemon.shutdown", [](const QJsonValue &, bool &) {
+            return QJsonObject{{"__error", QJsonObject{{"code", -32600}, {"message", "no"}}}};
+        });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        c.setDaemonExecutable({});
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(!c.canStopDaemon());
+        c.stopDaemon();
+        QTest::qWait(200);
+        QCOMPARE(d.callCount("daemon.shutdown"), 0);
+
+        service = false;
+        c.reconnectNow();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(c.canStopDaemon());
+        QString refused;
+        c.stopDaemon([&](const QString &message) { refused = message; });
+        QTRY_COMPARE(refused, QStringLiteral("no"));
+        // A daemon that goes away later is an ordinary lost connection.
+        d.dropClients();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
+        QCOMPARE(c.problem(), DaemonClient::Problem::None);
+        QVERIFY(c.secondsUntilRetry() > 0);
     }
 
     // Switching to another daemon stops the one we launched, as quitting

@@ -55,6 +55,7 @@ void DaemonClient::setProfile(const ConnectionProfile &profile, bool stopStarted
     m_profile = profile;
     m_launched = false;
     m_launchedPid = 0;
+    m_stopping = false;
     m_problem = Problem::None;
     m_lastError.clear();
 }
@@ -105,8 +106,30 @@ void DaemonClient::reconnectNow()
     m_retryTimer.stop();
     m_retryDelayMs = InitialRetryMs;
     m_launched = false;
+    m_stopping = false;
     m_problem = Problem::None;
     attemptConnect();
+}
+
+bool DaemonClient::canStopDaemon() const
+{
+    return m_state == State::Connected && m_profile.isLocal() && !m_viaService && !m_status.service;
+}
+
+void DaemonClient::stopDaemon(std::function<void(const QString &message)> onError)
+{
+    if (!canStopDaemon())
+        return;
+    m_stopping = true;
+    m_rpc->call(
+        u"daemon.shutdown"_s, QJsonValue(), this, [](const QJsonValue &) {},
+        [this, onError](const RpcError &e) {
+            if (e.code == RpcError::ConnectionLost)
+                return; // it stopped before the reply reached us
+            m_stopping = false;
+            if (onError)
+                onError(e.message);
+        });
 }
 
 void DaemonClient::disconnectFromDaemon()
@@ -207,6 +230,11 @@ void DaemonClient::onDisconnected()
         return;
     m_status = {};
     Q_EMIT statusChanged();
+    if (std::exchange(m_stopping, false)) {
+        m_launched = true; // so it isn't started again at once
+        fail(tr("You stopped the daemon."), Problem::Stopped);
+        return;
+    }
     // The daemon went away (crash, shutdown, upgrade, revoked us). Allow
     // launching a local daemon again, but not if the last launch was
     // moments ago, to avoid a restart loop with a daemon that dies on start.

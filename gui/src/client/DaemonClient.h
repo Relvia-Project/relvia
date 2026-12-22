@@ -44,6 +44,8 @@ public:
                        // must sign in again
         ServiceSignIn, // we were added to the service's group since we
                        // signed in: sign in again
+        Stopped, // the user stopped the local daemon (stopDaemon()): it
+                 // isn't launched again until reconnectNow()
     };
     Q_ENUM(Problem)
 
@@ -85,6 +87,14 @@ public:
     // the same process; false for a daemon started any other way (the
     // service, a systemd unit, by hand, or by another GUI).
     bool startedDaemon() const;
+
+    // Whether stopDaemon() applies: connected to a daemon on this computer
+    // that isn't the Windows service (which Windows starts and stops).
+    bool canStopDaemon() const;
+    // Asks the local daemon to stop, whoever started it. The connection
+    // then ends with Problem::Stopped: no retries, and no daemon launched,
+    // until reconnectNow(). onError gets the daemon's refusal, if any.
+    void stopDaemon(std::function<void(const QString &message)> onError = {});
 
     void start();
     // Retry immediately (e.g. the user clicked "Retry"); also re-allows
@@ -150,6 +160,7 @@ private:
     bool m_launched = false;
     QElapsedTimer m_launchClock;
     qint64 m_launchedPid = 0; // the daemon we last launched, or 0
+    bool m_stopping = false; // stopDaemon() asked it to stop
 
     QString m_serviceEndpoint;
     bool m_serviceEndpointSet = false;

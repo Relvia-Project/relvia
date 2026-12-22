@@ -233,10 +233,14 @@ void MainWindow::createMenus()
     QAction *reconnect = file->addAction(tr("&Reconnect to Daemon"), m_client,
                                          &DaemonClient::reconnectNow);
     reconnect->setIcon(themeIcon(QIcon::ThemeIcon::ViewRefresh));
+    QAction *stop = file->addAction(tr("S&top Daemon"), this, &MainWindow::stopDaemon);
+    stop->setIcon(themeIcon(QIcon::ThemeIcon::ProcessStop));
     QAction *mappings = file->addAction(tr("Path &Mappings…"), this, [this] { editPathMappings(); });
     mappings->setToolTip(tr("Where this daemon's folders are mounted on this computer"));
-    connect(file, &QMenu::aboutToShow, this,
-            [this, mappings] { mappings->setEnabled(!m_client->profile().isLocal()); });
+    connect(file, &QMenu::aboutToShow, this, [this, stop, mappings] {
+        stop->setEnabled(m_client->canStopDaemon());
+        mappings->setEnabled(!m_client->profile().isLocal());
+    });
     file->addSeparator();
     m_settingsAction = file->addAction(tr("&Settings…"), QKeySequence::Preferences, this,
                                        &MainWindow::showSettings);
@@ -741,6 +745,26 @@ void MainWindow::quit()
         u"daemon.shutdown"_s, QJsonValue(), this, [](const QJsonValue &) { QApplication::quit(); },
         [](const RpcError &) { QApplication::quit(); });
     QTimer::singleShot(3000, qApp, &QApplication::quit);
+}
+
+void MainWindow::stopDaemon()
+{
+    if (!m_client->canStopDaemon())
+        return;
+    QMessageBox box(QMessageBox::Question, tr("Stop the Daemon?"),
+                    tr("Stop the Relvia daemon on this computer?"), QMessageBox::NoButton, this);
+    box.setInformativeText(tr("Friends can't download from you, and your downloads stop, until it "
+                              "runs again."));
+    QPushButton *stop = box.addButton(tr("&Stop"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(stop);
+    box.exec();
+    if (box.clickedButton() != stop)
+        return;
+    m_client->stopDaemon([this](const QString &message) {
+        QMessageBox::warning(this, tr("Stop the Daemon"),
+                             tr("The daemon didn't stop: %1").arg(Ui::sentence(message)));
+    });
 }
 
 void MainWindow::restoreSettings()
