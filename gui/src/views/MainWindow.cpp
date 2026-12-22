@@ -32,6 +32,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -299,6 +300,16 @@ void MainWindow::createMenus()
     m_connectedActions << find;
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(tr("&User Guide"), this, [this] {
+        openWebPage(u"https://github.com/Relvia-Project/relvia#readme"_s);
+    });
+    m_connectedActions << help->addAction(tr("View &Log…"), this, [this] {
+        AdvancedSettingsPage::showLog(m_client, this);
+    });
+    help->addAction(tr("&Report a Problem…"), this, [this] {
+        openWebPage(u"https://github.com/Relvia-Project/relvia/issues"_s);
+    });
+    help->addSeparator();
     QAction *about = help->addAction(tr("&About Relvia"), this, &MainWindow::showAbout);
     about->setIcon(Ui::themeIcon(QIcon::ThemeIcon::HelpAbout));
     about->setMenuRole(QAction::AboutRole);
@@ -648,6 +659,12 @@ void MainWindow::showSettings()
 {
     SettingsDialog dlg(m_client, m_friends, m_transfers, m_updates, this);
     dlg.exec();
+}
+
+void MainWindow::openWebPage(const QString &url)
+{
+    if (!QDesktopServices::openUrl(QUrl(url)))
+        QMessageBox::warning(this, tr("Open Web Page"), tr("Couldn't open a web browser. The page is %1").arg(url));
 }
 
 void MainWindow::showAbout()

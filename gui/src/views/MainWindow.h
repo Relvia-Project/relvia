@@ -73,6 +73,7 @@ private:
     // that was replaced, if the daemon still has it.
     void offerRevokeOldPairing();
     void showSettings();
+    void openWebPage(const QString &url);
     void showFriendsPage();
     void showPage(QWidget *page);
     void updateFriendsSummary();

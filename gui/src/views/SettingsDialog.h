@@ -205,6 +205,9 @@ class AdvancedSettingsPage : public QWidget
 public:
     explicit AdvancedSettingsPage(DaemonClient *client, QWidget *parent = nullptr);
 
+    // Opens the log viewer (also Help ▸ View Log).
+    static void showLog(DaemonClient *client, QWidget *parent);
+
 private:
     void refresh();
     void showLevel(const QString &level);

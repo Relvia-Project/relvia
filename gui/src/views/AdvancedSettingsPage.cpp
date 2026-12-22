@@ -224,10 +224,7 @@ AdvancedSettingsPage::AdvancedSettingsPage(DaemonClient *client, QWidget *parent
     form->addRow(QString(), levelNote);
 
     connect(m_level, &QComboBox::activated, this, &AdvancedSettingsPage::setLevel);
-    connect(viewLog, &QPushButton::clicked, this, [this] {
-        auto *dlg = new LogViewerDialog(m_client, window());
-        dlg->show();
-    });
+    connect(viewLog, &QPushButton::clicked, this, [this] { showLog(m_client, window()); });
 
     auto *aboutBox = new QGroupBox(tr("Versions"), this);
     auto *aboutLayout = new QVBoxLayout(aboutBox);
@@ -251,6 +248,12 @@ AdvancedSettingsPage::AdvancedSettingsPage(DaemonClient *client, QWidget *parent
     connect(m_client, &DaemonClient::stateChanged, this, &AdvancedSettingsPage::refresh);
     connect(m_client, &DaemonClient::statusChanged, this, &AdvancedSettingsPage::refresh);
     refresh();
+}
+
+void AdvancedSettingsPage::showLog(DaemonClient *client, QWidget *parent)
+{
+    auto *dlg = new LogViewerDialog(client, parent);
+    dlg->show();
 }
 
 void AdvancedSettingsPage::refresh()

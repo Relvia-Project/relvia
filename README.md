@@ -249,7 +249,7 @@ For Docker, pull the new image and recreate the container.
 
 ## When something goes wrong
 
-- **Settings ▸ Advanced ▸ View Log** shows what the daemon is doing. **Settings ▸ Advanced** can
+- **Help ▸ View Log** shows what the daemon is doing. **Settings ▸ Advanced** can
   also make the log more detailed for a while.
 - From a terminal, `relvia log -f` follows the log and `relvia status` shows the daemon's state.
 - If the daemon crashes, it writes `crash.log` in its log folder. Attach it when you report the
