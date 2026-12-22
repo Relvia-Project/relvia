@@ -33,6 +33,10 @@ func TestClassify(t *testing.T) {
 	publicLocal := map[netip.Addr]bool{ip("203.0.113.7"): true}
 	mapped := portmap.Status{State: portmap.StateMapped, Protocol: portmap.UPnP,
 		External: ap("203.0.113.9:47530"), RouterExternalIP: ip("203.0.113.9")}
+	// Behind a router, with a public IPv6 address as most connections have.
+	dual := map[netip.Addr]bool{ip("192.168.1.20"): true, ip("2001:db8::20"): true}
+	const own6 = "[2001:db8::20]:47530"
+	cgnatRouter := portmap.Status{State: portmap.StateFailed, RouterExternalIP: ip("100.70.1.2")}
 	tests := []struct {
 		name      string
 		in        classInput
@@ -80,6 +84,31 @@ func TestClassify(t *testing.T) {
 		{name: "double NAT", in: classInput{local: local, obs: obs("198.51.100.4:6000"),
 			mapping: portmap.Status{State: portmap.StateMapped, RouterExternalIP: ip("192.168.0.2"),
 				External: ap("192.168.0.2:47530")}}, class: ClassCGNAT},
+		// Being seen at our own IPv6 address isn't being reachable.
+		{name: "IPv6 friend, IPv4 behind CGNAT", in: classInput{local: dual, obs: obs(own6), mapping: cgnatRouter},
+			class: ClassCGNAT, port: PortUnknown, external: []string{own6}},
+		{name: "IPv6 friend, IPv4 behind NAT", in: classInput{local: dual, obs: obs(own6, "198.51.100.4:6000")},
+			class: ClassNAT, port: PortUnknown, external: []string{own6, "198.51.100.4:6000"}},
+		{name: "IPv6 friend, IPv4 unknown", in: classInput{local: dual, obs: obs(own6)},
+			class: ClassUnknown, port: PortUnknown, external: []string{own6}},
+		// The router's address is IPv4, so it never matches an IPv6 one.
+		{name: "IPv6 friend, public router address", in: classInput{local: dual, obs: obs(own6),
+			mapping: portmap.Status{State: portmap.StateFailed, RouterExternalIP: ip("203.0.113.9")}},
+			class: ClassUnknown, port: PortUnknown},
+		{name: "IPv6 friend, IPv4 mapped", in: classInput{local: dual, obs: obs(own6), mapping: mapped},
+			class: ClassMapped, port: PortMapped, external: []string{"203.0.113.9:47530", own6}},
+		{name: "symmetric IPv4 keeps the IPv6 address", in: classInput{local: dual,
+			obs: obs(own6, "198.51.100.4:6000", "198.51.100.4:6001")},
+			class: ClassSymmetric, port: PortUnknown, external: []string{own6}, symmetric: true},
+		{name: "IPv6 tested open", in: classInput{local: dual, obs: obs(own6), mapping: cgnatRouter,
+			dialBack6: DialBack{State: PortOpen, Address: own6}}, class: ClassPublic, port: PortOpen},
+		{name: "IPv6 tested closed", in: classInput{local: dual, obs: obs(own6, "198.51.100.4:6000"),
+			dialBack6: DialBack{State: PortClosed, Address: own6}}, class: ClassNAT, port: PortUnknown},
+		{name: "IPv6 open at an address we no longer have", in: classInput{local: dual,
+			obs:       obs(own6, "198.51.100.4:6000"),
+			dialBack6: DialBack{State: PortOpen, Address: "[2001:db8::99]:47530"}}, class: ClassNAT, port: PortUnknown},
+		{name: "IPv4 open wins over IPv6", in: classInput{local: dual, obs: obs(own6), mapping: mapped,
+			dialBack6: DialBack{State: PortOpen, Address: own6}}, class: ClassMapped, port: PortMapped},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,6 +211,40 @@ func TestDialBackAndReachability(t *testing.T) {
 	})
 	if f, _ := b.db.Friend(context.Background(), a.id.ID); f.ReachClass == 0 {
 		t.Fatal("friend's class not saved")
+	}
+}
+
+// TestDialBackHelper: the port is tested per IP version, and only by a
+// friend who sees us at the address to test, since others can't dial it.
+func TestDialBackHelper(t *testing.T) {
+	const own4, own6 = "127.0.0.1:47530", "[2001:db8::20]:47530"
+	if got, ok := dialBackTarget([]string{own6, own4}, true); !ok || got != ap(own4) {
+		t.Errorf("IPv4 target %v %v", got, ok)
+	}
+	if got, ok := dialBackTarget([]string{own4, own6}, false); !ok || got != ap(own6) {
+		t.Errorf("IPv6 target %v %v", got, ok)
+	}
+	if got, ok := dialBackTarget([]string{own6}, true); ok {
+		t.Errorf("IPv4 target %v from an IPv6 address", got)
+	}
+
+	a := newNodeWith(t, "Alice", false, loopbackPublic)
+	b := newNodeWith(t, "Bob", false, loopbackPublic)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "port test", 15*time.Second, func() bool {
+		return a.m.Reachability().DialBack.State == PortOpen
+	})
+	// Bob, connected over IPv4, isn't asked about an IPv6 address.
+	a.m.mu.Lock()
+	a.m.reach.External = []string{own6}
+	before := a.m.dialBack6
+	a.m.mu.Unlock()
+	a.m.maybeDialBackOver(&a.m.dialBack6, false, true)
+	a.m.mu.Lock()
+	defer a.m.mu.Unlock()
+	if a.m.dialBack6 != before {
+		t.Errorf("tested over IPv6: %+v", a.m.dialBack6)
 	}
 }
 

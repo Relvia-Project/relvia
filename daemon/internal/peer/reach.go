@@ -89,10 +89,16 @@ type DialBack struct {
 	Running bool
 }
 
-// Reachability is our diagnosis.
+// Reachability is our diagnosis. Class and Port are about IPv4, unless IPv6
+// is set.
 type Reachability struct {
 	Class Class
 	Port  PortState
+	// IPv6: only IPv6 is known to let friends in, so Class (public) and Port
+	// (open) are about that.
+	IPv6 bool
+	// IPv6Port is what the port test over IPv6 found.
+	IPv6Port PortState
 	// Symmetric: friends outside saw different external ports for our one
 	// socket. CGNAT: the router's external address isn't public, or isn't
 	// the one friends see.
@@ -146,25 +152,32 @@ type classInput struct {
 	local      map[netip.Addr]bool // our interface addresses
 	obs        []Observation       // from current sessions
 	mapping    portmap.Status
-	dialBack   DialBack
+	dialBack   DialBack // the test over IPv4
+	dialBack6  DialBack // the test over IPv6
 	listenPort uint16
 }
 
 // classify diagnoses reachability from what friends and the router told us.
+//
+// IPv4 and IPv6 are looked at separately. Nearly every IPv6 address is a
+// public one, seen from outside just as it is here, but most home routers
+// still block incoming connections to it. Being seen at our own IPv6 address
+// therefore says nothing about being reachable: only a port test does.
 func classify(in classInput) Reachability {
 	r := Reachability{Class: ClassUnknown, Port: PortUnknown, Mapping: in.mapping,
-		DialBack: in.dialBack, Observations: in.obs, ListenPort: in.listenPort}
+		DialBack: in.dialBack, IPv6Port: PortUnknown, Observations: in.obs, ListenPort: in.listenPort}
 
-	// Public observations, by IP family: what friends outside see.
-	var outside []netip.AddrPort
-	direct := false
+	// Public observations: what friends outside see.
+	var outside, outside4 []netip.AddrPort
+	direct := false // over IPv4
 	for _, o := range in.obs {
 		if !o.Outside {
 			continue
 		}
 		outside = append(outside, o.Addr)
-		if in.local[o.Addr.Addr()] {
-			direct = true
+		if isIPv4(o.Addr.Addr()) {
+			outside4 = append(outside4, o.Addr)
+			direct = direct || in.local[o.Addr.Addr()]
 		}
 	}
 	// Different ports for one IP mean a new mapping per destination. Only
@@ -178,7 +191,7 @@ func classify(in classInput) Reachability {
 	}
 	ports := map[key]map[uint16]bool{}
 	for _, o := range in.obs {
-		if !o.Outside {
+		if !o.Outside || !isIPv4(o.Addr.Addr()) {
 			continue
 		}
 		k := key{o.Server != "", o.Addr.Addr()}
@@ -202,7 +215,7 @@ func classify(in classInput) Reachability {
 			r.CGNAT = true
 		case !isPublicAddr(routerIP):
 			r.CGNAT, r.DoubleNAT = true, true
-		case len(outside) > 0 && !slices.ContainsFunc(outside, func(a netip.AddrPort) bool { return a.Addr() == routerIP }):
+		case isIPv4(routerIP) && len(outside4) > 0 && !slices.ContainsFunc(outside4, func(a netip.AddrPort) bool { return a.Addr() == routerIP }):
 			r.CGNAT = true
 		}
 	}
@@ -212,11 +225,12 @@ func classify(in classInput) Reachability {
 	if mapped && isPublicAddr(in.mapping.External.Addr()) {
 		r.External = append(r.External, in.mapping.External.String())
 	}
-	if !r.Symmetric {
-		for _, a := range outside {
-			if s := a.String(); !slices.Contains(r.External, s) {
-				r.External = append(r.External, s)
-			}
+	for _, a := range outside {
+		if r.Symmetric && isIPv4(a.Addr()) {
+			continue
+		}
+		if s := a.String(); !slices.Contains(r.External, s) {
+			r.External = append(r.External, s)
 		}
 	}
 
@@ -244,11 +258,22 @@ func classify(in classInput) Reachability {
 		r.Class = ClassPublic
 	case r.Symmetric:
 		r.Class = ClassSymmetric
-	case len(outside) > 0:
+	case len(outside4) > 0:
 		r.Class = ClassNAT
+	}
+
+	// A test of an IPv6 address we no longer have says nothing.
+	if a, err := netip.ParseAddrPort(in.dialBack6.Address); err == nil && (in.local[a.Addr()] ||
+		slices.ContainsFunc(outside, func(o netip.AddrPort) bool { return o.Addr() == a.Addr() })) {
+		r.IPv6Port = in.dialBack6.State
+	}
+	if r.IPv6Port == PortOpen && r.Port != PortOpen && r.Port != PortMapped {
+		r.IPv6, r.Class, r.Port, r.DialBack = true, ClassPublic, PortOpen, in.dialBack6
 	}
 	return r
 }
+
+func isIPv4(a netip.Addr) bool { return a.Unmap().Is4() }
 
 func mappingName(p portmap.Protocol) string {
 	switch p {
@@ -273,24 +298,34 @@ func (r *Reachability) explain(lanAddr string) {
 	if !r.PortMapping {
 		enableMapping = "turn on automatic port mapping (UPnP / NAT-PMP) in Relvia and on your router"
 	}
-	outsideCount := 0
+	outsideCount, seen6 := 0, false // over IPv4; at all over IPv6
 	for _, o := range r.Observations {
-		if o.Outside {
+		if o.Outside && isIPv4(o.Addr.Addr()) {
 			outsideCount++
+		} else if o.Outside {
+			seen6 = true
 		}
 	}
 	r.Suggestions = nil
 	seen := r.seenBy()
 	switch r.Class {
 	case ClassPublic:
-		switch r.Port {
-		case PortClosed:
+		switch {
+		case r.IPv6:
+			r.Summary = "Reachable over IPv6: friends who have it can connect to you directly."
+			r.Explanation = "A friend's test connection over IPv6 got through. Friends without IPv6 " +
+				"can't use that, and your port isn't known to be open over IPv4."
+			if !r.CGNAT {
+				r.Suggestions = append(r.Suggestions,
+					"To be reachable by friends without IPv6 too, "+enableMapping+", or "+forward+".")
+			}
+		case r.Port == PortClosed:
 			r.Summary = "Your address is public, but incoming connections are blocked."
 			r.Explanation = "Friends see you at your own address, so there's no router in the way, but a " +
 				"friend's test connection didn't get through. A firewall is probably dropping it."
 			r.Suggestions = append(r.Suggestions,
 				fmt.Sprintf("Allow incoming UDP port %d in your firewall (Windows Defender Firewall, ufw, firewalld, …).", port))
-		case PortOpen:
+		case r.Port == PortOpen:
 			r.Summary = "Reachable: friends can connect to you directly."
 			r.Explanation = "A friend's test connection got through, so your port is open (forwarded on " +
 				"your router, or there's no router in the way)."
@@ -349,14 +384,35 @@ func (r *Reachability) explain(lanAddr string) {
 			}
 			r.Explanation += seen
 			r.Suggestions = append(r.Suggestions,
-				"Ask your provider for a public IPv4 address; some offer it free on request.",
-				"If your provider offers IPv6, turn it on: IPv6 addresses aren't shared.")
+				"Ask your provider for a public IPv4 address; some offer it free on request.")
+			switch {
+			case !seen6:
+				r.Suggestions = append(r.Suggestions,
+					"If your provider offers IPv6, turn it on: IPv6 addresses aren't shared.")
+			case r.IPv6Port == PortClosed:
+				r.Suggestions = append(r.Suggestions,
+					fmt.Sprintf("You have IPv6, but a friend's test connection over it was blocked. Allow incoming "+
+						"UDP port %d for this computer in your router's IPv6 firewall, and in this computer's own.", port))
+			}
 		}
 	default:
 		r.Summary = "Not known yet."
 		r.Explanation = "Reachability is worked out with the help of friends outside your network. " +
 			"None is connected yet."
 		switch {
+		case seen6:
+			r.Summary = "Not known yet: you've only been seen over IPv6."
+			r.Explanation = "Whether friends can reach you over IPv4 isn't known yet. You have a public IPv6 " +
+				"address, but most routers block incoming connections to those. "
+			if r.IPv6Port == PortClosed {
+				r.Explanation += "A friend's test connection over IPv6 didn't get through."
+				r.Suggestions = append(r.Suggestions,
+					fmt.Sprintf("Allow incoming UDP port %d for this computer in your router's IPv6 firewall, "+
+						"and in this computer's own.", port))
+			} else {
+				r.Explanation += "It will be tested once a friend who has IPv6 is online."
+			}
+			r.Explanation += seen
 		case r.STUN.Running && len(r.STUN.Results) == 0:
 			r.Explanation = "Asking public STUN servers for your internet address…"
 		case r.STUN.State == STUNOK || r.STUN.State == STUNFailed || r.STUN.State == STUNUnavailable:

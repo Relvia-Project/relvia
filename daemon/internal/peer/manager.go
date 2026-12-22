@@ -303,7 +303,8 @@ type Manager struct {
 	mapper        *portmap.Mapper
 	mapping       portmap.Status
 	lan           *lanDiscovery
-	dialBack      DialBack
+	dialBack      DialBack // over IPv4
+	dialBack6     DialBack // over IPv6
 	probes        map[uint64]*probeWait
 	reach         Reachability
 	advertised    []string
@@ -533,7 +534,7 @@ func (m *Manager) Rebind(listen string) error {
 			sessions = append(sessions, f.sess)
 		}
 	}
-	m.dialBack = DialBack{State: PortUnknown}
+	m.dialBack, m.dialBack6 = DialBack{State: PortUnknown}, DialBack{State: PortUnknown}
 	m.mu.Unlock()
 	for _, s := range sessions {
 		s.close(codeNormal, "moving to a new port")

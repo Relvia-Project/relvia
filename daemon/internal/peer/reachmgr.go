@@ -119,6 +119,10 @@ func (m *Manager) Reachability() Reachability {
 	r.External = slices.Clone(r.External)
 	r.Suggestions = slices.Clone(r.Suggestions)
 	r.DialBack = m.dialBack
+	if r.IPv6 {
+		r.DialBack = m.dialBack6
+	}
+	r.DialBack.Running = m.dialBack.Running || m.dialBack6.Running
 	r.Mapping = m.mapping
 	r.STUN = m.stunStatusLocked()
 	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
@@ -211,7 +215,7 @@ func (m *Manager) updateReach() {
 		m.mu.Unlock()
 		return
 	}
-	in := classInput{local: localSet, mapping: m.mapping, dialBack: m.dialBack}
+	in := classInput{local: localSet, mapping: m.mapping, dialBack: m.dialBack, dialBack6: m.dialBack6}
 	if m.udp != nil {
 		in.listenPort = listenAddrPort(m.udp).Port()
 	}
@@ -340,27 +344,47 @@ func (m *Manager) reachReceived(s *session, msg *pb.Reachability) {
 
 // --- Dial-back ---------------------------------------------------------------
 
-// maybeDialBack asks a friend outside our network to test our port, when
-// a test is due (or forced) and one can help.
+// maybeDialBack asks friends outside our network to test our port, over
+// IPv4 and IPv6 separately, when a test is due (or forced) and one can help.
 func (m *Manager) maybeDialBack(force bool) {
+	m.maybeDialBackOver(&m.dialBack, true, force)
+	m.maybeDialBackOver(&m.dialBack6, false, force)
+}
+
+// dialBackTarget is the best external address of an IP version.
+func dialBackTarget(external []string, v4 bool) (netip.AddrPort, bool) {
+	for _, s := range external {
+		if ap, err := netip.ParseAddrPort(s); err == nil && isIPv4(ap.Addr()) == v4 {
+			return ap, true
+		}
+	}
+	return netip.AddrPort{}, false
+}
+
+// maybeDialBackOver is maybeDialBack for one IP version, whose latest
+// result is *result (guarded by m.mu).
+func (m *Manager) maybeDialBackOver(result *DialBack, v4, force bool) {
 	m.mu.Lock()
-	if m.dialBack.Running || m.ctx == nil || m.ctx.Err() != nil || len(m.reach.External) == 0 {
+	targetAP, ok := dialBackTarget(m.reach.External, v4)
+	if !ok || result.Running || m.ctx == nil || m.ctx.Err() != nil {
 		m.mu.Unlock()
 		return
 	}
-	target := m.reach.External[0]
-	db := m.dialBack
+	target := targetAP.String()
+	db := *result
 	due := force || target != db.Address || time.Since(db.At) > dialBackEvery ||
 		(db.State == PortUnknown && time.Since(db.At) > dialBackRetry)
 	if !due {
 		m.mu.Unlock()
 		return
 	}
-	// A helper must see us from outside, or it would test the LAN path.
-	// Prefer a different friend from last time.
+	// A helper must see us from outside, or it would test the LAN path, and
+	// at the target's IP: it dials no other (see dialBackTargets), so a
+	// friend connected over IPv6 can't test our IPv4 address. Prefer a
+	// different friend from last time.
 	var helpers []*session
 	for _, f := range m.friends {
-		if s := f.sess; s != nil && s.has(FeatureReach) && s.observed.IsValid() && m.isPublic(s.observed.Addr()) {
+		if s := f.sess; s != nil && s.has(FeatureReach) && s.observed.Addr() == targetAP.Addr() && m.isPublic(s.observed.Addr()) {
 			helpers = append(helpers, s)
 		}
 	}
@@ -373,17 +397,17 @@ func (m *Manager) maybeDialBack(force bool) {
 	})
 	helper := helpers[0]
 	mapped := m.mapping.State == portmap.StateMapped && target == m.mapping.External.String()
-	m.dialBack.Running = true
+	result.Running = true
 	m.mu.Unlock()
 	m.emit(Event{Kind: ReachabilityChanged})
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		m.runDialBack(helper, target, mapped)
+		m.runDialBack(result, helper, target, mapped)
 	}()
 }
 
-func (m *Manager) runDialBack(helper *session, target string, mapped bool) {
+func (m *Manager) runDialBack(result *DialBack, helper *session, target string, mapped bool) {
 	nonce := randUint64()
 	ch := make(chan dialBackOutcome, 4)
 	m.mu.Lock()
@@ -428,7 +452,7 @@ func (m *Manager) runDialBack(helper *session, target string, mapped bool) {
 	res.At = time.Now()
 	m.log.Info("port test", "address", target, "by", helper.peer.Fingerprint(), "result", res.State, "err", res.Error)
 	m.mu.Lock()
-	m.dialBack = res
+	*result = res
 	m.mu.Unlock()
 	m.reachChanged()
 }

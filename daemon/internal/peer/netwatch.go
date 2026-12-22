@@ -64,7 +64,7 @@ func (m *Manager) NetworkChanged(reason string) {
 		}
 	}
 	// The last port test and STUN answers were for the old network.
-	m.dialBack = DialBack{State: PortUnknown}
+	m.dialBack, m.dialBack6 = DialBack{State: PortUnknown}, DialBack{State: PortUnknown}
 	if m.stunCtx != nil {
 		m.stun.Results = nil
 		m.pokeSTUNLocked()

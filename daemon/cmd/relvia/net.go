@@ -18,7 +18,7 @@ import (
 // classNames are the reachability classes as shown to people.
 var classNames = map[string]string{
 	"unknown":   "unknown",
-	"public":    "public (reachable)",
+	"public":    "public address",
 	"mapped":    "port mapped by the router",
 	"nat":       "behind NAT",
 	"symmetric": "behind a symmetric NAT",
