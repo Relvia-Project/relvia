@@ -95,6 +95,13 @@ public:
     // then ends with Problem::Stopped: no retries, and no daemon launched,
     // until reconnectNow(). onError gets the daemon's refusal, if any.
     void stopDaemon(std::function<void(const QString &message)> onError = {});
+    // Whether restartDaemon() applies: connected to a daemon that has
+    // daemon.restart, here or on another computer.
+    bool canRestartDaemon() const;
+    // Asks the daemon to restart in its own process, then reconnects. No
+    // daemon is launched while it restarts: that would be a second one.
+    // onError gets the daemon's refusal, if any.
+    void restartDaemon(std::function<void(const QString &message)> onError = {});
 
     void start();
     // Retry immediately (e.g. the user clicked "Retry"); also re-allows
@@ -161,6 +168,7 @@ private:
     QElapsedTimer m_launchClock;
     qint64 m_launchedPid = 0; // the daemon we last launched, or 0
     bool m_stopping = false; // stopDaemon() asked it to stop
+    bool m_restarting = false; // restartDaemon() asked it to restart
 
     QString m_serviceEndpoint;
     bool m_serviceEndpointSet = false;

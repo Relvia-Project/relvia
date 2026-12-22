@@ -56,6 +56,7 @@ void DaemonClient::setProfile(const ConnectionProfile &profile, bool stopStarted
     m_launched = false;
     m_launchedPid = 0;
     m_stopping = false;
+    m_restarting = false;
     m_problem = Problem::None;
     m_lastError.clear();
 }
@@ -107,8 +108,30 @@ void DaemonClient::reconnectNow()
     m_retryDelayMs = InitialRetryMs;
     m_launched = false;
     m_stopping = false;
+    m_restarting = false;
     m_problem = Problem::None;
     attemptConnect();
+}
+
+bool DaemonClient::canRestartDaemon() const
+{
+    return m_state == State::Connected && m_status.has("daemon.restart"_L1);
+}
+
+void DaemonClient::restartDaemon(std::function<void(const QString &message)> onError)
+{
+    if (!canRestartDaemon())
+        return;
+    m_restarting = true;
+    m_rpc->call(
+        u"daemon.restart"_s, QJsonValue(), this, [](const QJsonValue &) {},
+        [this, onError](const RpcError &e) {
+            if (e.code == RpcError::ConnectionLost)
+                return; // it restarted before the reply reached us
+            m_restarting = false;
+            if (onError)
+                onError(e.message);
+        });
 }
 
 bool DaemonClient::canStopDaemon() const
@@ -233,6 +256,13 @@ void DaemonClient::onDisconnected()
     if (std::exchange(m_stopping, false)) {
         m_launched = true; // so it isn't started again at once
         fail(tr("You stopped the daemon."), Problem::Stopped);
+        return;
+    }
+    if (std::exchange(m_restarting, false)) {
+        // Nothing listens for a moment: don't launch another daemon then.
+        m_launched = true;
+        m_retryDelayMs = InitialRetryMs;
+        fail(tr("The daemon is restarting."));
         return;
     }
     // The daemon went away (crash, shutdown, upgrade, revoked us). Allow

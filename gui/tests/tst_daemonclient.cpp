@@ -3,12 +3,16 @@
 #include "client/DaemonClient.h"
 
 #include <QFileInfo>
+#include <QDeadlineTimer>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QUuid>
+
+#include <functional>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -391,6 +395,85 @@ private Q_SLOTS:
         QVERIFY(c.secondsUntilRetry() > 0);
     }
 
+    // A restarting daemon listens on nothing for a moment: the client
+    // reconnects when it's back, and doesn't launch another one meanwhile.
+    void restartDaemonReconnects()
+    {
+        bool hasRestart = false;
+        FakeDaemon d;
+        d.on("daemon.status", [&](const QJsonValue &, bool &) {
+            QJsonObject st = statusJson();
+            if (hasRestart)
+                st.insert("features", QJsonArray{"daemon.restart"});
+            return st;
+        });
+        d.on("daemon.restart", [&d](const QJsonValue &, bool &) {
+            QTimer::singleShot(50, &d, [&d] {
+                d.close();
+                d.dropClients();
+            });
+            return true;
+        });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        // Doesn't exist: an attempt to launch it fails, which shows.
+        c.setDaemonExecutable(QStringLiteral("relviad-test-missing.exe"));
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(!c.canRestartDaemon()); // an older daemon
+        c.restartDaemon();
+        QTest::qWait(200);
+        QCOMPARE(d.callCount("daemon.restart"), 0);
+
+        hasRestart = true;
+        c.reconnectNow();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+        QVERIFY(c.canRestartDaemon());
+        c.restartDaemon([](const QString &message) { QFAIL(qPrintable(message)); });
+        QTRY_COMPARE(c.state(), DaemonClient::State::Disconnected);
+        QCOMPARE(c.problem(), DaemonClient::Problem::None);
+        QTest::qWait(1500); // past the first retry, which finds nothing listening
+        QVERIFY2(!c.lastError().contains("Could not start"_L1), qPrintable(c.lastError()));
+        QCOMPARE(c.problem(), DaemonClient::Problem::None);
+
+        QVERIFY(d.listen()); // back
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 10000);
+    }
+
+    // End-to-end: the real daemon restarts in its own process, so it stays
+    // the one we launched (and quitting still stops it).
+    void restartsRealDaemon()
+    {
+        const QString exe = realDaemon();
+        if (exe.isEmpty())
+            QSKIP("RELVIA_DAEMON not set; skipping real-daemon test");
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        DaemonClient c;
+        launchReal(c, exe, home);
+        const auto cleanup = stopAtEnd(c);
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
+        QVERIFY(c.canRestartDaemon());
+        const DaemonStatus before = c.status();
+
+        QSignalSpy states(&c, &DaemonClient::stateChanged);
+        c.restartDaemon([](const QString &message) { QFAIL(qPrintable(message)); });
+        // (startedAt has whole seconds: a quick restart may not change it.)
+        QTRY_VERIFY_WITH_TIMEOUT(c.state() == DaemonClient::State::Connected && states.size() >= 2, 20000);
+        QCOMPARE(states.first().first().value<DaemonClient::State>(), DaemonClient::State::Disconnected);
+        QCOMPARE(c.status().pid, before.pid);
+        QVERIFY(c.startedDaemon());
+        for (const QList<QVariant> &s : states)
+            QVERIFY(s.first().value<DaemonClient::State>() != DaemonClient::State::StartingDaemon);
+
+        const QString endpoint = c.profile().target();
+        c.setDaemonExecutable({});
+        c.stopDaemon();
+        QTRY_COMPARE_WITH_TIMEOUT(c.problem(), DaemonClient::Problem::Stopped, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!listening(endpoint), 10000);
+    }
+
     // Switching to another daemon stops the one we launched, as quitting
     // does, so it isn't left running in the background.
     void switchStopsStartedDaemon()
@@ -402,6 +485,7 @@ private Q_SLOTS:
         QVERIFY(home.isValid());
         DaemonClient c;
         launchReal(c, exe, home);
+        const auto cleanup = stopAtEnd(c);
         QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
         QVERIFY(c.startedDaemon());
         const QString endpoint = c.profile().target();
@@ -423,6 +507,7 @@ private Q_SLOTS:
         QVERIFY(home.isValid());
         DaemonClient c;
         launchReal(c, exe, home);
+        const auto cleanup = stopAtEnd(c);
         QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
         const ConnectionProfile local = c.profile();
         c.setDaemonExecutable({});
@@ -471,6 +556,33 @@ private:
         c.setDaemonArguments({QStringLiteral("--home"), home.path(), QStringLiteral("--peer-listen"),
                               QStringLiteral("127.0.0.1:0")});
         c.start();
+    }
+
+    // Stops the daemon c launched when the test ends, even when it fails:
+    // a daemon left running keeps ctest waiting on its output pipe.
+    using Cleanup = QScopeGuard<std::function<void()>>;
+    static Cleanup stopAtEnd(DaemonClient &c)
+    {
+        return Cleanup([&c, endpoint = c.profile().target()] {
+            c.setDaemonExecutable({}); // no relaunch
+            c.disconnectFromDaemon();
+            if (!listening(endpoint))
+                return;
+            JsonRpcConnection conn;
+            bool done = false;
+            QObject::connect(&conn, &JsonRpcConnection::connected, &conn, [&] {
+                conn.call(
+                    QStringLiteral("daemon.shutdown"), {}, &conn, [&](const QJsonValue &) { done = true; },
+                    [&](const RpcError &) { done = true; });
+            });
+            QObject::connect(&conn, &JsonRpcConnection::errorOccurred, &conn, [&] { done = true; });
+            conn.connectLocal(endpoint);
+            const QDeadlineTimer deadline(10000);
+            while (!done && !deadline.hasExpired())
+                QTest::qWait(20);
+            while (listening(endpoint) && !deadline.hasExpired())
+                QTest::qWait(100);
+        });
     }
 
     static bool listening(const QString &endpoint)

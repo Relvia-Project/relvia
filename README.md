@@ -186,6 +186,9 @@ again. So does connecting to a daemon on another computer from **File ▸ Connec
 started some other way keeps running: a Windows service, a systemd unit, or a daemon on another
 computer. **File ▸ Stop Daemon** stops the daemon on this computer without quitting the app,
 whoever started it (except the Windows service), until you click **Start Daemon**.
+**File ▸ Restart Daemon** restarts whichever daemon the app is connected to, here or on another
+computer: it reconnects to friends and opens its port on the router again. Changes to
+`relviad.toml` still need a real restart of `relviad`.
 
 **Settings ▸ General** changes both: closing the window can quit the app, and quitting can
 leave the daemon running in the background. It can also start Relvia when you sign in.

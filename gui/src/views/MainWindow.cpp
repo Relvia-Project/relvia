@@ -235,10 +235,18 @@ void MainWindow::createMenus()
     reconnect->setIcon(themeIcon(QIcon::ThemeIcon::ViewRefresh));
     QAction *stop = file->addAction(tr("S&top Daemon"), this, &MainWindow::stopDaemon);
     stop->setIcon(themeIcon(QIcon::ThemeIcon::ProcessStop));
+    QAction *restart = file->addAction(tr("R&estart Daemon"), this, &MainWindow::restartDaemon);
     QAction *mappings = file->addAction(tr("Path &Mappings…"), this, [this] { editPathMappings(); });
     mappings->setToolTip(tr("Where this daemon's folders are mounted on this computer"));
-    connect(file, &QMenu::aboutToShow, this, [this, stop, mappings] {
+    file->setToolTipsVisible(true);
+    connect(file, &QMenu::aboutToShow, this, [this, stop, restart, mappings] {
         stop->setEnabled(m_client->canStopDaemon());
+        restart->setEnabled(m_client->canRestartDaemon());
+        const bool lacksRestart = m_client->state() == DaemonClient::State::Connected
+                                  && !m_client->canRestartDaemon();
+        restart->setToolTip(lacksRestart ? tr("This daemon is too old to be restarted from here. "
+                                              "Update Relvia where it runs.")
+                                         : QString());
         mappings->setEnabled(!m_client->profile().isLocal());
     });
     file->addSeparator();
@@ -764,6 +772,18 @@ void MainWindow::stopDaemon()
     m_client->stopDaemon([this](const QString &message) {
         QMessageBox::warning(this, tr("Stop the Daemon"),
                              tr("The daemon didn't stop: %1").arg(Ui::sentence(message)));
+    });
+}
+
+void MainWindow::restartDaemon()
+{
+    if (!m_client->canRestartDaemon())
+        return;
+    statusBar()->showMessage(tr("Restarting the daemon…"), 5000);
+    m_client->restartDaemon([this](const QString &message) {
+        statusBar()->clearMessage();
+        QMessageBox::warning(this, tr("Restart the Daemon"),
+                             tr("The daemon didn't restart: %1").arg(Ui::sentence(message)));
     });
 }
 
