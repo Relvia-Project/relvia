@@ -4,10 +4,13 @@
 # separate Linux NAT routers (MASQUERADE, unsolicited inbound dropped, no
 # port forwarding); B is on the "internet". A and C know each other's keys
 # but can't reach each other's LAN addresses. They should end up connected
-# directly: through B's introduction, or (UPNP=1) through the port mapping
-# A's router grants. With RELAY=1 they can't (both routers pick a new port
-# per destination), and must connect through B, which relays. With
-# REQUEST=1 only A adds C, so its friend request can only reach C through B.
+# directly: by dialing the public addresses STUN put in their friend codes
+# at the same time (both routers keep the port), through B's introduction
+# (INTRO=1, where their codes carry only LAN addresses), or (UPNP=1) through
+# the port mapping A's router grants. With RELAY=1 they can't (both routers
+# pick a new port per destination), and must connect through B, which
+# relays. With REQUEST=1 only A adds C, so its friend request can only reach
+# C through B.
 #
 # Usage: scripts/nat/nat-test.sh [BIN_DIR] [MASQUERADE_FLAGS]
 #   BIN_DIR           linux/amd64 relviad and relvia (built when omitted)
@@ -27,11 +30,14 @@
 #                introduction fails) and B relays: A and C must connect
 #                through B, and A downloads a file from C over the relay
 #   RELAYLIMIT=4MiB/s  B's relay limit with RELAY=1 (default: B's default)
+#   INTRO=1      STUN off on A and C, so their codes carry only LAN
+#                addresses: they must connect through B's introduction
 #   REQUEST=1    only A adds C: A's friend request can't reach C directly,
 #                so B must pass it on ("via Bob" at C, "sent through Bob" at
 #                A). C accepts, and they connect through B's introduction
 #   WAIT=120     seconds to wait for A and C to connect
 #   KEEP=1       leave the containers running afterwards
+#   DEBUG=1      debug logging in every daemon (see docker logs rlv-a ...)
 # A STUN server on the internet (two ports) is configured everywhere, so A
 # must know its class before any friend connects.
 # Exits 0 when A and C connected and STUN worked.
@@ -83,6 +89,13 @@ router() { # name wanip lan lanip lansubnet
     fi
     iptables -A FORWARD -i \$WAN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A FORWARD -i \$WAN -j DROP
+    # Unsolicited packets to the router itself are dropped too, as real
+    # routers do. Accepted, each would leave a conntrack entry that keeps its
+    # port pair from being used for a mapping, so a friend that keeps
+    # dialing C's port before C dials back pushes C's mapping elsewhere and
+    # makes the hole punch fail.
+    iptables -A INPUT -i \$WAN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    iptables -A INPUT -i \$WAN -j DROP
     ${NETEM:+tc qdisc add dev \$WAN root netem delay $NETEM}"
 }
 router rlv-r1 5.5.5.11 rlv-lan1 10.1.0.254 10.1.0.0/24 "${UPNP:+upnp}" ${FORWARD:+10.1.0.10}
@@ -93,16 +106,17 @@ router rlv-r2 5.5.5.12 rlv-lan2 10.2.0.254 10.2.0.0/24
 docker run -d --name rlv-stun --hostname stun -v "$BIN:/opt/relvia:ro" --network rlv-wan --ip 5.5.5.20 \
   $IMG /opt/relvia/stunserver :3478 :3479 >/dev/null
 
-peer() { # name net ip gateway
+peer() { # name net ip gateway [extra [peer] line]
   docker run -d --name $1 --hostname $1 --cap-add NET_ADMIN -e RELVIA_HOME=/data \
     -v "$BIN:/opt/relvia:ro" --network $2 --ip $3 $IMG \
     sh -c "${4:+ip route replace default via $4;}
-      mkdir -p /data && printf '[peer]\nstun_servers = [\"5.5.5.20:3478\", \"5.5.5.20:3479\"]\n' > /data/config.toml
+      mkdir -p /data && printf '[peer]\nstun_servers = [\"5.5.5.20:3478\", \"5.5.5.20:3479\"]\n${5:-}\n' > /data/config.toml
       exec /opt/relvia/relviad" >/dev/null
 }
-peer rlv-a rlv-lan1 10.1.0.10 10.1.0.254
+NOSTUN=; [ "${INTRO:-}" ] && NOSTUN="stun = false"
+peer rlv-a rlv-lan1 10.1.0.10 10.1.0.254 "$NOSTUN"
 peer rlv-b rlv-wan 5.5.5.10 ""
-peer rlv-c rlv-lan2 10.2.0.10 10.2.0.254
+peer rlv-c rlv-lan2 10.2.0.10 10.2.0.254 "$NOSTUN"
 BN=${BNETEM:-${NETEM:-}}; [ -z "$BN" ] || docker exec rlv-b tc qdisc add dev eth0 root netem delay $BN
 
 r() { docker exec $1 /opt/relvia/relvia "${@:2}"; }
@@ -110,11 +124,13 @@ for n in a b c; do
   for i in $(seq 1 50); do r rlv-$n status >/dev/null 2>&1 && break; sleep 0.2; done
 done
 r rlv-a name Alice >/dev/null; r rlv-b name Bob >/dev/null; r rlv-c name Carol >/dev/null
+if [ "${DEBUG:-}" ]; then for n in a b c; do r rlv-$n log level debug >/dev/null; done; fi
 
 # Before any friend: STUN alone tells A its class (and, with a forwarded
 # port, puts the public address in its friend code).
 want=nat; [ -n "$RANDOM_NAT" ] && want=symmetric; [ "${UPNP:-}" ] && want=mapped
 stun_ok=1
+[ "${INTRO:-}" ] && want=unknown # no STUN: nothing tells A its class before a friend
 for i in $(seq 1 30); do
   r rlv-a net status --json | grep -q "\"class\": \"$want\"" && stun_ok=0 && break
   sleep 0.5
@@ -148,7 +164,7 @@ if [ "${REQUEST:-}" ]; then
   echo "== only A adds C (C hasn't added A, and A's request can't reach C)"
   r rlv-a friends add --nickname Carol "$C" >/dev/null
 else
-  echo "== A and C add each other first (they can't connect yet)"
+  echo "== A and C add each other first, without Bob"
   r rlv-a friends add --nickname Carol "$C" >/dev/null
   r rlv-c friends add --nickname Alice "$A" >/dev/null
 fi
@@ -186,6 +202,9 @@ echo "--- b net status"; r rlv-b net status
 echo "--- router conntrack (r1)"; docker exec rlv-r1 sh -c 'cat /proc/net/nf_conntrack 2>/dev/null | grep udp | head; conntrack -L -p udp 2>/dev/null | head'
 ok=1
 r rlv-a friends 2>/dev/null | grep Carol | grep -qw online && ok=0
+if [ "${INTRO:-}" ] && [ $ok = 0 ] && ! r rlv-a friends | grep Carol | grep -q "introduced by Bob"; then
+  echo "FAIL: A and C connected, but not through Bob's introduction"; ok=1
+fi
 if [ "${RELAY:-}" ] && [ $ok = 0 ]; then
   if ! r rlv-a friends | grep Carol | grep -q "relayed by Bob"; then
     echo "FAIL: A and C connected, but not through Bob's relay"; ok=1
