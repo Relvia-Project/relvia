@@ -307,9 +307,12 @@ void MainWindow::createMenus()
 
 void MainWindow::createStatusBar()
 {
+    // The style draws a separator at the right of each item: keep the text as
+    // clear of it as the next item is (the bar adds space before each one).
+    const QMargins margins(4, 0, 6, 0);
     auto *box = new QWidget(this);
     auto *layout = new QHBoxLayout(box);
-    layout->setContentsMargins(4, 0, 4, 0);
+    layout->setContentsMargins(margins);
     layout->setSpacing(6);
     layout->addWidget(m_connIcon);
     layout->addWidget(m_connText);
@@ -317,14 +320,16 @@ void MainWindow::createStatusBar()
 
     auto *friendsBox = new QWidget(this);
     auto *friendsLayout = new QHBoxLayout(friendsBox);
-    friendsLayout->setContentsMargins(4, 0, 4, 0);
+    friendsLayout->setContentsMargins(margins);
     friendsLayout->setSpacing(6);
     friendsLayout->addWidget(m_friendsIcon);
     friendsLayout->addWidget(m_friendsText);
     m_indexText->setAccessibleName(tr("Indexing progress"));
+    m_indexText->setContentsMargins(margins);
     m_indexText->hide();
     statusBar()->addPermanentWidget(m_indexText);
     m_transferText->setAccessibleName(tr("Transfer speeds"));
+    m_transferText->setContentsMargins(margins);
     m_transferText->hide();
     statusBar()->addPermanentWidget(m_transferText);
     statusBar()->addPermanentWidget(friendsBox);

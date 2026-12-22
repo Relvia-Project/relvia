@@ -17,6 +17,9 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <cmath>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -79,12 +82,27 @@ void ChunkMap::clear()
 void ChunkMap::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    const QRect frame = rect().adjusted(0, 0, -1, -1);
+    // At fractional scales the widget's edges fall between the screen's
+    // pixels, where a line drawn along them can get lost: use the whole
+    // pixels inside them.
+    const QTransform toDevice = p.deviceTransform();
+    const QTransform toLogical = toDevice.inverted();
+    const QRectF device = toDevice.mapRect(QRectF(rect()));
+    const QRectF outer(QPointF(std::ceil(device.left()), std::ceil(device.top())),
+                       QPointF(std::floor(device.right()), std::floor(device.bottom())));
+    const qreal line = std::max(1.0, std::floor(devicePixelRatioF()));
+    const QRectF insideFrame = outer.adjusted(line, line, -line, -line);
+    const QRectF inner = toLogical.mapRect(insideFrame);
     const QPalette &pal = palette();
-    p.fillRect(frame, pal.color(QPalette::Base));
+    // Side by side, not on top of each other: some styles' Base is translucent.
+    p.fillRect(inner, pal.color(QPalette::Base));
+    for (const QRectF &side : {QRectF(outer.topLeft(), insideFrame.topRight() + QPointF(line, 0)),
+                               QRectF(insideFrame.bottomLeft() - QPointF(line, 0), outer.bottomRight()),
+                               QRectF(QPointF(outer.left(), insideFrame.top()), insideFrame.bottomLeft()),
+                               QRectF(insideFrame.topRight(), QPointF(outer.right(), insideFrame.bottom()))})
+        p.fillRect(toLogical.mapRect(side), pal.color(QPalette::Mid));
     const int n = int(m_cells.size());
     if (n > 0) {
-        const QRectF area = QRectF(frame).adjusted(1, 1, 0, 0);
         // Mid is too close to Base in some themes; blend from the text colour.
         const QColor text = pal.color(QPalette::Text), base = pal.color(QPalette::Base);
         const QColor done = QColor::fromRgbF(base.redF() + (text.redF() - base.redF()) * 0.45f,
@@ -112,13 +130,11 @@ void ChunkMap::paintEvent(QPaintEvent *)
                 color = k < peerColors.size() ? peerColors.at(k) : done;
             }
             // Adjacent cells share edges, so there are no hairline gaps.
-            const qreal x0 = area.left() + area.width() * i / n;
-            const qreal x1 = area.left() + area.width() * (i + 1) / n;
-            p.fillRect(QRectF(x0, area.top(), x1 - x0, area.height()), color);
+            const qreal x0 = inner.left() + inner.width() * i / n;
+            const qreal x1 = inner.left() + inner.width() * (i + 1) / n;
+            p.fillRect(QRectF(x0, inner.top(), x1 - x0, inner.height()), color);
         }
     }
-    p.setPen(pal.color(QPalette::Mid));
-    p.drawRect(frame);
 }
 
 // --- DownloadDetailPane -----------------------------------------------------
@@ -230,7 +246,8 @@ void DownloadDetailPane::refresh()
     // or progress does.
     if (!d->isActive() && m_shownId == m_id && m_shownState == d->state && m_shownDone == d->doneBytes)
         return;
-    const int cells = qBound(1, m_map->width() / 2, maxCells);
+    // The map is as wide as the pane (and has no width yet while hidden).
+    const int cells = qBound(1, width() / 2, maxCells);
     m_pending = true;
     const qint64 id = m_id;
     m_transfers->detail(id, cells, this, [this, id](const DownloadDetail *det, const RpcError *e) {
@@ -251,6 +268,7 @@ void DownloadDetailPane::showNothing(const QString &message)
     m_title->setText(message);
     m_summary->clear();
     m_map->clear();
+    m_map->hide(); // an empty strip says nothing
     m_sources->clear();
 }
 
@@ -262,6 +280,7 @@ void DownloadDetailPane::showDetail(const DownloadDetail &det)
     m_shownDone = d.doneBytes;
     m_title->setText(d.name);
     m_map->setMap(det.map, det.peers);
+    m_map->show();
 
     QString summary;
     if (d.isActive()) {

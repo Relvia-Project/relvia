@@ -14,7 +14,6 @@
 #include <QStyleOptionSpinBox>
 #include <QStyleOptionTab>
 #include <QStyleOptionTabBarBase>
-#include <QStyleOptionToolButton>
 #include <QTabBar>
 
 using namespace Qt::StringLiterals;
@@ -172,20 +171,6 @@ QSize AppStyle::sizeFromContents(ContentsType type, const QStyleOption *option,
         if (!button || (button->features & QStyleOptionButton::Flat) || button->text.isEmpty())
             break;
         size = size.expandedTo(QSize(contents.width() + 2 * HorizontalPadding, minHeight));
-        break;
-    }
-    case CT_ToolButton: {
-        // Only stand-alone text buttons (Move), not toolbar ones.
-        const auto *button = qstyleoption_cast<const QStyleOptionToolButton *>(option);
-        if (!button || (button->state & State_AutoRaise)
-            || button->toolButtonStyle != Qt::ToolButtonTextOnly || button->text.isEmpty())
-            break;
-        int width = contents.width() + 2 * HorizontalPadding;
-        // An instant popup's arrow is drawn inside the button.
-        if ((button->features & QStyleOptionToolButton::HasMenu)
-            && !(button->features & QStyleOptionToolButton::MenuButtonPopup))
-            width += proxy()->pixelMetric(PM_MenuButtonIndicator, option, widget);
-        size = size.expandedTo(QSize(width, minHeight));
         break;
     }
     case CT_TabBarTab: {

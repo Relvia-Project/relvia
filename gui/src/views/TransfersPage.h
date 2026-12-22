@@ -20,7 +20,6 @@ class QSplitter;
 class QStackedWidget;
 class QTimer;
 class QTabWidget;
-class QToolButton;
 class QTreeView;
 struct Download;
 
@@ -72,8 +71,8 @@ private:
     DownloadsModel *m_downloadsModel;
     UploadsModel *m_uploadsModel;
     QSortFilterProxyModel *m_uploadsProxy;
-    QLabel *m_summary;
     QTabWidget *m_tabs;
+    QLabel *m_summary; // beside the tabs
     QStackedWidget *m_downloadsStack;
     QTreeView *m_downloads;
     QSplitter *m_downloadsSplit;
@@ -85,7 +84,7 @@ private:
     QPushButton *m_setupMapping;
     QPushButton *m_resume;
     QPushButton *m_pause;
-    QToolButton *m_move;
+    QPushButton *m_move;
     QPushButton *m_cancel;
     QPushButton *m_clear;
     QTimer *m_actionsLater = nullptr; // updateActions once rows stop changing

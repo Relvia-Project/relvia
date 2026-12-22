@@ -55,3 +55,16 @@ target_include_directories(tst_leftedgeresize PRIVATE ../src)
 target_link_libraries(tst_leftedgeresize PRIVATE Qt6::Widgets Qt6::Test)
 add_test(NAME leftedgeresize COMMAND tst_leftedgeresize)
 set_tests_properties(leftedgeresize PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
+qt_add_executable(tst_transferspage
+    tst_transferspage.cpp
+    ../src/views/DownloadDetailPane.cpp
+    ../src/views/FileActions.cpp
+    ../src/views/LeftEdgeResize.cpp
+    ../src/views/RemoteFolderDialog.cpp
+    ../src/views/TransfersPage.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_transferspage PRIVATE ../src)
+target_link_libraries(tst_transferspage PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME transferspage COMMAND tst_transferspage)
+set_tests_properties(transferspage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")

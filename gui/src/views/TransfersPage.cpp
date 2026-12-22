@@ -30,9 +30,9 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
-#include <QToolButton>
 #include <QTreeView>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -124,6 +124,27 @@ protected:
     }
 };
 
+// The label beside the tabs. QTabWidget puts a corner widget at the bottom
+// of the tab bar, on its line: as tall as the bar, the text is level with
+// the tabs' own.
+class CornerLabel : public QLabel
+{
+public:
+    explicit CornerLabel(QTabWidget *tabs)
+        : QLabel(tabs)
+        , m_bar(tabs->tabBar())
+    {
+    }
+    QSize sizeHint() const override
+    {
+        const QSize size = QLabel::sizeHint();
+        return {size.width(), std::max(size.height(), m_bar->sizeHint().height())};
+    }
+
+private:
+    QTabBar *m_bar;
+};
+
 QString joinDaemonPath(const QString &dir, const QString &name)
 {
     if (dir.isEmpty())
@@ -179,8 +200,8 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     , m_downloadsModel(new DownloadsModel(transfers, friends, this))
     , m_uploadsModel(new UploadsModel(transfers, friends, this))
     , m_uploadsProxy(new QSortFilterProxyModel(this))
-    , m_summary(new QLabel(this))
     , m_tabs(new QTabWidget(this))
+    , m_summary(new CornerLabel(m_tabs))
     , m_downloadsStack(new QStackedWidget(this))
     , m_downloadsSplit(new QSplitter(Qt::Vertical, this))
     , m_detail(new DownloadDetailPane(transfers, friends, this))
@@ -190,7 +211,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     , m_setupMapping(new QPushButton(tr("Set Up Path &Mapping…"), this))
     , m_resume(new QPushButton(tr("&Resume"), this))
     , m_pause(new QPushButton(tr("&Pause"), this))
-    , m_move(new QToolButton(this))
+    , m_move(new QPushButton(tr("&Move"), this))
     , m_cancel(new QPushButton(tr("&Cancel…"), this))
     , m_clear(new QPushButton(tr("C&lear Finished"), this))
 {
@@ -271,10 +292,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_tabs->setCornerWidget(m_summary, Qt::TopRightCorner);
 
     // --- Buttons ------------------------------------------------------------
-    m_move->setText(tr("&Move"));
     m_move->setToolTip(tr("Change where the selected downloads are in the queue"));
-    m_move->setPopupMode(QToolButton::InstantPopup);
-    m_move->setToolButtonStyle(Qt::ToolButtonTextOnly);
     auto *moveMenu = new QMenu(m_move);
     moveMenu->addAction(tr("To the &Top"), this, [this] { moveSelected(u"top"_s); });
     moveMenu->addAction(tr("&Up"), this, [this] { moveSelected(u"up"_s); });
