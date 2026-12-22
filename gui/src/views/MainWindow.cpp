@@ -177,17 +177,17 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
 
 void MainWindow::createPages()
 {
-    m_searchPage = new SearchPage(m_friends, m_lists, m_downloads, this);
-    addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
+    m_friendsPage = new FriendsPage(m_friends, this);
+    m_friendsRow = m_tabs->count();
+    addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
     m_transfersPage = new TransfersPage(m_client, m_transfers, m_friends, m_shares, m_files, this);
     m_transfersRow = m_tabs->count();
     // Arrows up and down (Fluent "Sort"): downloads and uploads.
     addPage(Ui::symbolIcon(0xE8CB, QIcon::fromTheme(u"network-transmit-receive"_s,
                                                     themeIcon(QIcon::ThemeIcon::GoDown))),
             tr("Transfers"), m_transfersPage);
-    m_friendsPage = new FriendsPage(m_friends, this);
-    m_friendsRow = m_tabs->count();
-    addPage(themeIcon(QIcon::ThemeIcon::AddressBookNew), tr("Friends"), m_friendsPage);
+    m_searchPage = new SearchPage(m_friends, m_lists, m_downloads, this);
+    addPage(themeIcon(QIcon::ThemeIcon::SystemSearch), tr("Search"), m_searchPage);
     m_browsePage = new BrowsePage(m_friends, m_lists, m_shares, m_downloads, this);
     addPage(themeIcon(QIcon::ThemeIcon::FolderOpen), tr("Browse"), m_browsePage);
     connect(m_searchPage, &SearchPage::showInBrowse, this,
