@@ -8,6 +8,7 @@
 #include <QPointer>
 
 #include <functional>
+#include <optional>
 
 class FriendsService;
 
@@ -41,6 +42,9 @@ public:
     // Marks changed (e.g. a download started): repaint.
     void refreshMarks();
     Mark markOf(const SearchResult &r) const;
+    // markOf() for result row `row`, asked once per row until marks or
+    // results change: every painted cell needs it for its colour.
+    const Mark &cachedMark(qsizetype row) const;
 
     void setResults(const SearchResults &results);
     void clear();
@@ -71,4 +75,5 @@ private:
     std::function<QIcon(const QString &)> m_icons;
     std::function<Mark(const SearchResult &)> m_marks;
     SearchResults m_results;
+    mutable QList<std::optional<Mark>> m_markCache; // by result row
 };

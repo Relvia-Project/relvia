@@ -38,6 +38,7 @@ void SearchModel::setMarkProvider(std::function<Mark(const SearchResult &)> prov
 
 void SearchModel::refreshMarks()
 {
+    m_markCache.clear();
     if (m_results.results.isEmpty())
         return;
     Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1),
@@ -59,10 +60,21 @@ SearchModel::Mark SearchModel::markOf(const SearchResult &r) const
     return {};
 }
 
+const SearchModel::Mark &SearchModel::cachedMark(qsizetype row) const
+{
+    if (m_markCache.size() != m_results.results.size())
+        m_markCache.resize(m_results.results.size());
+    std::optional<Mark> &mark = m_markCache[row];
+    if (!mark)
+        mark = markOf(m_results.results[row]);
+    return *mark;
+}
+
 void SearchModel::setResults(const SearchResults &results)
 {
     beginResetModel();
     m_results = results;
+    m_markCache.clear();
     endResetModel();
 }
 
@@ -164,7 +176,7 @@ QVariant SearchModel::data(const QModelIndex &index, int role) const
         return index.internalId() == 0;
     if (role == Qt::ForegroundRole || (role == Qt::ToolTipRole && index.column() == NameColumn)) {
         // Ours or on its way: a different colour on the result and its copies.
-        const Mark mark = markOf(*r);
+        const Mark &mark = cachedMark(r - m_results.results.constData());
         if (mark.kind != Mark::None) {
             if (role == Qt::ForegroundRole)
                 return mark.kind == Mark::Have ? StatusIcon::alreadyHave() : StatusIcon::downloading();

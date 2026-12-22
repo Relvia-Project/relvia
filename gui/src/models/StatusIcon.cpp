@@ -2,6 +2,7 @@
 #include "models/StatusIcon.h"
 
 #include <QGuiApplication>
+#include <QHash>
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
@@ -58,6 +59,13 @@ QColor downloading()
 
 QIcon dot(const QColor &color, int size)
 {
+    // Models return dots for every row they paint, so they're drawn once
+    // and shared. A palette change gives offline() a new colour, and so a
+    // new key; there are only ever a handful.
+    static QHash<quint64, QIcon> cache;
+    const quint64 key = quint64(color.rgba()) << 32 | quint32(size);
+    if (auto it = cache.constFind(key); it != cache.cend())
+        return *it;
     QIcon icon;
     // Provide 1x and 2x so it stays crisp on high-DPI screens.
     for (int scale : {1, 2}) {
@@ -71,6 +79,7 @@ QIcon dot(const QColor &color, int size)
         p.drawEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
         icon.addPixmap(pm);
     }
+    cache.insert(key, icon);
     return icon;
 }
 

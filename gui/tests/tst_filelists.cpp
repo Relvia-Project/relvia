@@ -131,6 +131,17 @@ private Q_SLOTS:
         QVERIFY(!p.toJson().contains(u"maxSize"_s));
     }
 
+    // Models return dots for every painted row: the same colour and size
+    // gives the same icon instead of drawing a new one.
+    void dotsAreShared()
+    {
+        const QIcon a = StatusIcon::dot(StatusIcon::online());
+        QCOMPARE(StatusIcon::dot(StatusIcon::online()).cacheKey(), a.cacheKey());
+        QVERIFY(StatusIcon::dot(StatusIcon::online(), 14).cacheKey() != a.cacheKey());
+        QVERIFY(StatusIcon::dot(StatusIcon::pending()).cacheKey() != a.cacheKey());
+        QVERIFY(!a.pixmap(10, 10).isNull());
+    }
+
     void searchModel()
     {
         const SearchResults res = SearchResults::fromJson(QJsonObject{
@@ -182,6 +193,28 @@ private Q_SLOTS:
         QCOMPARE(m.data(m.index(1, SearchModel::NameColumn), Qt::ToolTipRole).toString(),
                  u"You already have this file: Docs/notes.txt"_s);
         QVERIFY(m.data(m.index(0, SearchModel::SizeColumn), SearchModel::SortRole).toLongLong() == 100);
+
+        // Each painted cell asks for its colour; the mark provider is asked
+        // once per result until marks change.
+        int asked = 0;
+        m.setMarkProvider([&](const SearchResult &) {
+            ++asked;
+            return SearchModel::Mark{SearchModel::Mark::Downloading, u"Downloading: 50%"_s};
+        });
+        for (int pass = 0; pass < 2; ++pass)
+            for (int col = 0; col < SearchModel::ColumnCount; ++col) {
+                (void)m.data(m.index(0, col), Qt::ForegroundRole);
+                (void)m.data(m.index(0, col, film), Qt::ForegroundRole);
+            }
+        QCOMPARE(asked, 1);
+        QCOMPARE(m.data(film, Qt::ToolTipRole).toString().section(u'\n', 0, 0), u"Downloading: 50%"_s);
+        QCOMPARE(asked, 1);
+        m.refreshMarks();
+        QCOMPARE(m.data(film, Qt::ForegroundRole).value<QColor>(), StatusIcon::downloading());
+        QCOMPARE(asked, 2);
+        m.setResults(res);
+        (void)m.data(m.index(1, 0), Qt::ForegroundRole);
+        QCOMPARE(asked, 3);
         m.clear();
         QCOMPARE(m.rowCount(), 0);
     }
