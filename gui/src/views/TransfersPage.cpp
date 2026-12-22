@@ -244,7 +244,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     h->setSectionResizeMode(DownloadsModel::NameColumn, QHeaderView::Stretch);
     h->resizeSection(DownloadsModel::SizeColumn, 80);
     h->resizeSection(DownloadsModel::ProgressColumn, 110);
-    h->resizeSection(DownloadsModel::StatusColumn, 200);
+    h->resizeSection(DownloadsModel::StatusColumn, 125);
     h->resizeSection(DownloadsModel::SpeedColumn, 85);
     h->resizeSection(DownloadsModel::EtaColumn, 75);
     h->resizeSection(DownloadsModel::FromColumn, 100);

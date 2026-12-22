@@ -210,7 +210,10 @@ private Q_SLOTS:
         b.insert("status", "downloading");
         d.notifyAll("download.state", b);
         QTRY_COMPARE(model.data(docs, DownloadsModel::StateRole).toString(), u"active"_s);
-        QVERIFY(model.data(docs.siblingAtColumn(DownloadsModel::StatusColumn)).toString().contains(u"1 of 2"_s));
+        // Short in the column, in full in its tooltip.
+        const QModelIndex docsStatus = docs.siblingAtColumn(DownloadsModel::StatusColumn);
+        QVERIFY(model.data(docsStatus).toString().endsWith(u"(1/2)"_s));
+        QVERIFY(model.data(docsStatus, Qt::ToolTipRole).toString().endsWith(u"(1 of 2 files)"_s));
         QJsonObject four = download(4, 0, "four.iso", "paused", 100, 0, 4);
         four.insert("error", "disk full");
         d.notifyAll("download.state", four);
@@ -262,12 +265,14 @@ private Q_SLOTS:
         DownloadsModel model(&s);
         c.start();
         QVERIFY(wait(s, [&] { return s.isLoaded() && model.rowCount() == 3; }));
-        const auto status = [&](qint64 group) {
-            return model.data(model.indexOfGroup(group).siblingAtColumn(DownloadsModel::StatusColumn)).toString();
+        const auto status = [&](qint64 group, int role = Qt::DisplayRole) {
+            return model.data(model.indexOfGroup(group).siblingAtColumn(DownloadsModel::StatusColumn), role)
+                .toString();
         };
         QCOMPARE(status(7), u"Completed (1 file)"_s);
         QCOMPARE(status(8), u"Completed (2 files)"_s);
-        QCOMPARE(status(9), u"Queued (0 of 1 file)"_s);
+        QCOMPARE(status(9), u"Queued (0/1)"_s);
+        QCOMPARE(status(9, Qt::ToolTipRole), u"Queued (0 of 1 file)"_s);
     }
 
     // A list in pages: they're put together, state events that arrive

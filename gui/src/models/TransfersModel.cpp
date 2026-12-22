@@ -303,6 +303,27 @@ QString DownloadsModel::statusText(const Download &d)
     return tr("Queued");
 }
 
+QString DownloadsModel::statusText(const Totals &tot, bool full)
+{
+    QString files;
+    if (!full)
+        files = tr("%1/%2").arg(tot.completed).arg(tot.files);
+    else if (tot.files == 1)
+        files = tr("%1 of 1 file").arg(tot.completed);
+    else
+        files = tr("%1 of %n files", nullptr, tot.files).arg(tot.completed);
+    const QString state = tot.state();
+    if (state == "active"_L1)
+        return tr("Downloading (%1)").arg(files);
+    if (state == "queued"_L1)
+        return tr("Queued (%1)").arg(files);
+    if (state == "paused"_L1)
+        return tr("Paused (%1)").arg(files);
+    if (state == "failed"_L1)
+        return tr("%n failed", nullptr, tot.failed) + u" ("_s + files + u')';
+    return tot.files == 1 ? tr("Completed (1 file)") : tr("Completed (%n files)", nullptr, tot.files);
+}
+
 QString DownloadsModel::Totals::state() const
 {
     if (active > 0)
@@ -503,20 +524,8 @@ QVariant DownloadsModel::groupData(const Top &t, int column, int role) const
             return size(tot.size);
         case ProgressColumn:
             return percent(tot.done, tot.size);
-        case StatusColumn: {
-            const QString files = tot.files == 1 ? tr("%1 of 1 file").arg(tot.completed)
-                                                 : tr("%1 of %n files", nullptr, tot.files).arg(tot.completed);
-            const QString state = tot.state();
-            if (state == "active"_L1)
-                return tr("Downloading (%1)").arg(files);
-            if (state == "queued"_L1)
-                return tr("Queued (%1)").arg(files);
-            if (state == "paused"_L1)
-                return tr("Paused (%1)").arg(files);
-            if (state == "failed"_L1)
-                return tr("%n failed", nullptr, tot.failed) + u" ("_s + files + u')';
-            return tot.files == 1 ? tr("Completed (1 file)") : tr("Completed (%n files)", nullptr, tot.files);
-        }
+        case StatusColumn:
+            return statusText(tot, false);
         case SpeedColumn:
             return tot.rate > 0 ? TransferFormat::rate(tot.rate) : QString();
         case EtaColumn:
@@ -575,6 +584,8 @@ QVariant DownloadsModel::groupData(const Top &t, int column, int role) const
     case Qt::ToolTipRole:
         if (column == SizeColumn || column == ProgressColumn)
             return tr("%1 of %2 bytes").arg(QLocale().toString(tot.done), QLocale().toString(tot.size));
+        if (column == StatusColumn)
+            return statusText(tot, true);
         if (column == FolderColumn && g)
             return joinPath(g->dir, name);
         break;

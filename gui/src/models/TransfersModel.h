@@ -73,6 +73,9 @@ public:
         Totals &operator-=(const Totals &o);
         bool operator==(const Totals &) const = default;
     };
+    // A folder download's status: "Downloading (3/12)", or in full
+    // "Downloading (3 of 12 files)".
+    static QString statusText(const Totals &totals, bool full);
     // One download's share of its folder download's totals.
     static Totals totalsOf(const Download &d);
     static Totals totals(const QList<const Download *> &downloads);
