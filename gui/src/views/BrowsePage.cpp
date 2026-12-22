@@ -179,6 +179,9 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     m_tree->setUniformRowHeights(true);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tree->setAccessibleName(tr("Folders"));
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tree, &QTreeView::customContextMenuRequested, this, &BrowsePage::showTreeMenu);
     connect(m_tree, &QTreeView::expanded, this, &BrowsePage::onTreeExpanded);
     connect(m_tree->selectionModel(), &QItemSelectionModel::currentChanged, this,
             &BrowsePage::onTreeSelected);
@@ -1044,12 +1047,76 @@ void BrowsePage::selectInTree(const Place &place)
     if (item) {
         for (QStandardItem *p = item->parent(); p; p = p->parent())
             m_tree->expand(p->index());
-        m_tree->setCurrentIndex(item->index());
+        // Already current: keep the rest of a Ctrl+click selection.
+        if (m_tree->currentIndex() != item->index())
+            m_tree->setCurrentIndex(item->index());
         m_tree->scrollTo(item->index());
     } else {
         m_tree->setCurrentIndex({});
         m_tree->clearSelection();
     }
+}
+
+QList<BrowsePage::Place> BrowsePage::selectedTreePlaces() const
+{
+    QList<Place> all;
+    for (const QModelIndex &i : m_tree->selectionModel()->selectedRows()) {
+        const QStandardItem *item = m_treeModel->itemFromIndex(i);
+        if (item && !isDummy(item))
+            all.append(placeOf(item));
+    }
+    auto inside = [](const Place &p, const Place &outer) {
+        return p.shareId == outer.shareId && p != outer
+            && (outer.path.isEmpty() || p.path.startsWith(outer.path + u'/'));
+    };
+    QList<Place> places;
+    for (const Place &p : all)
+        if (std::ranges::none_of(all, [&](const Place &outer) { return inside(p, outer); }))
+            places.append(p);
+    return places;
+}
+
+void BrowsePage::showTreeMenu(const QPoint &pos)
+{
+    const QStandardItem *item = m_treeModel->itemFromIndex(m_tree->indexAt(pos));
+    if (!item || isDummy(item))
+        return;
+    const QList<Place> places = selectedTreePlaces();
+    if (places.isEmpty())
+        return;
+    QMenu menu(this);
+    QAction *open = menu.addAction(tr("&Open"), this, [this, place = placeOf(item)] { navigate(place); });
+    menu.setDefaultAction(open);
+    if (!isOwn()) { // nothing to download from ourselves
+        menu.addAction(QIcon::fromTheme(QIcon::ThemeIcon::GoDown),
+                       places.size() == 1 ? tr("&Download Folder") : tr("&Download"), this,
+                       [this, places] { downloadFolders(places, false); });
+        menu.addAction(tr("Download &To…"), this, [this, places] { downloadFolders(places, true); });
+    }
+    menu.addSeparator();
+    menu.addAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this, [this] {
+        QStringList names;
+        for (const QModelIndex &i : m_tree->selectionModel()->selectedRows())
+            if (const QStandardItem *it = m_treeModel->itemFromIndex(i); it && !isDummy(it))
+                names << it->text();
+        if (!names.isEmpty())
+            QApplication::clipboard()->setText(names.join(u'\n'));
+    });
+    menu.exec(m_tree->viewport()->mapToGlobal(pos));
+}
+
+void BrowsePage::downloadFolders(const QList<Place> &places, bool chooseFolder)
+{
+    if (m_friendId.isEmpty() || isOwn() || places.isEmpty())
+        return;
+    QString dir;
+    if (chooseFolder) {
+        dir = m_downloads->chooseFolder(this);
+        if (dir.isEmpty())
+            return;
+    }
+    for (const Place &p : places)
+        m_downloads->downloadFolder(m_friendId, p.shareId, p.path, this, dir);
 }
 
 // --- Copy -------------------------------------------------------------------
