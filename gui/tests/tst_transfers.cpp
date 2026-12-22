@@ -143,7 +143,11 @@ private Q_SLOTS:
                                                                   {"hash", "ff"}, {"size", 50},
                                                                   {"shareName", "Films"}, {"path", "x/up.bin"},
                                                                   {"bytes", 20}, {"active", true},
-                                                                  {"bytesPerSec", 10}}}},
+                                                                  {"bytesPerSec", 10}},
+                                                      // Finished: not listed.
+                                                      QJsonObject{{"friend", "F3"}, {"name", "done.bin"},
+                                                                  {"hash", "ee"}, {"size", 5},
+                                                                  {"bytes", 5}, {"active", false}}}},
                                {"bytesPerSec", 10}};
         });
         d.on("downloads.getSettings", [](const QJsonValue &, bool &) {
@@ -162,6 +166,13 @@ private Q_SLOTS:
         QVERIFY(s.settings().shareDownloads);
         QCOMPARE(s.uploadRate(), 10.0);
         QCOMPARE(uploads.data(uploads.index(0, UploadsModel::ShareColumn)).toString(), u"Films/x/up.bin"_s);
+        // An upload that finishes leaves the list.
+        d.notifyAll("upload.progress",
+                    QJsonObject{{"uploads", QJsonArray{QJsonObject{{"friend", "F2"}, {"name", "up.bin"},
+                                                                   {"hash", "ff"}, {"size", 50},
+                                                                   {"bytes", 50}, {"active", false}}}},
+                                {"bytesPerSec", 0}});
+        QTRY_COMPARE(uploads.rowCount(), 0);
 
         // one.mkv, the Docs folder (2 files), four.iso.
         QCOMPARE(model.rowCount(), 3);

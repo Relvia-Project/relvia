@@ -3,7 +3,6 @@
 
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
-#include "models/StatusIcon.h"
 
 #include <QLocale>
 #include <QSet>
@@ -642,7 +641,13 @@ void UploadsModel::setFileIconProvider(std::function<QIcon(const QString &)> pro
 
 void UploadsModel::update()
 {
-    const QList<Upload> &next = m_transfers->uploads();
+    // Only uploads in progress: the daemon also lists those that finished
+    // recently, which aren't worth a row once they're done.
+    QList<Upload> next;
+    for (const Upload &u : m_transfers->uploads()) {
+        if (u.active)
+            next.append(u);
+    }
     // The same uploads (the usual case, every second): update in place so
     // selections survive.
     const bool same = next.size() == m_uploads.size()
@@ -702,7 +707,7 @@ QVariant UploadsModel::data(const QModelIndex &index, int role) const
         case SentColumn:
             return size(u->bytes);
         case SpeedColumn:
-            return u->active ? TransferFormat::rate(u->bytesPerSec) : tr("Idle");
+            return TransferFormat::rate(u->bytesPerSec);
         case ToColumn:
             return friendName(u->friendId);
         case ShareColumn:
@@ -718,7 +723,7 @@ QVariant UploadsModel::data(const QModelIndex &index, int role) const
         case SentColumn:
             return u->bytes;
         case SpeedColumn:
-            return u->active ? u->bytesPerSec : -1.0;
+            return u->bytesPerSec;
         case ToColumn:
             return friendName(u->friendId).toLower();
         case ShareColumn:
@@ -728,8 +733,6 @@ QVariant UploadsModel::data(const QModelIndex &index, int role) const
     case Qt::DecorationRole:
         if (index.column() == NameColumn && m_icons)
             return m_icons(u->name);
-        if (index.column() == SpeedColumn)
-            return StatusIcon::dot(u->active ? StatusIcon::online() : StatusIcon::offline());
         break;
     case Qt::TextAlignmentRole:
         if (index.column() == SizeColumn || index.column() == SentColumn)
@@ -742,9 +745,6 @@ QVariant UploadsModel::data(const QModelIndex &index, int role) const
             return tr("%1 bytes sent since %2")
                 .arg(QLocale().toString(u->bytes),
                      QLocale().toString(u->startedAt.toLocalTime(), QLocale::ShortFormat));
-        if (index.column() == SpeedColumn && !u->active)
-            return tr("Last active %1")
-                .arg(QLocale().toString(u->lastActiveAt.toLocalTime(), QLocale::ShortFormat));
         break;
     }
     return {};

@@ -118,7 +118,7 @@ private:
     QHash<int, Totals> m_counted;
 };
 
-// Uploads: files friends are downloading from us, or did recently.
+// Uploads: files friends are downloading from us right now.
 class UploadsModel : public QAbstractTableModel
 {
     Q_OBJECT
