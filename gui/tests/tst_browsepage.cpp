@@ -176,6 +176,14 @@ private Q_SLOTS:
         m_daemon.reset();
     }
 
+    // The header looks and behaves as a tree view's own: labels on the
+    // left, columns that can be dragged into another order.
+    void headerKeepsTreeViewDefaults()
+    {
+        QCOMPARE(m_header->defaultAlignment(), Qt::AlignLeft | Qt::AlignVCenter);
+        QVERIFY(m_header->sectionsMovable());
+    }
+
     // Files and folders both, ignoring case.
     void filtersFilesAndFolders()
     {

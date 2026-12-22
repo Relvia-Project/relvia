@@ -22,6 +22,11 @@ FilterHeader::FilterHeader(int filterColumn, QWidget *parent)
     : QHeaderView(Qt::Horizontal, parent)
     , m_column(filterColumn)
 {
+    // What QTreeView sets on the header it makes itself, but not on one
+    // given to setHeader(): without it the labels are centred.
+    setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    setSectionsMovable(true);
+    setStretchLastSection(true);
     setMouseTracking(true);
 }
 
