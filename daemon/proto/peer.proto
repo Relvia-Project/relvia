@@ -43,6 +43,9 @@ message Envelope {
     RelayRequest relay_request = 56;
     RelayOffer relay_offer = 57;
     RelayAnswer relay_answer = 58;
+    RequestForward request_forward = 59;
+    ForwardedRequest forwarded_request = 60;
+    RequestForwardReply request_forward_reply = 61;
 
     // 64-79: transfers.
     HashListRequest hash_list_request = 64;
@@ -51,8 +54,8 @@ message Envelope {
     ChunkReply chunk_reply = 67;
   }
   // 22-31: more file-list messages. 36-47: more availability messages.
-  // 59-63: more reachability and relay messages.
-  reserved 22 to 31, 36 to 47, 59 to 63;
+  // 62-63: more reachability and relay messages.
+  reserved 22 to 31, 36 to 47, 62 to 63;
 }
 
 // Hello is the first message each side sends on the control stream.
@@ -360,6 +363,56 @@ message RelayOffer {
 // request opened.
 message RelayAnswer {
   bool ok = 1;
+}
+
+// --- Friend requests through a mutual friend ---------------------------------
+//
+// A friend request normally needs a direct connection. When A has added C
+// but can't reach C, a friend of both (B) can pass A's request on: A sends
+// B a RequestForward, B sends C a ForwardedRequest, and C answers B, and B
+// answers A, with a RequestForwardReply. B passes on only A's own request
+// (the signed key must be A's), and only to its friend C; C saves it as a
+// request that came "via" B. B answers A the same way whether C refused,
+// isn't B's friend or is offline. The feature "request/1" means a node
+// passes requests on and accepts them.
+
+// SignedRequestBody is the signed part of a SignedRequest.
+message SignedRequestBody {
+  uint32 version = 1;    // 1
+  bytes public_key = 2;  // Ed25519, 32 bytes: the requester's identity
+  string display_name = 3;
+  repeated Address addresses = 4;
+  bytes target = 5;      // the peer ID the request is for
+  int64 signed_at = 6;   // Unix seconds
+}
+
+// SignedRequest is a friend request that can travel through someone else:
+// signed by the requester, so whoever passes it on can't forge one or send
+// it to someone else.
+message SignedRequest {
+  bytes body = 1;      // serialized SignedRequestBody
+  bytes signature = 2; // Ed25519 over "relvia-request-v1\0" || body
+}
+
+// RequestForward, from A to B: please give target my request.
+message RequestForward {
+  uint64 nonce = 1;
+  bytes target = 2; // C's peer ID
+  SignedRequest request = 3;
+}
+
+// ForwardedRequest, from B to C: a friend of mine (A) asks to be your
+// friend.
+message ForwardedRequest {
+  uint64 nonce = 1; // chosen by B
+  SignedRequest request = 2;
+}
+
+// RequestForwardReply, from C to B and from B to A: whether C saved the
+// request.
+message RequestForwardReply {
+  uint64 nonce = 1;
+  bool delivered = 2;
 }
 
 enum TransferStatus {

@@ -144,6 +144,39 @@ func TestRequestsAndBlocking(t *testing.T) {
 	}
 }
 
+// A request passed on by a friend records who passed it on, and a later
+// one keeps the address the last direct attempt came from.
+func TestRequestVia(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	p, b := newPeer(t), newPeer(t)
+	now := time.Unix(1_800_000_000, 0).UTC()
+
+	direct := FriendRequest{ID: p.ID, PublicKey: p.Public, Name: "P", ReceivedAt: now, LastAddr: "198.51.100.1:2"}
+	if err := s.PutFriendRequest(ctx, direct); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.FriendRequest(ctx, p.ID); err != nil || r.Via != (identity.PeerID{}) {
+		t.Fatalf("direct request %+v %v", r, err)
+	}
+	forwarded := FriendRequest{ID: p.ID, PublicKey: p.Public, Name: "P", ReceivedAt: now.Add(time.Minute), Via: b.ID}
+	if err := s.PutFriendRequest(ctx, forwarded); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.FriendRequest(ctx, p.ID)
+	if err != nil || r.Via != b.ID || r.LastAddr != direct.LastAddr {
+		t.Fatalf("forwarded request %+v %v", r, err)
+	}
+	// A direct attempt again: no longer "via" anyone.
+	direct.ReceivedAt = now.Add(2 * time.Minute)
+	if err := s.PutFriendRequest(ctx, direct); err != nil {
+		t.Fatal(err)
+	}
+	if reqs, err := s.FriendRequests(ctx); err != nil || len(reqs) != 1 || reqs[0].Via != (identity.PeerID{}) {
+		t.Fatalf("requests %+v %v", reqs, err)
+	}
+}
+
 func TestDeleteFriendRequests(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

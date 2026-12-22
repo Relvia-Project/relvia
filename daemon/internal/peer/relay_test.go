@@ -376,7 +376,9 @@ func TestRelayStranger(t *testing.T) {
 	blk := &dialBlock{}
 	a := newNodeWith(t, "Alice", false, blk.opt)
 	c := newNodeWith(t, "Carol", true, blk.opt) // accepts friend requests, but not by relay
-	b := newNodeWith(t, "Bob", false, func(o *Options) { o.Relay = true })
+	// Bob doesn't pass requests on either (that's TestForwardedRequest):
+	// this is about the relay.
+	b := newNodeWith(t, "Bob", false, func(o *Options) { o.Relay, o.Introductions = true, false })
 	blk.block(a, c)
 	a.add(b)
 	b.add(a)

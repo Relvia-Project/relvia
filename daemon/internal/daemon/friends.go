@@ -161,6 +161,9 @@ func toAPIFriend(st peer.FriendStatus) api.Friend {
 	if st.RelayedBy != (identity.PeerID{}) {
 		out.RelayedBy = st.RelayedBy.String()
 	}
+	if st.RequestVia != (identity.PeerID{}) {
+		out.RequestVia = st.RequestVia.String()
+	}
 	if out.Addresses == nil {
 		out.Addresses = []string{}
 	}
@@ -420,12 +423,20 @@ func (f *friends) requests(ctx context.Context, _ *control.Session, _ json.RawMe
 	}
 	out := []api.FriendRequest{}
 	for _, r := range reqs {
-		out = append(out, api.FriendRequest{
-			ID: r.ID.String(), Fingerprint: r.ID.Fingerprint(), Name: r.Name,
-			Addresses: r.Addresses, Address: r.LastAddr, ReceivedAt: r.ReceivedAt,
-		})
+		out = append(out, toAPIRequest(r))
 	}
 	return out, nil
+}
+
+func toAPIRequest(r store.FriendRequest) api.FriendRequest {
+	out := api.FriendRequest{
+		ID: r.ID.String(), Fingerprint: r.ID.Fingerprint(), Name: r.Name,
+		Addresses: r.Addresses, Address: r.LastAddr, ReceivedAt: r.ReceivedAt,
+	}
+	if r.Via != (identity.PeerID{}) {
+		out.Via = r.Via.String()
+	}
+	return out
 }
 
 func (f *friends) acceptRequest(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {

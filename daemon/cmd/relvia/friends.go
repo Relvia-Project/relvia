@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -66,6 +67,24 @@ func displayName(f api.Friend) string {
 		return fmt.Sprintf("%s (%s)", f.Nickname, f.Name)
 	}
 	return f.Name
+}
+
+// namesOf maps friends' IDs to the names shown for them.
+func namesOf(list []api.Friend) map[string]string {
+	names := map[string]string{}
+	for _, f := range list {
+		names[f.ID] = displayName(f)
+	}
+	return names
+}
+
+// nameOr is a friend's name, or fallback for an ID that isn't a friend
+// (any more).
+func nameOr(names map[string]string, id, fallback string) string {
+	if n := names[id]; n != "" {
+		return n
+	}
+	return fallback
 }
 
 func friendStateText(f api.Friend) string {
@@ -133,10 +152,7 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 			fmt.Fprintln(out, "No friends yet. Add one with: relvia friends add CODE")
 			fmt.Fprintln(out, "Your own code is shown by: relvia id")
 		} else {
-			names := map[string]string{}
-			for _, f := range list {
-				names[f.ID] = displayName(f)
-			}
+			names := namesOf(list)
 			tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSTATUS\tREACH\tSHARED\tVERSION\tADDRESS")
 			var notes []string
@@ -146,6 +162,9 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 					addr = "(" + f.LastError + ")"
 				}
 				status := friendStateText(f)
+				if f.RequestSent && f.RequestVia != "" {
+					status += ", sent through " + nameOr(names, f.RequestVia, "a friend")
+				}
 				switch f.Via {
 				case "lan":
 					status += ", found on LAN"
@@ -296,10 +315,21 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 			fmt.Fprintln(out, "No pending friend requests.")
 			return nil
 		}
+		var names map[string]string
+		if slices.ContainsFunc(reqs, func(r api.FriendRequest) bool { return r.Via != "" }) {
+			var err error
+			if names, err = friendNames(g); err != nil {
+				return err
+			}
+		}
 		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "FINGERPRINT\tNAME\tFROM\tRECEIVED")
 		for _, r := range reqs {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Fingerprint, r.Name, r.Address, r.ReceivedAt.Local().Format(time.DateTime))
+			from := r.Address
+			if r.Via != "" {
+				from = "via " + nameOr(names, r.Via, "a friend")
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Fingerprint, r.Name, from, r.ReceivedAt.Local().Format(time.DateTime))
 		}
 		if err := tw.Flush(); err != nil {
 			return err

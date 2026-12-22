@@ -44,7 +44,11 @@ type FriendRequest struct {
 	Name       string
 	Addresses  []string
 	ReceivedAt time.Time // most recent attempt
-	LastAddr   string
+	// LastAddr is where the last direct attempt came from ("" if none).
+	LastAddr string
+	// Via is the friend who passed the request on, when it came through
+	// one rather than directly (zero for a direct request).
+	Via identity.PeerID
 }
 
 // BlockedPeer is a key whose friend requests are silently dropped.
@@ -192,25 +196,39 @@ func (s *Store) TouchFriend(ctx context.Context, id identity.PeerID, addr string
 // PutFriendRequest records (or refreshes) a pending request.
 func (s *Store) PutFriendRequest(ctx context.Context, r FriendRequest) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO friend_requests (peer_id, public_key, name, addresses, received_at, last_addr)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO friend_requests (peer_id, public_key, name, addresses, received_at, last_addr, via_friend)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(peer_id) DO UPDATE SET name = excluded.name, addresses = excluded.addresses,
-		   received_at = excluded.received_at, last_addr = excluded.last_addr`,
-		r.ID[:], r.PublicKey, r.Name, encodeAddrs(r.Addresses), unix(r.ReceivedAt), r.LastAddr)
+		   received_at = excluded.received_at,
+		   last_addr = CASE WHEN excluded.last_addr = '' THEN last_addr ELSE excluded.last_addr END,
+		   via_friend = excluded.via_friend`,
+		r.ID[:], r.PublicKey, r.Name, encodeAddrs(r.Addresses), unix(r.ReceivedAt), r.LastAddr, viaBytes(r.Via))
 	return err
 }
 
-const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr`
+// viaBytes stores a zero Via as an empty blob.
+func viaBytes(id identity.PeerID) []byte {
+	if id == (identity.PeerID{}) {
+		return []byte{}
+	}
+	return id[:]
+}
+
+const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr, via_friend`
 
 func scanRequest(sc interface{ Scan(...any) error }) (FriendRequest, error) {
 	var r FriendRequest
 	var id []byte
 	var addrs string
 	var at int64
-	if err := sc.Scan(&id, &r.PublicKey, &r.Name, &addrs, &at, &r.LastAddr); err != nil {
+	var via []byte
+	if err := sc.Scan(&id, &r.PublicKey, &r.Name, &addrs, &at, &r.LastAddr, &via); err != nil {
 		return r, err
 	}
 	r.ID, r.Addresses, r.ReceivedAt = peerID(id), decodeAddrs(addrs), fromUnix(at)
+	if len(via) > 0 {
+		r.Via = peerID(via)
+	}
 	return r, nil
 }
 

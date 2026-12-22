@@ -61,11 +61,11 @@ func TestAdmitRequest(t *testing.T) {
 	for i := range maxRequestsPerNet {
 		pending = append(pending, fakeRequest(t, fmt.Sprintf("203.0.113.%d:1", i+1), time.Hour))
 	}
-	if _, refusal := admitRequest(pending, "203.0.113.200:9"); refusal == "" {
+	if _, refusal := admitRequest(pending, store.FriendRequest{LastAddr: "203.0.113.200:9"}); refusal == "" {
 		t.Error("a fourth request from one /24 was admitted")
 	}
 	for _, addr := range []string{"203.0.114.1:9", "192.168.1.2:9", "127.0.0.1:9"} {
-		if evict, refusal := admitRequest(pending, addr); refusal != "" || evict != nil {
+		if evict, refusal := admitRequest(pending, store.FriendRequest{LastAddr: addr}); refusal != "" || evict != nil {
 			t.Errorf("%s: evict %v, refusal %q", addr, evict, refusal)
 		}
 	}
@@ -74,7 +74,7 @@ func TestAdmitRequest(t *testing.T) {
 	for i := range 10 {
 		local = append(local, fakeRequest(t, fmt.Sprintf("192.168.1.%d:1", i+1), time.Hour))
 	}
-	if _, refusal := admitRequest(local, "192.168.1.200:9"); refusal != "" {
+	if _, refusal := admitRequest(local, store.FriendRequest{LastAddr: "192.168.1.200:9"}); refusal != "" {
 		t.Errorf("LAN request refused: %s", refusal)
 	}
 
@@ -85,16 +85,16 @@ func TestAdmitRequest(t *testing.T) {
 		full = append(full, fakeRequest(t, publicAddr(i), time.Duration(i%37+1)*time.Hour))
 	}
 	full[42].ReceivedAt = time.Now().Add(-30 * 24 * time.Hour)
-	evict, refusal := admitRequest(full, "203.0.114.1:9")
+	evict, refusal := admitRequest(full, store.FriendRequest{LastAddr: "203.0.114.1:9"})
 	if refusal != "" || evict == nil || evict.ID != full[42].ID {
 		t.Fatalf("full list: evict %v, refusal %q; want request 42", evict, refusal)
 	}
 	// ... unless the network limit refuses the new one first.
-	if evict, refusal := admitRequest(full, publicAddr(7)); refusal != "" || evict == nil {
+	if evict, refusal := admitRequest(full, store.FriendRequest{LastAddr: publicAddr(7)}); refusal != "" || evict == nil {
 		t.Fatalf("one from a known /24: evict %v, refusal %q", evict, refusal)
 	}
 	full = append(full[:maxPendingRequests-3], pending...)
-	if evict, refusal := admitRequest(full, "203.0.113.200:9"); refusal == "" || evict != nil {
+	if evict, refusal := admitRequest(full, store.FriendRequest{LastAddr: "203.0.113.200:9"}); refusal == "" || evict != nil {
 		t.Fatalf("full list, /24 at its limit: evict %v, refusal %q", evict, refusal)
 	}
 }

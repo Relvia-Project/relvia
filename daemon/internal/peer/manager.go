@@ -171,6 +171,9 @@ type Options struct {
 	canDial func(netip.AddrPort) bool
 	// protocolVersion, in tests, replaces ProtocolVersion in our Hello.
 	protocolVersion uint32
+	// withoutFeatures, in tests, leaves these out of our Hello, as an
+	// older version would.
+	withoutFeatures []string
 }
 
 // FriendStatus is a friend with their live connection state.
@@ -186,8 +189,11 @@ type FriendStatus struct {
 	IntroducedBy identity.PeerID
 	RelayedBy    identity.PeerID
 	// RequestSent means our last attempt reached them but they haven't
-	// added us yet: it was recorded as a friend request.
+	// added us yet: it was recorded as a friend request. RequestVia is the
+	// friend who passed it on, when it got there through one (zero when
+	// our own connection reached them).
 	RequestSent bool
+	RequestVia  identity.PeerID
 	LastError   string
 	// Version is their software version, while connected ("" if they
 	// don't send it).
@@ -205,6 +211,7 @@ type friend struct {
 	sess        *session
 	dialing     bool
 	requestSent bool
+	requestVia  identity.PeerID
 	lastErr     string
 	// incompatible: lastErr is that they speak a newer protocol, so they
 	// were reached and there's no reachability to explain.
@@ -228,6 +235,8 @@ type friend struct {
 	relayTried   bool
 	relayFound   bool
 	relayHelpers int
+	// Requests passed on by friends (A side): our last attempt.
+	forwardAt time.Time
 }
 
 // Manager owns the peer endpoint and the in-memory trust state.
@@ -310,6 +319,12 @@ type Manager struct {
 	relayLim        *rate.Limiter
 	relayOfferLimit *bucket
 	circuits        map[*circuit]struct{}
+	// Friend requests passed on by friends (see forward.go), under mu.
+	forwards     map[uint64]*pendingForward
+	forwardWaits map[uint64]forwardWaiter
+	forwardPairs map[[2]identity.PeerID]time.Time
+	forwardLimit *bucket
+	requestFloor map[identity.PeerID]time.Time
 }
 
 // New creates a manager; call Start to bring it up.
@@ -324,7 +339,8 @@ func New(opts Options) *Manager {
 		opts.localAddrs = interfaceAddrs
 	}
 	features := slices.Clone(opts.Features)
-	features = append(features, FeatureReach, FeatureIntro, FeatureRelay)
+	features = append(features, FeatureReach, FeatureIntro, FeatureRelay, FeatureRequest)
+	features = slices.DeleteFunc(features, func(f string) bool { return slices.Contains(opts.withoutFeatures, f) })
 	return &Manager{
 		opts:       opts,
 		listenOn:   opts.Listen,
@@ -362,6 +378,11 @@ func New(opts Options) *Manager {
 		relayLim:        rate.NewLimiter(relayRate(opts.RelayLimit), relayBurst),
 		relayOfferLimit: newBucket(introBurst, introInterval),
 		circuits:        make(map[*circuit]struct{}),
+		forwards:        make(map[uint64]*pendingForward),
+		forwardWaits:    make(map[uint64]forwardWaiter),
+		forwardPairs:    make(map[[2]identity.PeerID]time.Time),
+		forwardLimit:    newBucket(introBurst, introInterval),
+		requestFloor:    make(map[identity.PeerID]time.Time),
 	}
 }
 
@@ -763,7 +784,7 @@ func (m *Manager) Online() []identity.PeerID {
 // --- Friend list -----------------------------------------------------------
 
 func (m *Manager) statusLocked(f *friend) FriendStatus {
-	st := FriendStatus{Friend: f.rec, State: Offline, RequestSent: f.requestSent, LastError: f.lastErr}
+	st := FriendStatus{Friend: f.rec, State: Offline, RequestSent: f.requestSent, RequestVia: f.requestVia, LastError: f.lastErr}
 	st.Addresses = slices.Clone(f.rec.Addresses)
 	st.Reach = classFromProto(pb.ReachClass(f.rec.ReachClass))
 	st.ReachPort = portFromProto(pb.PortStatus(f.rec.ReachPort))
@@ -778,7 +799,7 @@ func (m *Manager) statusLocked(f *friend) FriendStatus {
 		if f.sess.relayed() {
 			st.Address, st.RelayedBy = "", f.sess.relayedBy
 		}
-		st.RequestSent, st.LastError = false, ""
+		st.RequestSent, st.RequestVia, st.LastError = false, identity.PeerID{}, ""
 	case f.dialing:
 		st.State = Connecting
 	}
@@ -932,6 +953,7 @@ func (m *Manager) RemoveFriend(ctx context.Context, id identity.PeerID) error {
 		}
 		m.mu.Lock()
 		s = m.dropLocked(m.friends[id])
+		m.raiseRequestFloorLocked(id, time.Now())
 		m.mu.Unlock()
 		return nil
 	}()
@@ -1036,6 +1058,7 @@ func (m *Manager) Block(ctx context.Context, id identity.PeerID) error {
 		}
 		m.mu.Lock()
 		m.blocked[id] = true
+		m.raiseRequestFloorLocked(id, time.Now())
 		if isFriend {
 			sess = m.dropLocked(f)
 		}
@@ -1083,6 +1106,9 @@ func (m *Manager) RejectRequest(ctx context.Context, id identity.PeerID) error {
 		return ErrNotFound
 	}
 	if err == nil {
+		m.mu.Lock()
+		m.raiseRequestFloorLocked(id, time.Now())
+		m.mu.Unlock()
 		m.emit(Event{Kind: RequestsChanged, ID: id})
 	}
 	return err
@@ -1413,7 +1439,7 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 		return nil, errDuplicate
 	}
 	f.sess = s
-	f.requestSent, f.lastErr, f.incompatible = false, "", false
+	f.requestSent, f.requestVia, f.lastErr, f.incompatible = false, identity.PeerID{}, "", false
 	if link == nil && (!outgoing || via == "introduced") && f.introBy != (identity.PeerID{}) && time.Since(f.introByAt) < 2*dialTimeout {
 		s.via, s.introducedBy = "introduced", f.introBy
 	}
@@ -1609,6 +1635,13 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 					err, failed = nil, false
 				}
 			}
+			if err != nil {
+				// We can't reach them, and maybe never have: a friend of
+				// both may pass our friend request on.
+				if ferr := m.tryForwardRequest(ctx, f); ferr != nil {
+					err, failed = ferr, false
+				}
+			}
 			if failed {
 				m.countFailure(f)
 			}
@@ -1647,7 +1680,7 @@ func (m *Manager) refused(id identity.PeerID, err error) {
 	f, ok := m.friends[id]
 	changed := ok && f.sess == nil && (f.lastErr != err.Error() || !f.incompatible)
 	if changed {
-		f.requestSent, f.lastErr, f.incompatible = false, err.Error(), true
+		f.requestSent, f.requestVia, f.lastErr, f.incompatible = false, identity.PeerID{}, err.Error(), true
 	}
 	m.mu.Unlock()
 	if changed {
@@ -1671,9 +1704,14 @@ func (m *Manager) setDialing(f *friend, dialing bool, err error) {
 		}
 		var np *newerProtocolError
 		incompatible := errors.As(err, &np)
-		changed = changed || f.requestSent != req || f.lastErr != msg || f.incompatible != incompatible
+		var via identity.PeerID
+		var fe *forwardedError
+		if errors.As(err, &fe) {
+			via = fe.by
+		}
+		changed = changed || f.requestSent != req || f.requestVia != via || f.lastErr != msg || f.incompatible != incompatible
 		if f.sess == nil {
-			f.requestSent, f.lastErr, f.incompatible = req, msg, incompatible
+			f.requestSent, f.requestVia, f.lastErr, f.incompatible = req, via, msg, incompatible
 		}
 	}
 	id := f.rec.ID

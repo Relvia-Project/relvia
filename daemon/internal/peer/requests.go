@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
@@ -46,11 +47,22 @@ func requestNet(addr string) (netip.Prefix, bool) {
 	return p, err == nil
 }
 
-// admitRequest decides about a new request from addr, given the pending
-// ones (expired ones already gone). A non-empty refusal means drop it;
+// admitRequest decides about a new request r, given the pending ones
+// (expired ones already gone). A non-empty refusal means drop it;
 // otherwise evict, if set, must go first to make room.
-func admitRequest(pending []store.FriendRequest, addr string) (evict *store.FriendRequest, refusal string) {
-	if net, ok := requestNet(addr); ok {
+func admitRequest(pending []store.FriendRequest, r store.FriendRequest) (evict *store.FriendRequest, refusal string) {
+	if r.Via != (identity.PeerID{}) {
+		same := 0
+		for _, p := range pending {
+			if p.Via == r.Via {
+				same++
+			}
+		}
+		if same >= maxRequestsPerVia {
+			return nil, fmt.Sprintf("%d requests passed on by %s are already pending", same, r.Via.Fingerprint())
+		}
+	}
+	if net, ok := requestNet(r.LastAddr); ok {
 		same := 0
 		for _, r := range pending {
 			if n, ok := requestNet(r.LastAddr); ok && n == net {
@@ -93,7 +105,7 @@ func (m *Manager) saveRequest(ctx context.Context, r store.FriendRequest) (saved
 	}
 	isNew = !slices.ContainsFunc(pending, func(p store.FriendRequest) bool { return p.ID == r.ID })
 	if isNew {
-		evict, refusal := admitRequest(pending, r.LastAddr)
+		evict, refusal := admitRequest(pending, r)
 		if refusal != "" {
 			m.log.Info("dropping friend request", "peer", r.ID.Fingerprint(), "name", r.Name,
 				"addr", r.LastAddr, "reason", refusal)
@@ -145,7 +157,20 @@ func (m *Manager) sweepRequests() {
 // there were.
 func (m *Manager) RejectAllRequests(ctx context.Context) (int, error) {
 	m.reqMu.Lock()
+	pending, err := m.opts.Store.FriendRequests(ctx)
+	if err != nil {
+		m.reqMu.Unlock()
+		return 0, err
+	}
 	n, err := m.opts.Store.DeleteFriendRequests(ctx)
+	if err == nil {
+		now := time.Now()
+		m.mu.Lock()
+		for _, r := range pending {
+			m.raiseRequestFloorLocked(r.ID, now)
+		}
+		m.mu.Unlock()
+	}
 	m.reqMu.Unlock()
 	if n > 0 {
 		m.emit(Event{Kind: RequestsChanged})

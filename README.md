@@ -147,6 +147,11 @@ Only one of you has to do this. When your friend's Relvia connects, you get a fr
 the **Friends** tab, and accepting it adds them. You can turn friend requests off under
 **Settings ▸ Privacy**, and block anyone who sends requests you don't want.
 
+If their Relvia can't reach yours (your router doesn't let it in, or the code they used has an
+old address), a friend you both have can pass the request on. It then shows "Via" and that
+friend's name, and they only do this for people who are their friends too. They can't send
+requests in anyone else's name. On their side, the request reads "sent through" that friend.
+
 ### 4. Find and download files
 
 - **Search** looks through the files of all your friends, including those who are offline right
@@ -217,6 +222,10 @@ changes and you use a dynamic DNS name, add it there so it goes into your friend
 When two of your friends can't reach each other at all, Relvia can pass their connection through
 a third friend. Relaying is on by default, capped at 1 MiB/s, and can be turned off in
 **Settings ▸ Network**. The relaying friend can't read the traffic.
+
+Introductions also pass on friend requests: when a friend of yours adds someone else you know,
+and can't reach them, your Relvia passes their request on. Turning off introductions in
+**Settings ▸ Network** turns this off too.
 
 ## Back up your identity
 

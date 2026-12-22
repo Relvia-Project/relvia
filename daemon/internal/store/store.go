@@ -208,6 +208,10 @@ var migrations = []string{
 	// friend can see (SharesRevision).
 	`CREATE INDEX files_share_rev ON files (share_id, rev);
 	CREATE INDEX removed_files_share_rev ON removed_files (share_id, rev);`,
+
+	// 13: friend requests passed on by a mutual friend: who passed it on
+	// (empty for a request that came directly).
+	`ALTER TABLE friend_requests ADD COLUMN via_friend BLOB NOT NULL DEFAULT X'';`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

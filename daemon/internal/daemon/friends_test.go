@@ -13,6 +13,8 @@ import (
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/control"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/peer"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
 
 func call[T any](t *testing.T, c *control.Client, method string, params any) T {
@@ -261,5 +263,29 @@ func TestResolveFullID(t *testing.T) {
 	got := call[api.Share](t, c, "shares.update", api.ShareUpdateParams{ID: sh.ID, Friends: &[]string{id.ID.String()}})
 	if len(got.Friends) != 1 || got.Friends[0] != id.ID.String() {
 		t.Fatalf("share %+v", got)
+	}
+}
+
+// Who passed a request on reaches clients by ID, and is absent otherwise.
+func TestRequestViaToAPI(t *testing.T) {
+	a, _ := identity.Generate()
+	b, _ := identity.Generate()
+	direct := toAPIRequest(store.FriendRequest{ID: a.ID, Name: "Alice", LastAddr: "192.0.2.1:5"})
+	if direct.Via != "" || direct.Address != "192.0.2.1:5" {
+		t.Fatalf("direct request %+v", direct)
+	}
+	if r := toAPIRequest(store.FriendRequest{ID: a.ID, Name: "Alice", Via: b.ID}); r.Via != b.ID.String() {
+		t.Fatalf("passed-on request %+v", r)
+	}
+	st := peer.FriendStatus{Friend: store.Friend{ID: a.ID}, RequestSent: true, RequestVia: b.ID}
+	if f := toAPIFriend(st); !f.RequestSent || f.RequestVia != b.ID.String() {
+		t.Fatalf("friend %+v", f)
+	}
+	if f := toAPIFriend(peer.FriendStatus{Friend: store.Friend{ID: a.ID}, RequestSent: true}); f.RequestVia != "" {
+		t.Fatalf("direct request sent: %+v", f)
+	}
+	raw, _ := json.Marshal(direct)
+	if strings.Contains(string(raw), `"via"`) {
+		t.Fatalf("via sent for a direct request: %s", raw)
 	}
 }

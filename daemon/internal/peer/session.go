@@ -190,6 +190,12 @@ func (s *session) run() {
 			s.m.introAnswered(s, msg.IntroAnswer)
 		case *pb.Envelope_IntroReply:
 			s.m.introReplied(s, msg.IntroReply)
+		case *pb.Envelope_RequestForward:
+			s.m.forwardRequested(s, msg.RequestForward)
+		case *pb.Envelope_ForwardedRequest:
+			s.m.forwardedRequestReceived(s, msg.ForwardedRequest)
+		case *pb.Envelope_RequestForwardReply:
+			s.m.forwardReplied(s, msg.RequestForwardReply)
 		default:
 			// Messages for other components (file lists, ...); unknown
 			// ones from a newer version are ignored there.

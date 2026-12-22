@@ -259,8 +259,11 @@ type Friend struct {
 	LastSeenAt  *time.Time `json:"lastSeenAt,omitempty"`
 	AddedAt     time.Time  `json:"addedAt"`
 	// RequestSent: we reached them, but they haven't added us yet, so our
-	// connection was recorded as a friend request.
-	RequestSent bool `json:"requestSent"`
+	// connection was recorded as a friend request. RequestVia is the
+	// friend (an ID) who passed the request on, when our connection didn't
+	// reach them itself ("" otherwise; absent from older daemons).
+	RequestSent bool   `json:"requestSent"`
+	RequestVia  string `json:"requestVia,omitempty"`
 	// LastError is why the last connection attempt failed.
 	LastError string `json:"lastError,omitempty"`
 	// Version is their Relvia version, while they're online ("" if their
@@ -343,8 +346,12 @@ type FriendRequest struct {
 	Fingerprint string    `json:"fingerprint"`
 	Name        string    `json:"name"`
 	Addresses   []string  `json:"addresses"`
-	Address     string    `json:"address"` // where the request came from
+	Address     string    `json:"address"` // where the last direct attempt came from ("" if none)
 	ReceivedAt  time.Time `json:"receivedAt"`
+	// Via is the friend (an ID) who passed the request on, when it came
+	// through one rather than directly ("" otherwise; absent from older
+	// daemons).
+	Via string `json:"via,omitempty"`
 }
 
 // BlockedPeer is an entry of friends.blocked.
