@@ -103,6 +103,13 @@ type Indexer struct {
 	active  int       // running share jobs
 	hashing int       // files being hashed
 
+	// Files still being written (see settle.go), by absolute path.
+	touched      map[string]time.Time // when a watcher last saw them change
+	touchedSwept time.Time
+	postponed    map[string]bool // not hashed yet, to be looked at again
+	settleTime   time.Duration
+	settleSize   int64
+
 	filesTotal, filesDone, bytesTotal, bytesDone, errCount atomic.Int64
 }
 
@@ -125,6 +132,11 @@ func New(ctx context.Context, opts Options) *Indexer {
 		jobs: map[int64]*shareJob{},
 		vols: map[string]chan struct{}{},
 		errs: map[int64]string{},
+
+		touched:    map[string]time.Time{},
+		postponed:  map[string]bool{},
+		settleTime: settleTime,
+		settleSize: settleSize,
 	}
 	ix.SetIgnore(opts.Ignore)
 	for _, d := range opts.OwnFiles {
@@ -160,9 +172,13 @@ func ValidPattern(p string) bool {
 // share. Requests for a share that's already scanning are merged and run
 // when the current scan ends.
 func (ix *Indexer) Scan(sh store.Share, subdir string) {
-	subdir = strings.Trim(path.Clean("/"+subdir), "/")
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	ix.scanLocked(sh, subdir)
+}
+
+func (ix *Indexer) scanLocked(sh store.Share, subdir string) {
+	subdir = strings.Trim(path.Clean("/"+subdir), "/")
 	j := ix.jobs[sh.ID]
 	if j == nil {
 		j = &shareJob{pending: map[string]bool{}}
@@ -480,7 +496,7 @@ func (w *walker) count(ctx context.Context, rel, abs string) error {
 		return err
 	}
 	for _, f := range l.files {
-		if l.changed(f) {
+		if l.changed(f) && !w.ix.unsettled(filepath.Join(abs, f.name), f.stat) {
 			w.hash.expect(f.stat.Size)
 		}
 	}
@@ -518,7 +534,12 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 	for _, f := range l.files {
 		present[f.name] = true
 		if l.changed(f) {
-			if !w.hash.feed(ctx, walked{rel: joinRel(rel, f.name), abs: filepath.Join(abs, f.name), stat: f.stat}) {
+			file := walked{rel: joinRel(rel, f.name), abs: filepath.Join(abs, f.name), stat: f.stat}
+			if w.ix.unsettled(file.abs, file.stat) {
+				w.ix.postpone(w.sh.ID, file)
+				continue
+			}
+			if !w.hash.feed(ctx, file) {
 				return ctx.Err()
 			}
 		}
@@ -744,7 +765,8 @@ func (ix *Indexer) commit(ctx context.Context, out <-chan store.IndexedFile) err
 }
 
 // hashOne hashes a file, retrying if it changes underneath us. ok is false
-// if it couldn't be hashed (vanished, unreadable, kept changing, cancelled).
+// if it couldn't be hashed (vanished, unreadable, still being written,
+// cancelled).
 func (ix *Indexer) hashOne(ctx context.Context, h *hasher, sem chan struct{}, sh store.Share, w walked) (store.IndexedFile, bool) {
 	select {
 	case sem <- struct{}{}:
@@ -795,11 +817,15 @@ func (ix *Indexer) hashOne(ctx context.Context, h *hasher, sem chan struct{}, sh
 			ix.errCount.Add(1)
 			return store.IndexedFile{}, false
 		}
+		if ix.unsettled(w.abs, after) {
+			break
+		}
 		// Changed while hashing: account for the new size and try again.
 		ix.bytesTotal.Add(after.Size)
 		st = after
 	}
-	ix.opts.Log.Debug("file keeps changing, skipped for now", "path", w.abs)
+	ix.opts.Log.Debug("file is still being written, hashing it later", "path", w.abs)
+	ix.postpone(sh.ID, w)
 	return store.IndexedFile{}, false
 }
 

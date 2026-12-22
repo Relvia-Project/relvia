@@ -125,6 +125,9 @@ func (w *Watcher) Run(ctx context.Context) {
 				if rel, keep = w.locate(ev); !keep {
 					continue
 				}
+				if !ev.removed {
+					w.ix.Touched(ev.path)
+				}
 			}
 			if pending[ev.shareID] == nil {
 				pending[ev.shareID] = map[string]bool{}
