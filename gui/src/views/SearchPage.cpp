@@ -115,7 +115,10 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     m_proxy->setSortRole(SearchModel::SortRole);
     m_proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
     m_view->setModel(m_proxy);
-    m_view->setObjectName(u"searchResults"_s);
+    // The saved column layout is kept under this name. It changed when
+    // Name stopped filling the spare width, so an old layout does not
+    // bring back a Name column that cannot be resized.
+    m_view->setObjectName(u"searchResultList"_s);
     m_view->setUniformRowHeights(true);
     m_view->setAllColumnsShowFocus(true);
     m_view->setSortingEnabled(true);
@@ -125,12 +128,12 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->setAccessibleName(tr("Search results"));
     QHeaderView *hdr = m_view->header();
-    hdr->setStretchLastSection(false);
-    hdr->setSectionResizeMode(SearchModel::NameColumn, QHeaderView::Stretch);
+    // Every column can be dragged. The last one takes the spare width.
+    hdr->setStretchLastSection(true);
+    hdr->resizeSection(SearchModel::NameColumn, 380);
     hdr->resizeSection(SearchModel::SizeColumn, 85);
     hdr->resizeSection(SearchModel::TypeColumn, 85);
     hdr->resizeSection(SearchModel::SourcesColumn, 150);
-    hdr->resizeSection(SearchModel::FolderColumn, 220);
     // Double-click downloads; the arrow expands a result's copies.
     m_view->setExpandsOnDoubleClick(false);
     connect(m_view, &QTreeView::activated, this, &SearchPage::activate);

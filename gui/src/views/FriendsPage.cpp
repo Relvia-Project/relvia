@@ -68,8 +68,9 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_requests->setRootIsDecorated(false);
     m_requests->setUniformRowHeights(true);
     m_requests->setAllColumnsShowFocus(true);
-    m_requests->header()->setStretchLastSection(false);
-    m_requests->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    // Every column can be dragged. The last one takes the spare width.
+    m_requests->header()->setStretchLastSection(true);
+    m_requests->header()->resizeSection(0, 200);
     m_requests->header()->resizeSection(1, 190);
     m_requests->header()->resizeSection(2, 160);
     m_requests->header()->resizeSection(3, 150);
@@ -102,7 +103,10 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(FriendsModel::SortRole);
     m_view->setModel(m_proxy);
-    m_view->setObjectName(QStringLiteral("friends"));
+    // The saved column layout is kept under this name. It changed when
+    // Status stopped filling the spare width, so an old layout does not
+    // bring back a Status column that cannot be resized.
+    m_view->setObjectName(QStringLiteral("friendList"));
     m_view->setRootIsDecorated(false);
     m_view->setUniformRowHeights(true);
     m_view->setAllColumnsShowFocus(true);
@@ -112,14 +116,14 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->setAccessibleName(tr("Friends"));
     QHeaderView *hdr = m_view->header();
-    hdr->setStretchLastSection(false);
-    hdr->setSectionResizeMode(FriendsModel::StatusColumn, QHeaderView::Stretch);
+    // Every column can be dragged. The last one takes the spare width.
+    hdr->setStretchLastSection(true);
     hdr->resizeSection(FriendsModel::NameColumn, 170);
+    hdr->resizeSection(FriendsModel::StatusColumn, 220);
     hdr->resizeSection(FriendsModel::SharedColumn, 140);
     hdr->resizeSection(FriendsModel::LatencyColumn, 65);
     hdr->resizeSection(FriendsModel::ReachColumn, 120);
     hdr->resizeSection(FriendsModel::AddressColumn, 150);
-    hdr->resizeSection(FriendsModel::FingerprintColumn, 170);
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             &FriendsPage::updateActions);
 

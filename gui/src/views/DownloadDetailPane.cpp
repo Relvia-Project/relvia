@@ -158,9 +158,10 @@ DownloadDetailPane::DownloadDetailPane(TransfersService *transfers, FriendsServi
     m_sources->setFocusPolicy(Qt::NoFocus);
     m_sources->setAccessibleName(tr("Sources"));
     QHeaderView *h = m_sources->header();
-    h->setStretchLastSection(false);
+    // Every column can be dragged. The last one takes the spare width.
+    h->setStretchLastSection(true);
     h->resizeSection(FriendCol, 180);
-    h->setSectionResizeMode(StateCol, QHeaderView::Stretch);
+    h->resizeSection(StateCol, 160);
     for (int c : {HasCol, SpeedCol, RequestsCol, ReceivedCol, DamagedCol})
         h->resizeSection(c, 80);
 
