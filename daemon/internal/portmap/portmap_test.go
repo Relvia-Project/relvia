@@ -31,6 +31,7 @@ type fakePMP struct {
 	mu       sync.Mutex
 	mappings map[uint16]uint32 // internal port -> lifetime
 	requests int
+	deletes  int
 }
 
 func newFakePMP(t *testing.T, pmpOnly bool) *fakePMP {
@@ -99,6 +100,7 @@ func (f *fakePMP) record(internal uint16, life uint32) {
 	defer f.mu.Unlock()
 	if life == 0 {
 		delete(f.mappings, internal)
+		f.deletes++
 	} else {
 		f.mappings[internal] = life
 	}
@@ -109,6 +111,12 @@ func (f *fakePMP) has(internal uint16) bool {
 	defer f.mu.Unlock()
 	_, ok := f.mappings[internal]
 	return ok
+}
+
+func (f *fakePMP) deleted() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deletes
 }
 
 func loopbackGW() (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
@@ -149,6 +157,92 @@ func TestPCPMapping(t *testing.T) {
 	}
 }
 
+// waitSettled waits until the mapper isn't busy.
+func waitSettled(t *testing.T, m *Mapper) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); m.Busy(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still busy")
+		}
+	}
+}
+
+// TestRefreshKeepsMapping: a refresh renews a mapping that still fits
+// without closing the port, for each protocol, and says when it's done.
+func TestRefreshKeepsMapping(t *testing.T) {
+	pcp, pmp, igd := newFakePMP(t, false), newFakePMP(t, true), &fakeIGD{extIP: "203.0.113.20"}
+	for _, tc := range []struct {
+		proto   Protocol
+		opts    Options
+		deletes func() int
+	}{
+		{PCP, Options{Gateway: loopbackGW, PMPPort: pcp.port(), NoUPnP: true}, pcp.deleted},
+		{NATPMP, Options{Gateway: loopbackGW, PMPPort: pmp.port(), NoUPnP: true}, pmp.deleted},
+		{UPnP, Options{UPnPURL: startIGD(t, igd), NoPMP: true}, igd.deleted},
+	} {
+		t.Run(string(tc.proto), func(t *testing.T) {
+			settled := make(chan struct{}, 10)
+			tc.opts.Port = 47530
+			tc.opts.OnSettled = func() { settled <- struct{}{} }
+			m := New(tc.opts)
+			m.Start(context.Background())
+			defer m.Stop()
+			if !m.Busy() {
+				t.Error("not busy after Start")
+			}
+			<-settled
+			st, changes := m.Status(), m.Changes()
+			if st.State != StateMapped || st.Protocol != tc.proto || m.Busy() {
+				t.Fatalf("status %+v, busy %v", st, m.Busy())
+			}
+			time.Sleep(20 * time.Millisecond) // the clock's resolution on Windows
+			m.Refresh()
+			if !m.Busy() {
+				t.Error("not busy after Refresh")
+			}
+			<-settled
+			if got := m.Status(); got.External != st.External || !got.CheckedAt.After(st.CheckedAt) {
+				t.Errorf("not renewed: %+v, was %+v", got, st)
+			}
+			if n := tc.deletes(); n != 0 || m.Changes() != changes {
+				t.Errorf("mapping deleted %d times, %d changes", n, m.Changes()-changes)
+			}
+		})
+	}
+}
+
+// TestRefreshOnAnotherNetwork: a mapping on a router that is no longer the
+// default gateway is given up rather than renewed.
+func TestRefreshOnAnotherNetwork(t *testing.T) {
+	f := newFakePMP(t, false)
+	var mu sync.Mutex
+	gw := netip.MustParseAddr("127.0.0.1")
+	m := New(Options{Port: 47530, PMPPort: f.port(), NoUPnP: true, Gateway: func() (netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !gw.IsValid() {
+			return gw, fmt.Errorf("no default route")
+		}
+		return gw, nil
+	}})
+	m.Start(context.Background())
+	defer m.Stop()
+	waitState(t, m, StateMapped)
+	waitSettled(t, m)
+	changes := m.Changes()
+	mu.Lock()
+	gw = netip.Addr{}
+	mu.Unlock()
+	m.Refresh()
+	waitSettled(t, m)
+	if st := m.Status(); st.State != StateUnavailable {
+		t.Errorf("status %+v", st)
+	}
+	if f.has(47530) || m.Changes() == changes {
+		t.Error("old mapping kept")
+	}
+}
+
 func TestNATPMPFallback(t *testing.T) {
 	f := newFakePMP(t, true)
 	m := New(Options{Port: 47530, Gateway: loopbackGW, PMPPort: f.port(), NoUPnP: true})
@@ -185,6 +279,7 @@ type fakeIGD struct {
 	taken         map[uint16]bool // held by someone else
 	mappings      map[uint16]uint32
 	extIP         string
+	deletes       int
 }
 
 const rootDesc = `<?xml version="1.0"?>
@@ -286,10 +381,17 @@ func (g *fakeIGD) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		soapReply(w, action, "")
 	case "DeletePortMapping":
 		delete(g.mappings, port)
+		g.deletes++
 		soapReply(w, action, "")
 	default:
 		soapFault(w, 401, "Invalid Action")
 	}
+}
+
+func (g *fakeIGD) deleted() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.deletes
 }
 
 func (g *fakeIGD) count() int {

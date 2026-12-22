@@ -60,6 +60,8 @@ type Options struct {
 	// OnChange is called when the status changes, from the mapper's own
 	// goroutine (never from Start).
 	OnChange func(Status)
+	// OnSettled is called, likewise, when Busy turns false, after OnChange.
+	OnSettled func()
 
 	// For tests: the router's address, its NAT-PMP/PCP port, and a UPnP
 	// device URL used instead of SSDP discovery. NoUPnP and NoPMP turn a
@@ -103,6 +105,11 @@ type Mapper struct {
 	mu     sync.Mutex
 	status Status
 	cur    *mapping
+	// requested counts the attempts asked for (by Start and Refresh), and
+	// handled is its value when the last finished attempt began.
+	requested, handled uint64
+	replacing          bool // the mapping was lost, and a new one is sought
+	changes            uint64
 }
 
 // New creates a mapper; Start begins mapping.
@@ -128,6 +135,7 @@ func (m *Mapper) Start(ctx context.Context) {
 	// start a mapper while holding a lock that OnChange takes.
 	m.mu.Lock()
 	m.status = Status{State: StateProbing}
+	m.requested++
 	m.mu.Unlock()
 	go m.run(ctx)
 }
@@ -142,12 +150,36 @@ func (m *Mapper) Stop() {
 	m.cancel = nil
 }
 
-// Refresh redoes the mapping soon, e.g. after a network change.
+// Refresh checks the mapping soon, e.g. after a network change: one that
+// still fits is renewed in place, so the port stays open meanwhile, and
+// otherwise a new one is sought. The mapper is Busy from now until then.
 func (m *Mapper) Refresh() {
+	m.mu.Lock()
+	m.requested++
+	m.mu.Unlock()
 	select {
 	case m.refresh <- struct{}{}:
 	default:
 	}
+}
+
+// Busy reports whether the mapping may be about to change: it's being made,
+// refreshed or replaced. Routine renewals, and looking again now and then
+// for a router that didn't answer, don't count.
+func (m *Mapper) Busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.busyLocked()
+}
+
+func (m *Mapper) busyLocked() bool { return m.replacing || m.requested != m.handled }
+
+// Changes counts the times the port was, or may have been, opened or closed.
+// If it's the same before and after something, the mapping stayed as it was.
+func (m *Mapper) Changes() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.changes
 }
 
 // Status returns the current state.
@@ -161,6 +193,9 @@ func (m *Mapper) setStatus(st Status) {
 	m.mu.Lock()
 	old := m.status
 	m.status = st
+	if old.State != st.State || old.External != st.External {
+		m.changes++
+	}
 	m.mu.Unlock()
 	if old.State != st.State || old.External != st.External || old.Error != st.Error ||
 		old.RouterExternalIP != st.RouterExternalIP || old.Protocol != st.Protocol {
@@ -173,21 +208,59 @@ func (m *Mapper) setStatus(st Status) {
 func (m *Mapper) run(ctx context.Context) {
 	defer close(m.done)
 	for {
+		m.mu.Lock()
+		handling := m.requested
+		m.mu.Unlock()
 		next := m.attempt(ctx)
+		m.settle(ctx, handling)
 		t := time.NewTimer(next)
 		select {
 		case <-t.C:
 		case <-m.refresh:
 			t.Stop()
-			// The network changed: the old mapping may be on a router we
-			// can no longer reach, so start afresh.
-			m.release()
+			m.releaseUnfit()
 		case <-ctx.Done():
 			t.Stop()
 			m.release()
 			m.setStatus(Status{State: StateOff})
 			return
 		}
+	}
+}
+
+// settle ends an attempt that began after handling requests.
+func (m *Mapper) settle(ctx context.Context, handling uint64) {
+	m.mu.Lock()
+	was := m.busyLocked()
+	m.handled, m.replacing = handling, false
+	settled := was && !m.busyLocked()
+	m.mu.Unlock()
+	if settled && ctx.Err() == nil && m.opts.OnSettled != nil {
+		m.opts.OnSettled()
+	}
+}
+
+// releaseUnfit drops the mapping if it was made on another network: it's on
+// a router that is no longer ours, or leads to an address we no longer have.
+// Renewing it could then succeed and still be of no use.
+func (m *Mapper) releaseUnfit() {
+	m.mu.Lock()
+	cur := m.cur
+	m.mu.Unlock()
+	if cur == nil {
+		return
+	}
+	fits := false
+	if cur.proto == UPnP {
+		mapped, err := igdLocalAddr(cur.igd)
+		now, err2 := localAddrTowards(netip.AddrPortFrom(cur.gateway, 80))
+		fits = err == nil && err2 == nil && mapped == now
+	} else {
+		gw, err := m.opts.Gateway()
+		fits = err == nil && gw == cur.gateway
+	}
+	if !fits {
+		m.release()
 	}
 }
 
@@ -210,8 +283,9 @@ func (m *Mapper) attempt(ctx context.Context) time.Duration {
 		}
 		m.log.Info("port mapping renewal failed; probing again", "protocol", cur.proto, "err", err)
 		m.mu.Lock()
-		m.cur = nil
+		m.replacing = true
 		m.mu.Unlock()
+		m.release()
 	}
 
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -420,6 +494,9 @@ func (m *Mapper) release() {
 	m.mu.Lock()
 	cur := m.cur
 	m.cur = nil
+	if cur != nil {
+		m.changes++
+	}
 	m.mu.Unlock()
 	if cur == nil {
 		return
