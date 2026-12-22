@@ -35,6 +35,15 @@ class TestFriends : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    // A request without a name is told apart by its fingerprint.
+    void requestWithoutName()
+    {
+        QJsonObject o{{"id", "R1"}, {"fingerprint", "ABCD-EFGH"}, {"name", "Alice"}};
+        QCOMPARE(FriendRequest::fromJson(o).displayName(), u"Alice"_s);
+        o["name"] = "";
+        QCOMPARE(FriendRequest::fromJson(o).displayName(), u"ABCD-EFGH"_s);
+    }
+
     // A friend's colour is the same in every run of the GUI (qHash isn't),
     // so the chunk map and the website's screenshots keep it.
     void friendColorIsStable()

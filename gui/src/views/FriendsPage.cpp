@@ -256,7 +256,7 @@ void FriendsPage::updateRequests()
     for (const FriendRequest &r : reqs) {
         auto *item = new QTreeWidgetItem(m_requests);
         item->setData(0, Qt::UserRole, r.id);
-        item->setText(0, r.name.isEmpty() ? tr("(no name)") : r.name);
+        item->setText(0, r.displayName());
         item->setText(1, r.fingerprint);
         item->setFont(1, Ui::monospaceFont());
         const Friend *via = r.via.isEmpty() ? nullptr : m_service->findFriend(r.via);

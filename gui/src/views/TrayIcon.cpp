@@ -225,7 +225,7 @@ void TrayIcon::onRequestsChanged()
     for (const FriendRequest &r : m_friends->requests()) {
         now.insert(r.id);
         if (m_requestsKnown && !m_requests.contains(r.id))
-            fresh.append(r.name);
+            fresh.append(r.displayName());
     }
     m_requests = now;
     m_requestsKnown = true;

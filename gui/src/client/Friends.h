@@ -107,6 +107,8 @@ struct FriendRequest
     // it came directly, and from older daemons).
     QString via;
 
+    // Their name, or who they are if they gave none.
+    QString displayName() const { return name.isEmpty() ? fingerprint : name; }
     static FriendRequest fromJson(const QJsonObject &o);
 };
 
