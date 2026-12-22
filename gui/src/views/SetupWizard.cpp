@@ -316,13 +316,8 @@ private:
             return;
         m_client->rpc()->call(u"net.status"_s, QJsonValue(), this, [this](const QJsonValue &v) {
             const QJsonObject s = v.toObject();
-            const QString cls = s.value("class"_L1).toString();
-            const QString port = s.value("port"_L1).toString();
-            QColor colour = StatusIcon::pending();
-            if (port == "closed"_L1 || cls == "symmetric"_L1 || cls == "cgnat"_L1)
-                colour = QColor(0xd0, 0x45, 0x3a);
-            else if (cls == "public"_L1 || cls == "mapped"_L1 || port == "open"_L1 || port == "mapped"_L1)
-                colour = StatusIcon::online();
+            const QColor colour = StatusIcon::reachability(s.value("class"_L1).toString(),
+                                                           s.value("port"_L1).toString());
             m_icon->setPixmap(StatusIcon::dot(colour, 14).pixmap(14, 14));
             m_summary->setText(s.value("summary"_L1).toString());
             QString html = s.value("explanation"_L1).toString().toHtmlEscaped();

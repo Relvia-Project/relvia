@@ -7,6 +7,8 @@
 #include <QPalette>
 #include <QPixmap>
 
+using namespace Qt::StringLiterals;
+
 namespace StatusIcon {
 
 QColor online()
@@ -22,6 +24,16 @@ QColor pending()
 QColor offline()
 {
     return QGuiApplication::palette().color(QPalette::PlaceholderText);
+}
+
+QColor reachability(const QString &reachClass, const QString &port)
+{
+    // A public address alone isn't green: a firewall may still block the port.
+    if (port == "open"_L1 || port == "mapped"_L1)
+        return online();
+    if (port == "closed"_L1 || reachClass == "symmetric"_L1 || reachClass == "cgnat"_L1)
+        return QColor(0xd0, 0x45, 0x3a);
+    return pending();
 }
 
 namespace {

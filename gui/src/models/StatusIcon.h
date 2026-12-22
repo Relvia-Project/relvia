@@ -11,6 +11,10 @@ QColor online();
 QColor pending(); // connecting, waiting
 QColor offline();
 
+// How reachable we are, from net.status: green when friends can reach us,
+// amber when only some can or it isn't known, red when hardly anyone can.
+QColor reachability(const QString &reachClass, const QString &port);
+
 // Text colour for friends' files we already have: the normal text colour
 // tinted green, so it stays readable in light and dark themes.
 QColor alreadyHave();

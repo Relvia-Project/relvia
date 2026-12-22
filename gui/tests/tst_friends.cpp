@@ -43,6 +43,19 @@ private Q_SLOTS:
         QVERIFY(StatusIcon::friendColor(u"friend-one"_s) != StatusIcon::friendColor(u"friend-two"_s));
     }
 
+    // A public address whose port hasn't been tested isn't shown as fine.
+    void reachabilityColor()
+    {
+        QCOMPARE(StatusIcon::reachability(u"public"_s, u"unknown"_s), StatusIcon::pending());
+        QCOMPARE(StatusIcon::reachability(u"public"_s, u"open"_s), StatusIcon::online());
+        QCOMPARE(StatusIcon::reachability(u"mapped"_s, u"mapped"_s), StatusIcon::online());
+        QCOMPARE(StatusIcon::reachability(u"nat"_s, u"unknown"_s), StatusIcon::pending());
+        QCOMPARE(StatusIcon::reachability(u"unknown"_s, u"unknown"_s), StatusIcon::pending());
+        const QColor red = StatusIcon::reachability(u"cgnat"_s, u"unknown"_s);
+        QVERIFY(red != StatusIcon::pending() && red != StatusIcon::online());
+        QCOMPARE(StatusIcon::reachability(u"public"_s, u"closed"_s), red);
+    }
+
     void parseJson()
     {
         const QJsonObject o{
