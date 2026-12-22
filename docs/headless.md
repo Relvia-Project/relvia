@@ -160,11 +160,12 @@ online, `relvia net check` asks them to test your port.
 A NAS that is always on and reachable makes a good **relay**: when two of your friends can't
 connect to each other at all (for example both behind carrier-grade NAT), Relvia can pass their
 connection through it. Their traffic stays encrypted between them; the NAS only sees how much
-passes. Relaying is off until you turn it on, and is capped (1 MiB/s by default, for everything
-relayed together):
+passes. Relaying is on by default, and is capped (1 MiB/s by default, for everything relayed
+together). To raise the cap, or to turn relaying off:
 
 ```sh
-relvia net set --relay on --relay-limit 2MiB/s
+relvia net set --relay-limit 2MiB/s
+relvia net set --relay off
 ```
 
 `relvia net` then lists the connections it relays now.

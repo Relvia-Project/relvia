@@ -209,8 +209,8 @@ running Relvia.
 changes and you use a dynamic DNS name, add it there so it goes into your friend code.
 
 When two of your friends can't reach each other at all, Relvia can pass their connection through
-a third friend who has turned on relaying (it's off by default). The relaying friend can't read
-the traffic.
+a third friend. Relaying is on by default, capped at 1 MiB/s, and can be turned off in
+**Settings ▸ Network**. The relaying friend can't read the traffic.
 
 ## Back up your identity
 

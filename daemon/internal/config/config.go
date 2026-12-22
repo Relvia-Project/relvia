@@ -98,7 +98,7 @@ type PeerConfig struct {
 	STUN        *bool    `toml:"stun"`
 	STUNServers []string `toml:"stun_servers"`
 	// Relay carries connections between friends who can't reach each other
-	// any other way (default false), within RelayLimit bytes per second
+	// any other way (default true), within RelayLimit bytes per second
 	// over all of them (default 1 MiB/s; 0: no cap).
 	Relay      *bool  `toml:"relay"`
 	RelayLimit *int64 `toml:"relay_limit"`
@@ -151,7 +151,7 @@ listen = ":47530"
 # Relay connections between friends of yours who can't reach each other any
 # other way. The traffic stays encrypted end to end; you see only how much
 # passes. relay_limit caps it, in bytes per second over all of them (0: no cap).
-# relay = false
+# relay = true
 # relay_limit = 1048576
 
 [index]

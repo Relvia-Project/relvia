@@ -117,12 +117,9 @@ func loadNetSettings(ctx context.Context, db *store.Store, cfg config.PeerConfig
 	if len(ns.stunServers) == 0 {
 		ns.stunServers = nil
 	}
-	// Relaying costs the relaying friend bandwidth: off unless asked for.
-	relayDef := cfg.Relay
-	if relayDef == nil {
-		relayDef = new(bool)
-	}
-	if ns.relay, err = boolSetting(ctx, db, settingNetRelay, relayDef); err != nil {
+	// On by default, so friends who can't reach each other still connect;
+	// the relay limit caps what it costs.
+	if ns.relay, err = boolSetting(ctx, db, settingNetRelay, cfg.Relay); err != nil {
 		return ns, err
 	}
 	ns.relayLimit = peer.DefaultRelayLimit
