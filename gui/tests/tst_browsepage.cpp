@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "FakeDaemon.h"
+#include "client/DaemonClient.h"
+#include "client/FileLists.h"
+#include "client/FriendsService.h"
+#include "client/MappingHealth.h"
+#include "client/SharesService.h"
+#include "client/TransfersService.h"
+#include "views/BrowsePage.h"
+#include "views/DownloadActions.h"
+#include "views/FileActions.h"
+#include "views/FilterHeader.h"
+
+#include <QAction>
+#include <QComboBox>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QSortFilterProxyModel>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTreeView>
+
+#include <memory>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QJsonObject file(const QString &name, const QString &kind)
+{
+    return {{u"name"_s, name},
+            {u"size"_s, 1000},
+            {u"modTime"_s, u"2026-12-01T10:00:00Z"_s},
+            {u"hash"_s, u"00ff"_s + name},
+            {u"kind"_s, kind}};
+}
+
+// My Shares: one share, Music, holding a folder and three files.
+QJsonValue browseReply(const QJsonValue &params)
+{
+    const QJsonObject p = params.toObject();
+    const qint64 share = p.value(u"shareId"_s).toInteger();
+    const QString path = p.value(u"path"_s).toString();
+    if (share == 0)
+        return QJsonObject{{u"folders"_s, QJsonArray{QJsonObject{{u"shareId"_s, 1},
+                                                                 {u"name"_s, u"Music"_s},
+                                                                 {u"files"_s, 4},
+                                                                 {u"bytes"_s, 4000},
+                                                                 {u"hasFolders"_s, true}}}}};
+    QJsonObject l{{u"shareId"_s, 1}, {u"shareName"_s, u"Music"_s}, {u"path"_s, path}};
+    if (path.isEmpty()) {
+        l.insert(u"folders"_s, QJsonArray{QJsonObject{{u"shareId"_s, 1},
+                                                      {u"name"_s, u"Albums"_s},
+                                                      {u"files"_s, 1},
+                                                      {u"bytes"_s, 1000},
+                                                      {u"hasFolders"_s, false}}});
+        l.insert(u"files"_s, QJsonArray{file(u"Track 01.mp3"_s, u"audio"_s), file(u"Track 02.mp3"_s, u"audio"_s),
+                                        file(u"notes.txt"_s, u"document"_s)});
+    } else {
+        l.insert(u"files"_s, QJsonArray{file(u"Live.flac"_s, u"audio"_s)});
+    }
+    return l;
+}
+
+QStringList names(const QTreeView *view)
+{
+    QStringList out;
+    for (int row = 0; row < view->model()->rowCount(); ++row)
+        out << view->model()->index(row, 0).data().toString();
+    return out;
+}
+
+} // namespace
+
+class TestBrowsePage : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settingsDir;
+    std::unique_ptr<FakeDaemon> m_daemon;
+    std::unique_ptr<DaemonClient> m_client;
+    std::unique_ptr<FriendsService> m_friends;
+    std::unique_ptr<FileListService> m_lists;
+    std::unique_ptr<SharesService> m_shares;
+    std::unique_ptr<TransfersService> m_transfers;
+    std::unique_ptr<MappingHealth> m_health;
+    std::unique_ptr<FileActions> m_files;
+    std::unique_ptr<DownloadActions> m_downloads;
+    std::unique_ptr<BrowsePage> m_page;
+    QTreeView *m_view = nullptr;
+    FilterHeader *m_header = nullptr;
+
+    QLabel *noMatchesLabel() const
+    {
+        for (QLabel *l : m_view->viewport()->findChildren<QLabel *>())
+            if (l->isVisible())
+                return l;
+        return nullptr;
+    }
+
+    QPoint buttonCenter() const { return m_header->buttonRect().center(); }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        // The page keeps its layout in QSettings: not in the real ones.
+        QVERIFY(m_settingsDir.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+    }
+
+    void init()
+    {
+        m_daemon = std::make_unique<FakeDaemon>();
+        m_daemon->on("daemon.status", [](const QJsonValue &, bool &) {
+            return QJsonObject{{"version", "9.9.9"},   {"apiVersion", 1},          {"pid", 1},
+                               {"hostname", "nas"},    {"os", "linux"},            {"arch", "amd64"},
+                               {"startedAt", "2026-12-17T10:00:00Z"},              {"uptimeSeconds", 5},
+                               {"dataDir", "/config"}, {"pathSeparator", "/"},
+                               {"features", QJsonArray{"shares.browse"}}};
+        });
+        m_daemon->on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        m_daemon->on("identity.get", [](const QJsonValue &, bool &) { return QJsonObject{{"name", "Me"}}; });
+        m_daemon->on("friends.list", [](const QJsonValue &, bool &) { return QJsonArray(); });
+        m_daemon->on("friends.requests", [](const QJsonValue &, bool &) { return QJsonArray(); });
+        m_daemon->on("friends.getSettings", [](const QJsonValue &, bool &) { return QJsonObject(); });
+        m_daemon->on("shares.list", [](const QJsonValue &, bool &) { return QJsonArray(); });
+        m_daemon->on("shares.browse", [](const QJsonValue &params, bool &) { return browseReply(params); });
+        QVERIFY(m_daemon->listen());
+
+        m_client = std::make_unique<DaemonClient>();
+        m_client->setProfile(ConnectionProfile::makeLocal(m_daemon->name()));
+        m_friends = std::make_unique<FriendsService>(m_client.get());
+        m_lists = std::make_unique<FileListService>(m_client.get());
+        m_shares = std::make_unique<SharesService>(m_client.get());
+        m_transfers = std::make_unique<TransfersService>(m_client.get());
+        m_health = std::make_unique<MappingHealth>(m_client.get());
+        m_files = std::make_unique<FileActions>(m_client.get(), m_health.get());
+        m_downloads = std::make_unique<DownloadActions>(m_transfers.get(), m_shares.get(), m_files.get());
+        m_page = std::make_unique<BrowsePage>(m_friends.get(), m_lists.get(), m_shares.get(), m_downloads.get());
+        m_view = m_page->findChild<QTreeView *>(u"browseFiles"_s);
+        QVERIFY(m_view);
+        m_header = qobject_cast<FilterHeader *>(m_view->header());
+        QVERIFY(m_header);
+        m_page->resize(900, 500);
+        m_page->show();
+        QVERIFY(QTest::qWaitForWindowExposed(m_page.get()));
+
+        m_client->start();
+        // With no friends the page opens My Shares, once everything has
+        // loaded (until then it may start over at the top).
+        QVERIFY(QTest::qWaitFor([&] { return m_friends->isLoaded() && m_lists->canBrowseOwn(); }, 10000));
+        auto *friendCombo = m_page->findChild<QComboBox *>();
+        QVERIFY(friendCombo);
+        QCOMPARE(friendCombo->currentData().toString(), BrowsePage::OwnId);
+        QTRY_COMPARE(names(m_view), QStringList({u"Music"_s}));
+        m_page->showLocation(BrowsePage::OwnId, 1, {});
+        QTRY_COMPARE(names(m_view), QStringList({u"Albums"_s, u"notes.txt"_s, u"Track 01.mp3"_s, u"Track 02.mp3"_s}));
+    }
+
+    void cleanup()
+    {
+        m_page.reset();
+        m_downloads.reset();
+        m_files.reset();
+        m_health.reset();
+        m_transfers.reset();
+        m_shares.reset();
+        m_lists.reset();
+        m_friends.reset();
+        m_client.reset();
+        m_daemon.reset();
+    }
+
+    // Files and folders both, ignoring case.
+    void filtersFilesAndFolders()
+    {
+        QSignalSpy changed(m_header, &FilterHeader::filterChanged);
+        m_header->setFilterText(u"track"_s);
+        QCOMPARE(names(m_view), QStringList({u"Track 01.mp3"_s, u"Track 02.mp3"_s}));
+        m_header->setFilterText(u"ALB"_s);
+        QCOMPARE(names(m_view), QStringList({u"Albums"_s}));
+        m_header->setFilterText(u"ALB"_s);
+        QCOMPARE(changed.size(), 2);
+        m_header->setFilterText({});
+        QCOMPARE(m_view->model()->rowCount(), 4);
+    }
+
+    // The button opens the filter instead of sorting by name; the rest of
+    // the section still sorts.
+    void buttonOpensFilterWithoutSorting()
+    {
+        QVERIFY(!m_header->buttonRect().isEmpty());
+        QSignalSpy clicked(m_header, &QHeaderView::sectionClicked);
+        QCOMPARE(m_header->sortIndicatorOrder(), Qt::AscendingOrder);
+
+        QTest::mouseClick(m_header->viewport(), Qt::LeftButton, {}, buttonCenter());
+        QCOMPARE(clicked.size(), 0);
+        QCOMPARE(m_header->sortIndicatorOrder(), Qt::AscendingOrder);
+        auto *edit = m_header->findChild<QLineEdit *>();
+        QVERIFY(edit);
+        QVERIFY(edit->isVisible());
+
+        QTest::keyClicks(edit, u"notes"_s);
+        QCOMPARE(m_header->filterText(), u"notes"_s);
+        QCOMPARE(names(m_view), QStringList({u"notes.txt"_s}));
+        // Escape closes the popup and keeps the filter.
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QTRY_VERIFY(!edit->isVisible());
+        QCOMPARE(m_header->filterText(), u"notes"_s);
+
+        // Left of the button, the section sorts as before.
+        QTest::mouseClick(m_header->viewport(), Qt::LeftButton, {},
+                          QPoint(m_header->sectionViewportPosition(0) + 20, buttonCenter().y()));
+        QCOMPARE(clicked.size(), 1);
+        QCOMPARE(m_header->sortIndicatorOrder(), Qt::DescendingOrder);
+    }
+
+    void shortcutOpensFilter()
+    {
+        QAction *find = nullptr;
+        for (QAction *a : m_page->actions())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F))
+                find = a;
+        QVERIFY(find);
+        // Not Ctrl+F: that's the main window's Find Files.
+        QCOMPARE(find->shortcutContext(), Qt::WindowShortcut);
+        find->trigger();
+        auto *edit = m_header->findChild<QLineEdit *>();
+        QVERIFY(edit);
+        QVERIFY(edit->isVisible());
+        edit->parentWidget()->close();
+    }
+
+    void rightClickClearsFilter()
+    {
+        m_header->setFilterText(u"track"_s);
+        QSignalSpy clicked(m_header, &QHeaderView::sectionClicked);
+        QTest::mouseClick(m_header->viewport(), Qt::RightButton, {}, buttonCenter());
+        QCOMPARE(m_header->filterText(), QString());
+        QCOMPARE(m_view->model()->rowCount(), 4);
+        QCOMPARE(clicked.size(), 0);
+    }
+
+    // The list stays (with the header and its button) and says why it's
+    // empty, with a link that clears the filter.
+    void noMatchesSaysSo()
+    {
+        QVERIFY(!noMatchesLabel());
+        m_header->setFilterText(u"zzz"_s);
+        QCOMPARE(m_view->model()->rowCount(), 0);
+        QVERIFY(m_view->isVisible());
+        QLabel *label = noMatchesLabel();
+        QVERIFY(label);
+        QVERIFY2(label->text().contains(u"No matches for “zzz”"_s), qPrintable(label->text()));
+        Q_EMIT label->linkActivated(u"clear"_s);
+        QCOMPARE(m_header->filterText(), QString());
+        QCOMPARE(m_view->model()->rowCount(), 4);
+        QVERIFY(!noMatchesLabel());
+    }
+
+    // A filter is for one folder: opening another clears it.
+    void folderChangeClearsFilter()
+    {
+        m_header->setFilterText(u"alb"_s);
+        QCOMPARE(names(m_view), QStringList({u"Albums"_s}));
+        Q_EMIT m_view->activated(m_view->model()->index(0, 0));
+        QTRY_COMPARE(names(m_view), QStringList({u"Live.flac"_s}));
+        QCOMPARE(m_header->filterText(), QString());
+    }
+};
+
+QTEST_MAIN(TestBrowsePage)
+#include "tst_browsepage.moc"

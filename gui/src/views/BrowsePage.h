@@ -9,6 +9,7 @@
 #include <functional>
 
 class DownloadActions;
+class FilterHeader;
 class FileListService;
 class FriendsService;
 struct Friend;
@@ -98,6 +99,9 @@ private:
     // Marks files we have or are downloading.
     void updateFileStates();
 
+    // Shows "No matches" over the list when the filter hides everything.
+    void updateNoMatches();
+
     void copyNames();
     void copyHashes();
 
@@ -117,6 +121,8 @@ private:
     QStandardItemModel *m_treeModel;
     QStackedWidget *m_contentStack;
     QTreeView *m_view;
+    FilterHeader *m_header;
+    QLabel *m_noMatches;
     QStandardItemModel *m_model;
     QSortFilterProxyModel *m_proxy;
     QWidget *m_messagePage;

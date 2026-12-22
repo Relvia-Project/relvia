@@ -33,6 +33,21 @@ target_link_libraries(tst_firstrun PRIVATE relvia_client relvia_models Qt6::Widg
 add_test(NAME firstrun COMMAND tst_firstrun)
 set_tests_properties(firstrun PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
+qt_add_executable(tst_browsepage
+    tst_browsepage.cpp
+    ../src/views/AppSettings.cpp
+    ../src/views/BrowsePage.cpp
+    ../src/views/DownloadActions.cpp
+    ../src/views/FileActions.cpp
+    ../src/views/FilterHeader.cpp
+    ../src/views/LeftEdgeResize.cpp
+    ../src/views/RemoteFolderDialog.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_browsepage PRIVATE ../src)
+target_link_libraries(tst_browsepage PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME browsepage COMMAND tst_browsepage)
+set_tests_properties(browsepage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
 qt_add_executable(tst_leftedgeresize
     tst_leftedgeresize.cpp
     ../src/views/LeftEdgeResize.cpp)

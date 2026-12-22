@@ -7,6 +7,7 @@
 #include "views/AppSettings.h"
 #include "views/DownloadActions.h"
 #include "views/FileActions.h"
+#include "views/FilterHeader.h"
 #include "models/StatusIcon.h"
 #include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
@@ -116,6 +117,8 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     , m_treeModel(new QStandardItemModel(this))
     , m_contentStack(new QStackedWidget(this))
     , m_view(new QTreeView(this))
+    , m_header(new FilterHeader(NameColumn, m_view))
+    , m_noMatches(new QLabel(m_view->viewport()))
     , m_model(new QStandardItemModel(0, ContentColumnCount, this))
     , m_proxy(new QSortFilterProxyModel(this))
     , m_messagePage(new QWidget(this))
@@ -192,6 +195,10 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     m_model->setSortRole(ContentSortRole);
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(ContentSortRole);
+    m_proxy->setFilterKeyColumn(NameColumn);
+    m_proxy->setFilterRole(NameRole);
+    m_proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    m_view->setHeader(m_header);
     m_view->setModel(m_proxy);
     m_view->setRootIsDecorated(false);
     m_view->setUniformRowHeights(true);
@@ -210,6 +217,33 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     hdr->resizeSection(ModifiedColumn, 140);
     LeftEdgeResize::install(hdr);
     connect(m_view, &QTreeView::activated, this, &BrowsePage::openIndex);
+
+    // Filter by name, from the button in the Name header or Ctrl+Shift+F
+    // (Ctrl+F is Find Files).
+    connect(m_header, &FilterHeader::filterChanged, this, [this](const QString &text) {
+        m_proxy->setFilterFixedString(text);
+        updateNoMatches();
+    });
+    auto *find = new QAction(tr("&Filter by Name…"), this);
+    find->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
+    find->setShortcutContext(Qt::WindowShortcut); // anywhere while this page shows
+    m_header->setShortcut(find->shortcut());
+    addAction(find);
+    connect(find, &QAction::triggered, this, [this] {
+        if (m_contentStack->currentWidget() == m_view)
+            m_header->openFilter();
+    });
+    Ui::makeSecondary(m_noMatches);
+    m_noMatches->setAlignment(Qt::AlignCenter);
+    m_noMatches->setWordWrap(true);
+    m_noMatches->setTextFormat(Qt::RichText);
+    m_noMatches->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    connect(m_noMatches, &QLabel::linkActivated, this, [this] { m_header->setFilterText({}); });
+    auto *noMatchesLayout = new QVBoxLayout(m_view->viewport());
+    noMatchesLayout->addSpacing(24);
+    noMatchesLayout->addWidget(m_noMatches);
+    noMatchesLayout->addStretch(1);
+    m_noMatches->hide();
 
     auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);
     copyName->setShortcut(QKeySequence::Copy);
@@ -562,6 +596,7 @@ void BrowsePage::updateStatus()
 
 void BrowsePage::navigate(const Place &place, const QString &select)
 {
+    m_header->setFilterText({}); // a filter is for one folder
     if (m_friendId.isEmpty())
         return;
     m_place = place;
@@ -649,6 +684,7 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         m_model->appendRow({name, size, type, modified});
     }
     updateFileStates();
+    updateNoMatches();
 
     QItemSelection sel;
     QModelIndex currentIndex;
@@ -1119,6 +1155,16 @@ void BrowsePage::downloadFolders(const QList<Place> &places, bool chooseFolder)
     }
     for (const Place &p : places)
         m_downloads->downloadFolder(m_friendId, p.shareId, p.path, this, dir);
+}
+
+void BrowsePage::updateNoMatches()
+{
+    const QString filter = m_header->filterText();
+    const bool none = !filter.isEmpty() && m_model->rowCount() > 0 && m_proxy->rowCount() == 0;
+    if (none)
+        m_noMatches->setText(tr("No matches for “%1”").arg(filter).toHtmlEscaped()
+                             + u"<br><br><a href=\"clear\">%1</a>"_s.arg(tr("Clear Filter")));
+    m_noMatches->setVisible(none);
 }
 
 // --- Copy -------------------------------------------------------------------

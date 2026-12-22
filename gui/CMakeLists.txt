@@ -125,6 +125,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/DownloadActions.h
     src/views/FileActions.cpp
     src/views/FileActions.h
+    src/views/FilterHeader.cpp
+    src/views/FilterHeader.h
     src/views/FirstRun.cpp
     src/views/FirstRun.h
     src/views/FriendsPage.cpp
