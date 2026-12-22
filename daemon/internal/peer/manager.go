@@ -169,7 +169,7 @@ type Options struct {
 	// For tests: which addresses count as public, and our interface
 	// addresses.
 	isPublic   func(netip.Addr) bool
-	localAddrs func() []netip.Addr
+	localAddrs func() []localAddr
 	// canDial, in tests, refuses direct dials to some addresses.
 	canDial func(netip.AddrPort) bool
 	// lookupIP, in tests, resolves DNS names instead of the system.
@@ -286,7 +286,7 @@ type Manager struct {
 
 	features   []string
 	isPublic   func(netip.Addr) bool
-	localAddrs func() []netip.Addr
+	localAddrs func() []localAddr
 	introLimit *bucket
 
 	mu             sync.Mutex

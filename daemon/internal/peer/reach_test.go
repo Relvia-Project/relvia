@@ -185,7 +185,7 @@ func TestBeacon(t *testing.T) {
 // the internet and the node like one behind NAT.
 func loopbackPublic(o *Options) {
 	o.isPublic = func(a netip.Addr) bool { return a.IsLoopback() || isPublicAddr(a) }
-	o.localAddrs = func() []netip.Addr { return nil }
+	o.localAddrs = func() []localAddr { return nil }
 }
 
 func online(a, b *node) bool { return a.state(b).State == Online && b.state(a).State == Online }

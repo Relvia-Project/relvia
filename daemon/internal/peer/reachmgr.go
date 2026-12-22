@@ -256,9 +256,9 @@ func (m *Manager) updateReach() {
 	localSet := map[netip.Addr]bool{}
 	var lanAddr string
 	for _, a := range local {
-		localSet[a] = true
-		if lanAddr == "" && a.Is4() && a.IsPrivate() {
-			lanAddr = a.String()
+		localSet[a.ip] = true
+		if lanAddr == "" && !a.virtual && a.ip.Is4() && a.ip.IsPrivate() {
+			lanAddr = a.ip.String()
 		}
 	}
 	m.mu.Lock()

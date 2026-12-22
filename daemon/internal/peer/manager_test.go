@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -462,8 +461,7 @@ func TestAdvertisedAddresses(t *testing.T) {
 		t.Fatalf("specific listen: %v", got)
 	}
 	got = advertisedAddresses(ap("0.0.0.0:4000").(*net.UDPAddr).AddrPort(), nil, []string{"203.0.113.5:4100"},
-		[]netip.Addr{netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("10.0.0.2"),
-			netip.MustParseAddr("192.0.2.9"), netip.MustParseAddr("fe80::1")})
+		[]localAddr{{ip: ip("2001:db8::7")}, {ip: ip("10.0.0.2")}, {ip: ip("192.0.2.9")}, {ip: ip("fe80::1")}})
 	if want := []string{"203.0.113.5:4100", "10.0.0.2:4000", "192.0.2.9:4000"}; !slices.Equal(got, want) {
 		t.Fatalf("all interfaces: %v, want %v", got, want)
 	}

@@ -3,7 +3,6 @@
 package peer
 
 import (
-	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -14,10 +13,10 @@ import (
 // sleep) counts as a network change.
 const netCheckInterval = 10 * time.Second
 
-func addrFingerprint(addrs []netip.Addr) string {
+func addrFingerprint(addrs []localAddr) string {
 	s := make([]string, len(addrs))
 	for i, a := range addrs {
-		s[i] = a.String()
+		s[i] = a.ip.String()
 	}
 	slices.Sort(s)
 	return strings.Join(s, ",")

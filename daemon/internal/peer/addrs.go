@@ -5,17 +5,36 @@ package peer
 import (
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
+	"strings"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 )
 
+// localAddr is an address of one of our interfaces.
+type localAddr struct {
+	ip netip.Addr
+	// virtual: on an interface that only leads to containers or virtual
+	// machines on this computer.
+	virtual bool
+	// temporary: an IPv6 privacy address, which is replaced within a day or
+	// so, or one that is being phased out.
+	temporary bool
+}
+
+// maxLeadingPrivate is how many private IPv4 addresses are listed before the
+// others: enough for a LAN and a VPN or two, but not so many that they push
+// the global IPv6 addresses out of the list.
+const maxLeadingPrivate = 3
+
 // advertisedAddresses lists the addresses friends can try to reach us at:
 // the manual ones first (a DDNS name or forwarded public address is a
 // deliberate choice), then the listening address or, when listening on all
-// interfaces, every usable interface address. Link-local addresses are
-// skipped because they need a zone that can't be shared.
-func advertisedAddresses(listen netip.AddrPort, manual, external []string, local []netip.Addr) []string {
+// interfaces, the interface addresses that may lead to us from elsewhere.
+// Link-local addresses are skipped because they need a zone that can't be
+// shared, and virtual interfaces because they lead nowhere for others.
+func advertisedAddresses(listen netip.AddrPort, manual, external []string, local []localAddr) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(s string) {
@@ -38,36 +57,72 @@ func advertisedAddresses(listen netip.AddrPort, manual, external []string, local
 		return out
 	}
 	v4only := ip.Is4()
-	var v4, v6 []netip.Addr
-	for _, ip := range local {
-		if ip.IsLinkLocalUnicast() {
-			continue
+	var private4, other4 []netip.Addr
+	var v6 []localAddr
+	for _, a := range local {
+		switch {
+		case a.virtual || a.ip.IsLinkLocalUnicast():
+		case a.ip.Is4() && a.ip.IsPrivate():
+			private4 = append(private4, a.ip)
+		case a.ip.Is4():
+			other4 = append(other4, a.ip)
+		case !v4only:
+			v6 = append(v6, a)
 		}
-		if ip.Is4() {
-			v4 = append(v4, ip)
-		} else if !v4only {
-			v6 = append(v6, ip)
+	}
+	var global6, private6 []netip.Addr
+	for _, ip := range onePerPrefix(v6) {
+		if ip.IsPrivate() {
+			private6 = append(private6, ip)
+		} else {
+			global6 = append(global6, ip)
 		}
 	}
 	// Private IPv4 first: the LAN is the most likely to work.
-	slices.SortStableFunc(v4, func(a, b netip.Addr) int {
-		return boolCmp(b.IsPrivate(), a.IsPrivate())
-	})
-	for _, ip := range append(v4, v6...) {
-		add(netip.AddrPortFrom(ip, port).String())
+	lead := min(len(private4), maxLeadingPrivate)
+	for _, ips := range [][]netip.Addr{private4[:lead], other4, global6, private4[lead:], private6} {
+		for _, ip := range ips {
+			add(netip.AddrPortFrom(ip, port).String())
+		}
+	}
+	return out
+}
+
+// onePerPrefix keeps one IPv6 address of each /64 network: a lasting one if
+// there is one, because friends keep our addresses for a long time.
+func onePerPrefix(addrs []localAddr) []netip.Addr {
+	var kept []localAddr
+	at := map[netip.Prefix]int{}
+	for _, a := range addrs {
+		pfx := netip.PrefixFrom(a.ip, 64).Masked()
+		i, ok := at[pfx]
+		switch {
+		case !ok:
+			at[pfx] = len(kept)
+			kept = append(kept, a)
+		case kept[i].temporary && !a.temporary:
+			kept[i] = a
+		}
+	}
+	out := make([]netip.Addr, len(kept))
+	for i, a := range kept {
+		out[i] = a.ip
 	}
 	return out
 }
 
 // interfaceAddrs lists the addresses of the interfaces that are up, other
 // than loopback ones.
-func interfaceAddrs() []netip.Addr {
-	var out []netip.Addr
+func interfaceAddrs() []localAddr {
+	var out []localAddr
+	temporary := temporaryAddrs()
+	routed := routedAddrs()
 	ifaces, _ := net.Interfaces()
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
 		}
+		var ips []netip.Addr
 		addrs, _ := ifc.Addrs()
 		for _, a := range addrs {
 			pfx, err := netip.ParsePrefix(a.String())
@@ -78,10 +133,52 @@ func interfaceAddrs() []netip.Addr {
 			if ip.IsLoopback() || ip.IsMulticast() || ip.IsUnspecified() {
 				continue
 			}
-			out = append(out, ip)
+			ips = append(ips, ip)
+		}
+		// Whatever its name, an interface that leads to the internet is a real
+		// one: with a Hyper-V external switch, "vEthernet (…)" has the
+		// computer's own address.
+		virtual := virtualInterface(ifc.Name) &&
+			!slices.ContainsFunc(ips, func(ip netip.Addr) bool { return slices.Contains(routed, ip) })
+		for _, ip := range ips {
+			out = append(out, localAddr{ip: ip, virtual: virtual, temporary: temporary[ip]})
 		}
 	}
 	return out
+}
+
+// routedAddrs are the addresses our packets to the internet leave from, one
+// for each IP version that has a route there.
+func routedAddrs() []netip.Addr {
+	var out []netip.Addr
+	// Connecting a UDP socket only looks up the route; nothing is sent.
+	for _, to := range []string{"8.8.8.8:53", "[2001:4860:4860::8888]:53"} {
+		c, err := net.Dial("udp", to)
+		if err != nil {
+			continue
+		}
+		out = append(out, c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap().WithZone(""))
+		c.Close()
+	}
+	return out
+}
+
+// virtualPrefixes start the (lower-case) names of interfaces that containers
+// and virtual machines are attached to.
+var virtualPrefixes = []string{
+	"docker", "veth", "podman", "cni", "flannel", "cali", // containers
+	"virbr", "vnet", "lxcbr", "lxdbr", "incusbr", "vboxnet", "vmnet", // virtual machines
+	"vethernet (", "virtualbox host-only", "vmware network adapter", // Windows
+}
+
+// dockerBridge matches the bridge of a user-defined Docker network. Others
+// starting with br- are real: OpenWrt's LAN is br-lan.
+var dockerBridge = regexp.MustCompile(`^br-[0-9a-f]{12}$`)
+
+func virtualInterface(name string) bool {
+	name = strings.ToLower(name)
+	return dockerBridge.MatchString(name) ||
+		slices.ContainsFunc(virtualPrefixes, func(p string) bool { return strings.HasPrefix(name, p) })
 }
 
 func boolCmp(a, b bool) int {
