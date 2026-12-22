@@ -174,8 +174,9 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     auto *emptyTitle = new QLabel(tr("No friends yet"), m_empty);
     Ui::makeHeading(emptyTitle, 1.2);
     auto *emptyText = new QLabel(
-        tr("Relvia shares files only with people you add. Send your friend code to a friend "
-           "(My Friend Code), and add theirs when they send it to you (Add Friend)."),
+        tr("Relvia shares files only with people you add. Send each other your friend codes "
+           "(My Friend Code), and both add the other's (Add Friend). If your friend can already "
+           "reach you, one of you is enough: the other gets a friend request."),
         m_empty);
     Ui::makeSecondary(emptyText);
     emptyText->setAlignment(Qt::AlignCenter);

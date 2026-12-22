@@ -413,9 +413,9 @@ PrivacyPage::PrivacyPage(FriendsService *friends, QWidget *parent)
 {
     auto *requestsBox = new QGroupBox(tr("Friend requests"), this);
     auto *requestsHelp = new QLabel(
-        tr("When someone adds your friend code and connects, you get a request you can accept "
-           "with one click, so codes only have to be sent one way. When this is off, both of "
-           "you have to add each other's code."),
+        tr("When someone adds your friend code and can reach you, you get a request you can "
+           "accept with one click, even if you haven't added theirs. When this is off, you only "
+           "connect if both of you add the other's code."),
         this);
     requestsHelp->setWordWrap(true);
     Ui::makeSecondary(requestsHelp);

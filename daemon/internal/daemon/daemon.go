@@ -423,7 +423,7 @@ func (d *daemon) register(srv *control.Server) {
 	})
 	// daemon.restart stops this run and starts another in the same process,
 	// so it works wherever the daemon runs (the Windows service, systemd,
-	// Docker) and keeps its command line. relviad.toml isn't read again.
+	// Docker) and keeps its command line. config.toml isn't read again.
 	srv.Register("daemon.restart", func(_ context.Context, s *control.Session, _ json.RawMessage) (any, error) {
 		d.opts.Log.Info("restart requested", "session", s.ID)
 		d.restart()

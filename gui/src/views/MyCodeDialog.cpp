@@ -33,8 +33,8 @@ MyCodeDialog::MyCodeDialog(FriendsService *service, QWidget *parent)
     setWindowTitle(tr("My Friend Code"));
 
     auto *intro = new QLabel(tr("Send this code to friends you want to share with, by chat or "
-                                "email. It isn't secret: it only lets them ask to connect, and "
-                                "you choose who to add."),
+                                "email, and add theirs. It isn't secret: it only lets them ask "
+                                "to connect, and you choose who to add."),
                              this);
     intro->setWordWrap(true);
 

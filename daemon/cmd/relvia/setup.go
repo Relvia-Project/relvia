@@ -173,7 +173,8 @@ func cmdSetup(g globals, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Your friend code (send it to a friend, and add theirs with relvia friends add):")
+	fmt.Fprintln(out, "Your friend code. Send each other your codes, and both add the other's (you with")
+	fmt.Fprintln(out, "relvia friends add):")
 	fmt.Fprintln(out, fc.Code)
 	return nil
 }

@@ -73,7 +73,7 @@ SharingSettingsPage::SharingSettingsPage(DaemonClient *client, QWidget *parent)
     rescanForm->addRow(tr("Check all shared folders every:"), m_rescan);
     auto *rescanNote = new QLabel(tr("Changes are normally noticed as they happen. This full check catches "
                                      "any that were missed, for example on network drives. A shared folder "
-                                     "can set its own interval on the Shares page."),
+                                     "can set its own interval on the My Shares page."),
                                   this);
     rescanNote->setWordWrap(true);
     Ui::makeSecondary(rescanNote);

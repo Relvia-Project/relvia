@@ -132,7 +132,7 @@ It then checks whether friends will be able to reach you (see
 
 A friend code is a long line of text starting with `relvia1:`. It holds your public key and
 the addresses where friends can reach you. Get yours from **Friends ▸ Copy My Friend Code**
-and send it to a friend by chat or email.
+and send it to a friend by chat or email. Ask for theirs, too.
 
 The code is not a secret, but whoever adds it can see what you share with them, so only add
 codes you got from the person directly. To be extra careful, compare fingerprints (like
@@ -141,9 +141,11 @@ you pasted, and your friend can find theirs under **Friends ▸ My Friend Code**
 
 ### 3. Add each other
 
-Choose **Friends ▸ Add Friend** (Ctrl+Shift+A), paste the code, and click **Add Friend**.
+Send each other your friend codes, and both add the other's: choose **Friends ▸ Add Friend**
+(Ctrl+Shift+A), paste the code, and click **Add Friend**. When both of you do this, you can
+often connect even if neither router lets connections in.
 
-Only one of you has to do this. When your friend's Relvia connects, you get a friend request on
+If your friend can already reach you, one of you is enough: the other gets a friend request on
 the **Friends** tab, and accepting it adds them. You can turn friend requests off under
 **Settings ▸ Privacy**, and block anyone who sends requests you don't want.
 
@@ -195,7 +197,7 @@ computer. **File ▸ Stop Daemon** stops the daemon on this computer without qui
 whoever started it (except the Windows service), until you click **Start Daemon**.
 **File ▸ Restart Daemon** restarts whichever daemon the app is connected to, here or on another
 computer: it reconnects to friends and opens its port on the router again. Changes to
-`relviad.toml` still need a real restart of `relviad`.
+`config.toml` still need a real restart of `relviad`.
 
 **Settings ▸ General** changes both: closing the window can quit the app, and quitting can
 leave the daemon running in the background. It can also start Relvia when you sign in.

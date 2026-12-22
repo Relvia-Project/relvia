@@ -63,8 +63,8 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->addWidget(label);
         layout->addWidget(m_name);
-        layout->addWidget(note(tr("You can change it later; friends see the new name the next time "
-                                  "they connect."),
+        layout->addWidget(note(tr("You can change it later. Friends who are online see the new name "
+                                  "right away."),
                                this));
         layout->addStretch(1);
 
@@ -195,8 +195,8 @@ public:
         row->addLayout(buttons);
         auto *layout = new QVBoxLayout(this);
         layout->addLayout(row, 1);
-        layout->addWidget(note(tr("All your friends can see these folders. Later, on the Shares page, you "
-                                  "can choose which friends see each one."),
+        layout->addWidget(note(tr("All your friends can see these folders. Later, on the My Shares page, "
+                                  "you can choose which friends see each one."),
                                this));
         connect(m_shares, &SharesService::sharesReset, this, &SharePage::showShared);
     }
@@ -349,7 +349,8 @@ public:
         , m_code(new QPlainTextEdit(this))
     {
         setTitle(tr("Your Friend Code"));
-        setSubTitle(tr("You're set up. To share with a friend, you each add the other's friend code."));
+        setSubTitle(tr("You're set up. Now send each other your friend codes, and both add "
+                       "the other's."));
         setFinalPage(true);
         m_code->setReadOnly(true);
         m_code->setFont(Ui::monospaceFont());
@@ -378,6 +379,9 @@ public:
         layout->addWidget(new QLabel(tr("2. When your friend sends you their code, add them:"), this));
         layout->addLayout(addRow);
         layout->addStretch(1);
+        layout->addWidget(note(tr("If your friend can already reach you, one of you is enough: the "
+                                  "other gets a friend request."),
+                               this));
         layout->addWidget(note(tr("A friend code isn't secret, but only people whose code you add can "
                                   "see what you share."),
                                this));
@@ -437,7 +441,7 @@ void SetupWizard::done(int result)
     if (result == QDialog::Rejected
         && QMessageBox::question(this, tr("Skip Setup"),
                                  tr("Skip the rest of setup? You can change all of this later in Settings "
-                                    "and on the Shares page."))
+                                    "and on the My Shares page."))
                != QMessageBox::Yes) {
         return;
     }
