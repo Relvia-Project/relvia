@@ -403,7 +403,7 @@ func sharedText(f api.Friend) string {
 	case f.ListState == "none":
 		return "-"
 	}
-	s := fmt.Sprintf("%d files, %s", f.SharedFiles, formatBytes(f.SharedBytes))
+	s := plural(f.SharedFiles, "file", "files") + ", " + formatBytes(f.SharedBytes)
 	if f.ListState == "error" {
 		s += " (update failed)"
 	}
