@@ -3,7 +3,10 @@
 package peer
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -12,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -254,6 +258,68 @@ func TestRequestsOffRefuses(t *testing.T) {
 	// Bob adding Alice later connects (Bob dials at once).
 	b.add(a)
 	waitFor(t, "online", 10*time.Second, func() bool { return a.state(b).State == Online })
+}
+
+// syncBuffer is a bytes.Buffer that goroutines can log to.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The dialer is told it was refused, not that we were unreachable, and the
+// refusing side leaves a trace in its debug log.
+func TestRequestsOffExplained(t *testing.T) {
+	var log syncBuffer
+	a := newNode(t, "Alice", true)
+	b := newNodeWith(t, "Bob", false, func(o *Options) {
+		o.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	a.add(b)
+	waitFor(t, "dial error", 10*time.Second, func() bool { return a.state(b).LastError != "" })
+	if st := a.state(b); !strings.Contains(st.LastError, errRefused.Error()) {
+		t.Fatalf("LastError %q doesn't say they refused", st.LastError)
+	}
+	waitFor(t, "refusal logged", 5*time.Second, func() bool {
+		s := log.String()
+		return strings.Contains(s, "refused a stranger's connection") &&
+			strings.Contains(s, a.id.ID.Fingerprint()) && strings.Contains(s, "friend requests are off")
+	})
+}
+
+func TestSummarizeDialErrors(t *testing.T) {
+	timeout := errors.New("timeout: no recent network activity")
+	at := func(addr string, err error) error { return fmt.Errorf("%s: %w", addr, err) }
+	cases := []struct {
+		name string
+		errs []error
+		want string
+	}{
+		{"one", []error{at("1.2.3.4:5", timeout)}, "1.2.3.4:5: " + timeout.Error()},
+		{"request beats all", []error{at("1.2.3.4:5", timeout), at("10.0.0.1:5", errRequestRecorded)}, errRequestRecorded.Error()},
+		{"refusal beats timeout", []error{at("10.0.0.1:5", timeout), at("1.2.3.4:5", errRefused)}, "1.2.3.4:5: " + errRefused.Error()},
+		{"every reason kept", []error{at("1.2.3.4:5", timeout), at("10.0.0.1:5", timeout)},
+			"could not reach any of 2 addresses (1.2.3.4:5: " + timeout.Error() + "; 10.0.0.1:5: " + timeout.Error() + ")"},
+	}
+	for _, c := range cases {
+		if got := summarizeDialErrors(c.errs).Error(); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	if err := summarizeDialErrors([]error{at("10.0.0.1:5", timeout), at("1.2.3.4:5", errRefused)}); !errors.Is(err, errRefused) {
+		t.Errorf("refusal lost: %v", err)
+	}
 }
 
 func TestRemoveDropsImmediately(t *testing.T) {

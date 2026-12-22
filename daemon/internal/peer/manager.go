@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,6 +73,7 @@ var (
 	errDuplicate       = errors.New("duplicate connection")
 	errRequestRecorded = errors.New("waiting for them to accept your friend request")
 	errNotFriends      = errors.New("not friends")
+	errRefused         = errors.New("they refused the connection (they may not have added you yet, or don't accept friend requests)")
 	errOlderPeer       = errors.New("they run an older Relvia that can't talk to this one; they need to update")
 	errNoAddresses     = errors.New("no known address")
 
@@ -1107,9 +1109,16 @@ func (m *Manager) serverTLS() *tls.Config {
 			}
 			m.mu.Lock()
 			_, isFriend := m.friends[id]
-			allowed := isFriend || (m.acceptRequests && !m.blocked[id])
+			accepting, blocked := m.acceptRequests, m.blocked[id]
 			m.mu.Unlock()
-			if !allowed {
+			if !isFriend && (!accepting || blocked) {
+				// Not worth more than debug: anyone can knock. But it's
+				// the only trace of a friend request that never arrived.
+				reason := "friend requests are off"
+				if blocked {
+					reason = "blocked"
+				}
+				m.log.Debug("refused a stranger's connection", "peer", id.Fingerprint(), "reason", reason)
 				return errNotFriends
 			}
 			if !isFriend && !m.reqLimit.allow() {
@@ -1227,7 +1236,7 @@ func closeReason(err error) error {
 	}
 	var te *quic.TransportError
 	if errors.As(err, &te) && te.Remote && te.ErrorCode.IsCryptoError() {
-		return errors.New("they refused the connection (they may not have added you yet)")
+		return errRefused
 	}
 	return err
 }
@@ -1298,6 +1307,9 @@ func (m *Manager) handleIncomingConn(conn *quic.Conn, link *relayLink) {
 	}
 	if !isFriend {
 		if link != nil {
+			// A friend request needs a direct connection.
+			m.log.Debug("refused a stranger's relayed connection", "peer", id.Fingerprint(),
+				"name", identity.CleanName(h.DisplayName), "by", link.by.Fingerprint())
 			conn.CloseWithError(codeNotFriends, "")
 			return
 		}
@@ -1834,8 +1846,10 @@ func pickDialAddr(ips []netip.Addr, local netip.Addr) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// summarizeDialErrors prefers a meaningful refusal over timeouts on other
-// addresses.
+// summarizeDialErrors prefers a meaningful answer over timeouts on other
+// addresses: a refusal says that one address did reach them. Otherwise it
+// keeps every address's reason, which is all there is to go on when none
+// worked.
 func summarizeDialErrors(errs []error) error {
 	for _, want := range []error{errRequestRecorded, errNotFriends, errDuplicate} {
 		for _, e := range errs {
@@ -1844,8 +1858,17 @@ func summarizeDialErrors(errs []error) error {
 			}
 		}
 	}
+	for _, e := range errs {
+		if errors.Is(e, errRefused) {
+			return e
+		}
+	}
 	if len(errs) == 1 {
 		return errs[0]
 	}
-	return fmt.Errorf("could not reach any of %d addresses", len(errs))
+	reasons := make([]string, len(errs))
+	for i, e := range errs {
+		reasons[i] = e.Error()
+	}
+	return fmt.Errorf("could not reach any of %d addresses (%s)", len(errs), strings.Join(reasons, "; "))
 }
