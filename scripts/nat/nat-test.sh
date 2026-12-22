@@ -6,7 +6,8 @@
 # but can't reach each other's LAN addresses. They should end up connected
 # directly: through B's introduction, or (UPNP=1) through the port mapping
 # A's router grants. With RELAY=1 they can't (both routers pick a new port
-# per destination), and must connect through B, which relays.
+# per destination), and must connect through B, which relays. With
+# REQUEST=1 only A adds C, so its friend request can only reach C through B.
 #
 # Usage: scripts/nat/nat-test.sh [BIN_DIR] [MASQUERADE_FLAGS]
 #   BIN_DIR           linux/amd64 relviad and relvia (built when omitted)
@@ -26,6 +27,9 @@
 #                introduction fails) and B relays: A and C must connect
 #                through B, and A downloads a file from C over the relay
 #   RELAYLIMIT=4MiB/s  B's relay limit with RELAY=1 (default: B's default)
+#   REQUEST=1    only A adds C: A's friend request can't reach C directly,
+#                so B must pass it on ("via Bob" at C, "sent through Bob" at
+#                A). C accepts, and they connect through B's introduction
 #   WAIT=120     seconds to wait for A and C to connect
 #   KEEP=1       leave the containers running afterwards
 # A STUN server on the internet (two ports) is configured everywhere, so A
@@ -140,9 +144,14 @@ fi
 A=$(r rlv-a code); B=$(r rlv-b code); C=$(r rlv-c code)
 echo "== no direct path: A -> C's LAN address"
 docker exec rlv-a sh -c 'timeout 2 ping -c1 -W1 10.2.0.10 >/dev/null && echo REACHABLE || echo unreachable'
-echo "== A and C add each other first (they can't connect yet)"
-r rlv-a friends add --nickname Carol "$C" >/dev/null
-r rlv-c friends add --nickname Alice "$A" >/dev/null
+if [ "${REQUEST:-}" ]; then
+  echo "== only A adds C (C hasn't added A, and A's request can't reach C)"
+  r rlv-a friends add --nickname Carol "$C" >/dev/null
+else
+  echo "== A and C add each other first (they can't connect yet)"
+  r rlv-a friends add --nickname Carol "$C" >/dev/null
+  r rlv-c friends add --nickname Alice "$A" >/dev/null
+fi
 sleep 8
 r rlv-a friends
 echo "== now both befriend Bob"
@@ -150,6 +159,22 @@ r rlv-b friends add --nickname Alice "$A" >/dev/null
 r rlv-b friends add --nickname Carol "$C" >/dev/null
 r rlv-a friends add --nickname Bob "$B" >/dev/null
 r rlv-c friends add --nickname Bob "$B" >/dev/null
+req_ok=0
+if [ "${REQUEST:-}" ]; then
+  for i in $(seq 1 ${WAIT:-120}); do
+    r rlv-c friends requests 2>/dev/null | grep -q "via Bob" && break
+    sleep 1
+  done
+  echo "== C's friend requests after ${i}s"; r rlv-c friends requests
+  echo "--- a"; r rlv-a friends
+  if ! r rlv-c friends requests | grep -q "via Bob"; then
+    echo "FAIL: A's request didn't reach C through Bob"; req_ok=1
+  elif ! r rlv-a friends | grep Carol | grep -q "sent through Bob"; then
+    echo "FAIL: A doesn't show its request as sent through Bob"; req_ok=1
+  fi
+  fp=$(r rlv-c friends requests | awk '/via Bob/ {print $1}')
+  [ -n "$fp" ] && r rlv-c friends accept "$fp"
+fi
 for i in $(seq 1 ${WAIT:-120}); do
   r rlv-a friends 2>/dev/null | grep Carol | grep -qw online && break
   sleep 1
@@ -191,6 +216,7 @@ if [ "${RELAY:-}" ] && [ $ok = 0 ]; then
     fi
   fi
 fi
+[ $req_ok = 0 ] || ok=1
 [ "${KEEP:-}" ] || cleanup
 [ $ok = 0 ] && echo "PASS: A and C connected" || echo "FAIL: A and C didn't connect"
 [ $stun_ok = 0 ] || { echo "FAIL: STUN didn't give A's class before any friend"; ok=1; }
