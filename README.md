@@ -182,8 +182,9 @@ their file list. **Block** also stops them from sending you a friend request aga
 it keeps sharing and downloading and tells you when something happens. To stop it, right-click
 the tray icon and choose **Quit Relvia**, or use **File ▸ Quit**. If the app started the
 daemon, quitting stops it too, and friends can't download from you until you open Relvia
-again. A daemon started some other way keeps running: a Windows service, a systemd unit, or a
-daemon on another computer.
+again. So does connecting to a daemon on another computer from **File ▸ Connect To**. A daemon
+started some other way keeps running: a Windows service, a systemd unit, or a daemon on another
+computer.
 
 **Settings ▸ General** changes both: closing the window can quit the app, and quitting can
 leave the daemon running in the background. It can also start Relvia when you sign in.

@@ -295,6 +295,116 @@ private Q_SLOTS:
         // Prevent the client from relaunching the daemon during teardown.
         c.setDaemonExecutable({});
     }
+
+    // Switching away from a daemon we didn't start never stops it, even
+    // when asked to stop one we started.
+    void switchKeepsDaemonNotStarted()
+    {
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.shutdown", [](const QJsonValue &, bool &) { return true; });
+        QVERIFY(d.listen());
+        DaemonClient c;
+        c.setProfile(ConnectionProfile::makeLocal(d.name()));
+        c.start();
+        QTRY_COMPARE(c.state(), DaemonClient::State::Connected);
+
+        c.setProfile(ConnectionProfile::makeLocal(QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128)),
+                     true);
+        QTest::qWait(500);
+        QCOMPARE(d.callCount("daemon.shutdown"), 0);
+    }
+
+    // Switching to another daemon stops the one we launched, as quitting
+    // does, so it isn't left running in the background.
+    void switchStopsStartedDaemon()
+    {
+        const QString exe = realDaemon();
+        if (exe.isEmpty())
+            QSKIP("RELVIA_DAEMON not set; skipping real-daemon test");
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        DaemonClient c;
+        launchReal(c, exe, home);
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
+        QVERIFY(c.startedDaemon());
+        const QString endpoint = c.profile().target();
+
+        c.setDaemonExecutable({}); // nothing to launch for the new profile
+        c.setProfile(ConnectionProfile::makeLocal(QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128)),
+                     true);
+        QTRY_VERIFY_WITH_TIMEOUT(!listening(endpoint), 10000);
+    }
+
+    // Without being asked to, or when "switching" to the same endpoint, the
+    // daemon keeps running.
+    void switchCanKeepStartedDaemon()
+    {
+        const QString exe = realDaemon();
+        if (exe.isEmpty())
+            QSKIP("RELVIA_DAEMON not set; skipping real-daemon test");
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        DaemonClient c;
+        launchReal(c, exe, home);
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 20000);
+        const ConnectionProfile local = c.profile();
+        c.setDaemonExecutable({});
+
+        c.setProfile(local, true);
+        QTest::qWait(1000);
+        QVERIFY(listening(local.target()));
+
+        c.start();
+        QTRY_COMPARE_WITH_TIMEOUT(c.state(), DaemonClient::State::Connected, 5000);
+        // The reconnect counts as ours again only while the client
+        // remembers the launch: setProfile() forgets it.
+        QVERIFY(!c.startedDaemon());
+        c.setProfile(ConnectionProfile::makeLocal(QStringLiteral("relvia-test-missing-") + QUuid::createUuid().toString(QUuid::Id128)));
+        QTest::qWait(1000);
+        QVERIFY(listening(local.target()));
+
+        DaemonClient stopper;
+        stopper.setProfile(local);
+        stopper.start();
+        QTRY_COMPARE_WITH_TIMEOUT(stopper.state(), DaemonClient::State::Connected, 5000);
+        bool shutdown = false;
+        stopper.rpc()->call(QStringLiteral("daemon.shutdown"), {}, nullptr, [&](const QJsonValue &) { shutdown = true; });
+        QTRY_VERIFY(shutdown);
+        QTRY_VERIFY_WITH_TIMEOUT(!listening(local.target()), 10000);
+    }
+
+private:
+    static QString realDaemon()
+    {
+        const QString exe = qEnvironmentVariable("RELVIA_DAEMON");
+        return !exe.isEmpty() && QFileInfo(exe).isExecutable() ? exe : QString();
+    }
+
+    // Sets c up to launch the real daemon in home, and starts it.
+    static void launchReal(DaemonClient &c, const QString &exe, const QTemporaryDir &home)
+    {
+#ifdef Q_OS_WIN
+        Q_UNUSED(home);
+        c.setProfile(ConnectionProfile::makeLocal(QStringLiteral("relvia-test-") + QUuid::createUuid().toString(QUuid::Id128)));
+#else
+        c.setProfile(ConnectionProfile::makeLocal(home.filePath(QStringLiteral("d.sock"))));
+#endif
+        c.setDaemonExecutable(exe);
+        // Loopback peer port, as in launchesRealDaemon.
+        c.setDaemonArguments({QStringLiteral("--home"), home.path(), QStringLiteral("--peer-listen"),
+                              QStringLiteral("127.0.0.1:0")});
+        c.start();
+    }
+
+    static bool listening(const QString &endpoint)
+    {
+        QLocalSocket s;
+        s.connectToServer(endpoint);
+        const bool ok = s.waitForConnected(1000);
+        s.abort();
+        return ok;
+    }
 };
 
 QTEST_GUILESS_MAIN(TestDaemonClient)

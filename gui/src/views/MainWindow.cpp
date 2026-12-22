@@ -513,7 +513,8 @@ void MainWindow::connectToProfile(const QString &id)
     m_profiles->setLastUsedId(id);
     m_profiles->save();
     saveLayout();
-    m_client->setProfile(*p);
+    // Leaving a daemon we started is like quitting: it was there for us.
+    m_client->setProfile(*p, AppSettings::instance()->stopDaemonOnQuit());
     AppSettings::instance()->setCurrentProfile(id);
     restoreLayout();
     updateTitle();

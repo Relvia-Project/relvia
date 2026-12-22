@@ -46,8 +46,11 @@ DaemonClient::DaemonClient(QObject *parent)
     connect(m_rpc, &JsonRpcConnection::errorOccurred, this, &DaemonClient::onConnectError);
 }
 
-void DaemonClient::setProfile(const ConnectionProfile &profile)
+void DaemonClient::setProfile(const ConnectionProfile &profile, bool stopStartedDaemon)
 {
+    const bool sameDaemon = profile.isLocal() && profile.target() == m_profile.target();
+    if (stopStartedDaemon && !sameDaemon && startedDaemon())
+        stopLocalDaemon(m_profile.target(), m_launchedPid);
     disconnectFromDaemon();
     m_profile = profile;
     m_launched = false;
@@ -357,6 +360,31 @@ bool DaemonClient::launchDaemon()
         return false;
     m_launchedPid = pid;
     return true;
+}
+
+void DaemonClient::stopLocalDaemon(const QString &endpoint, qint64 pid)
+{
+    auto *conn = new JsonRpcConnection(this);
+    conn->setCallTimeout(5000);
+    const auto done = [conn] { conn->deleteLater(); };
+    QTimer::singleShot(15000, conn, done); // in case nothing ever answers
+    connect(conn, &JsonRpcConnection::errorOccurred, conn, done);
+    connect(conn, &JsonRpcConnection::connected, conn, [conn, pid, done] {
+        conn->call(
+            u"daemon.status"_s, QJsonValue(), conn,
+            [conn, pid, done](const QJsonValue &result) {
+                // Another daemon may have taken the endpoint since.
+                if (DaemonStatus::fromJson(result.toObject()).pid != pid) {
+                    done();
+                    return;
+                }
+                conn->call(
+                    u"daemon.shutdown"_s, QJsonValue(), conn,
+                    [done](const QJsonValue &) { done(); }, [done](const RpcError &) { done(); });
+            },
+            [done](const RpcError &) { done(); });
+    });
+    conn->connectLocal(endpoint);
 }
 
 void DaemonClient::setState(State s)

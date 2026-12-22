@@ -51,8 +51,10 @@ public:
 
     const ConnectionProfile &profile() const { return m_profile; }
     // Switches to another daemon (disconnects from the current one). Call
-    // start() or reconnectNow() afterwards.
-    void setProfile(const ConnectionProfile &profile);
+    // start() or reconnectNow() afterwards. With stopStartedDaemon, a
+    // daemon this client launched (startedDaemon()) is asked to stop,
+    // unless the new profile is the same local endpoint.
+    void setProfile(const ConnectionProfile &profile, bool stopStartedDaemon = false);
     // Updates the current profile's path mappings without reconnecting.
     void setPathMappings(const QList<PathMapping> &mappings);
     // Translates paths for this daemon: identity for the local profile,
@@ -126,6 +128,10 @@ private:
     // update.
     QString incompatibleMessage(const DaemonStatus &st) const;
     bool launchDaemon();
+    // Asks the daemon on a local endpoint to stop if it is still process
+    // pid, over a connection of its own (ours is about to be closed, which
+    // would discard a request not yet written).
+    void stopLocalDaemon(const QString &endpoint, qint64 pid);
     void setState(State s);
     // The service's endpoint for the current profile, or empty.
     QString serviceEndpoint() const;
