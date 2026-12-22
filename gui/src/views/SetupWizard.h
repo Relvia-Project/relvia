@@ -11,7 +11,8 @@ class UpdateService;
 
 // First-run setup for a daemon that hasn't been set up (local or remote):
 // name → download folder and whether to share it → other folders to share
-// → network check and the update check → friend code. Each page applies its choices when left;
+// → network check and the update check → friend code. Each page applies its choices when left
+// (the first three wait for the daemon to accept them);
 // finishing or cancelling marks setup done (daemon.setupComplete).
 class SetupWizard : public QWizard
 {

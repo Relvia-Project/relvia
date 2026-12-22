@@ -46,8 +46,50 @@ void warn(QWidget *parent, const QString &what, const RpcError *e)
         QMessageBox::warning(parent, what, Ui::sentence(e->message));
 }
 
+// A page whose choices go to the daemon when Next is chosen. The wizard moves
+// on once the daemon has accepted them; if it refuses, the page stays, with
+// what was entered, to be corrected.
+class ApplyPage : public QWizardPage
+{
+public:
+    bool validatePage() final
+    {
+        if (m_applied) { // next() below
+            m_applied = false;
+            return true;
+        }
+        if (!m_applying) {
+            m_applying = true;
+            apply();
+        }
+        return false;
+    }
+
+protected:
+    // Sends the choices, then calls applied() once.
+    virtual void apply() = 0;
+    // error: what the daemon refused, for the user; empty if nothing.
+    void applied(const QString &error)
+    {
+        m_applying = false;
+        // Not if the user went back or closed the wizard meanwhile.
+        const bool current = isVisible() && wizard()->currentPage() == this;
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, title(), error);
+        } else if (current) {
+            m_applied = true;
+            wizard()->next();
+        }
+    }
+    void applied(const RpcError *e) { applied(e ? Ui::sentence(e->message) : QString()); }
+
+private:
+    bool m_applying = false;
+    bool m_applied = false;
+};
+
 // 1. The name friends see.
-class NamePage : public QWizardPage
+class NamePage : public ApplyPage
 {
 public:
     explicit NamePage(FriendsService *friends)
@@ -79,21 +121,22 @@ public:
 
     bool isComplete() const override { return !m_name->text().trimmed().isEmpty(); }
 
-    bool validatePage() override
+private:
+    void apply() override
     {
         const QString name = m_name->text().trimmed();
-        if (name != m_friends->identity().name)
-            m_friends->setName(name, this, [this](const RpcError *e) { warn(this, tr("Your Name"), e); });
-        return true;
+        if (name == m_friends->identity().name)
+            applied(QString());
+        else
+            m_friends->setName(name, this, [this](const RpcError *e) { applied(e); });
     }
 
-private:
     FriendsService *m_friends;
     QLineEdit *m_name;
 };
 
 // 2. The download folder, and whether friends can see it.
-class DownloadsPage : public QWizardPage
+class DownloadsPage : public ApplyPage
 {
 public:
     DownloadsPage(DaemonClient *client, TransfersService *transfers)
@@ -140,7 +183,8 @@ public:
         fill();
     }
 
-    bool validatePage() override
+private:
+    void apply() override
     {
         const DownloadSettings &cur = m_transfers->settings();
         DownloadSettingsChange change;
@@ -148,11 +192,9 @@ public:
             change.dir = m_dir->text();
         // Always sent: the folder may not be a share yet.
         change.shareDownloads = m_share->isChecked();
-        m_transfers->setSettings(change, this, [this](const RpcError *e) { warn(this, tr("Downloads"), e); });
-        return true;
+        m_transfers->setSettings(change, this, [this](const RpcError *e) { applied(e); });
     }
 
-private:
     DaemonClient *m_client;
     TransfersService *m_transfers;
     QLineEdit *m_dir;
@@ -160,7 +202,7 @@ private:
 };
 
 // 3. Other folders to share.
-class SharePage : public QWizardPage
+class SharePage : public ApplyPage
 {
 public:
     SharePage(DaemonClient *client, SharesService *shares)
@@ -225,25 +267,43 @@ public:
         }
     }
 
-    bool validatePage() override
+private:
+    void apply() override
     {
+        QStringList paths;
         for (int i = 0; i < m_list->count(); ++i) {
-            QListWidgetItem *item = m_list->item(i);
-            if (!item->data(Qt::UserRole).toBool())
-                continue;
-            const QString path = item->text();
-            delete item; // listed again once shared
-            --i;
-            m_shares->addShare(path, ShareSettings{}, this,
-                               [this](const RpcError *e) { warn(this, tr("Share Folders"), e); });
+            if (m_list->item(i)->data(Qt::UserRole).toBool())
+                paths.append(m_list->item(i)->text());
         }
-        return true;
+        m_errors.clear();
+        m_waiting = int(paths.size());
+        if (paths.isEmpty())
+            applied(QString());
+        for (const QString &path : std::as_const(paths)) {
+            m_shares->addShare(path, ShareSettings{}, this, [this, path](const RpcError *e) {
+                if (e)
+                    m_errors.append(tr("%1: %2").arg(path, Ui::sentence(e->message)));
+                else
+                    removeNew(path); // listed again as a share
+                if (--m_waiting == 0)
+                    applied(m_errors.join(u"\n\n"_s));
+            });
+        }
     }
 
-private:
+    void removeNew(const QString &path)
+    {
+        for (QListWidgetItem *item : m_list->findItems(path, Qt::MatchExactly)) {
+            if (item->data(Qt::UserRole).toBool())
+                delete item;
+        }
+    }
+
     DaemonClient *m_client;
     SharesService *m_shares;
     QListWidget *m_list;
+    int m_waiting = 0;    // folders the daemon hasn't answered about
+    QStringList m_errors; // those it refused, and why
 };
 
 // 4. Whether friends can reach this computer.
