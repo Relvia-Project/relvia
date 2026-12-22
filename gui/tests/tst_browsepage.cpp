@@ -14,10 +14,12 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QIconEngine>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSortFilterProxyModel>
@@ -75,6 +77,28 @@ QStringList names(const QTreeView *view)
     return out;
 }
 
+// Answers like Windows' file icons at 100% scale: exact sizes up to 48 px,
+// and 256 px for anything larger.
+class JumboIconEngine : public QIconEngine
+{
+public:
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode, QIcon::State) override
+    {
+        painter->fillRect(rect, Qt::red);
+    }
+    QIconEngine *clone() const override { return new JumboIconEngine; }
+    QPixmap scaledPixmap(const QSize &size, QIcon::Mode, QIcon::State, qreal) override
+    {
+        QPixmap pm(size.width() > 48 ? QSize(256, 256) : size);
+        pm.fill(Qt::red);
+        return pm;
+    }
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return scaledPixmap(size, mode, state, 1.0);
+    }
+};
+
 } // namespace
 
 class TestBrowsePage : public QObject
@@ -127,6 +151,17 @@ private Q_SLOTS:
                 QVERIFY2(s.width() <= 128, qPrintable(u"%1 px"_s.arg(s.width())));
             QVERIFY(!icon.pixmap(16, 16).isNull());
         }
+    }
+
+    // What Windows answers depends on the screen's scale: at 100%, anything
+    // above 48 px comes as a 256 px image.
+    void oversizedIconsAreScaledDown()
+    {
+        const QIcon icon = Ui::plainIcon(QIcon(new JumboIconEngine));
+        const QList<QSize> sizes = icon.availableSizes();
+        QVERIFY(sizes.contains(QSize(48, 48)));
+        QVERIFY(sizes.contains(QSize(64, 64)));
+        QVERIFY(!sizes.contains(QSize(256, 256)));
     }
 
     void init()

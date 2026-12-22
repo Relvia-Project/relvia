@@ -241,10 +241,8 @@ QFileIconProvider &iconProvider()
     static QFileIconProvider provider;
     return provider;
 }
+} // namespace
 
-// The platform's file icons are drawn by the system each time they're
-// painted, which made resizing a list of results lag: copy them into
-// pixmaps once, at the sizes a list row needs on any scale.
 QIcon plainIcon(const QIcon &icon)
 {
     QIcon plain;
@@ -253,11 +251,13 @@ QIcon plainIcon(const QIcon &icon)
         // a matching pixel ratio; by their pixels, Qt picks the right one.
         QPixmap pm = icon.pixmap(QSize(px, px), 1.0);
         pm.setDevicePixelRatio(1);
+        // Above 48 px (at 100% scale) Windows only has 256 px images.
+        if (pm.width() > 2 * px)
+            pm = pm.scaled(px, px, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         plain.addPixmap(pm);
     }
     return plain.isNull() ? icon : plain;
 }
-} // namespace
 
 QIcon fileIcon(const QString &name)
 {

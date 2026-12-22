@@ -33,6 +33,10 @@ QIcon statusDot(const QColor &color, int size = 10);
 // The platform's icon for a file name's type (the file needn't exist).
 QIcon fileIcon(const QString &name);
 QIcon folderIcon();
+// The platform's file icons are drawn by the system each time they're
+// painted, which made resizing a list of results lag: this copies one into
+// pixmaps once, at the sizes a list row needs on any scale.
+QIcon plainIcon(const QIcon &icon);
 // A glyph of the Windows icon font (Segoe Fluent Icons, or Segoe MDL2 Assets
 // on Windows 10), drawn in the palette's text colour like Qt's own theme
 // icons there; fallback where neither font has it.
