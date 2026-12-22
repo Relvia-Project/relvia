@@ -53,6 +53,8 @@ type session struct {
 	relays atomic.Bool
 	// lastDialBack rate-limits their dial-back requests (reader only).
 	lastDialBack time.Time
+	// askedDialBack is when we last asked them for one (guarded by m.mu).
+	askedDialBack time.Time
 
 	done      chan struct{}
 	closeOnce sync.Once

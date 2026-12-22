@@ -38,7 +38,44 @@ const (
 	// addresses.
 	dialBackMinInterval = 10 * time.Second
 	maxDialBackAddrs    = 4
+	// dialBackAskInterval is how often we ask the same friend: they ignore
+	// requests that come sooner than dialBackMinInterval.
+	dialBackAskInterval = dialBackMinInterval + time.Second
 )
+
+// portTest is the port test over one IP version.
+type portTest struct {
+	DialBack
+	// wanted: test again even if none is due.
+	wanted bool
+	// waiting: a test is due and a friend can do it, but not just yet.
+	waiting bool
+}
+
+// netState is what a port test depends on. If it changed while the test
+// ran, the result may be about a port that was closed, or a network we've
+// left, and says nothing.
+type netState struct {
+	network uint64
+	mapper  *portmap.Mapper // IPv4 only: routers map no IPv6 ports for us
+	mapping uint64
+}
+
+func (m *Manager) netStateLocked(v4 bool) netState {
+	s := netState{network: m.netChanges}
+	if v4 && m.mapper != nil {
+		s.mapper, s.mapping = m.mapper, m.mapper.Changes()
+	}
+	return s
+}
+
+// resetPortTestsLocked forgets the port tests, which were about another
+// network or port.
+func (m *Manager) resetPortTestsLocked() {
+	m.netChanges++
+	m.dialBack = portTest{DialBack: DialBack{State: PortUnknown}}
+	m.dialBack6 = portTest{DialBack: DialBack{State: PortUnknown}}
+}
 
 type probeWait struct {
 	peer identity.PeerID
@@ -118,11 +155,11 @@ func (m *Manager) Reachability() Reachability {
 	r.Observations = slices.Clone(r.Observations)
 	r.External = slices.Clone(r.External)
 	r.Suggestions = slices.Clone(r.Suggestions)
-	r.DialBack = m.dialBack
+	r.DialBack = m.dialBack.DialBack
 	if r.IPv6 {
-		r.DialBack = m.dialBack6
+		r.DialBack = m.dialBack6.DialBack
 	}
-	r.DialBack.Running = m.dialBack.Running || m.dialBack6.Running
+	r.DialBack.Running = m.dialBack.Running || m.dialBack.waiting || m.dialBack6.Running || m.dialBack6.waiting
 	r.Mapping = m.mapping
 	r.STUN = m.stunStatusLocked()
 	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
@@ -130,15 +167,16 @@ func (m *Manager) Reachability() Reachability {
 	return r
 }
 
-// CheckReachability re-tests the port now (if a friend can help).
+// CheckReachability re-tests the port (if a friend can help), once the
+// router has confirmed the port mapping.
 func (m *Manager) CheckReachability() {
 	m.mu.Lock()
-	mp := m.mapper
-	m.mu.Unlock()
-	if mp != nil {
-		mp.Refresh()
+	m.dialBack.wanted, m.dialBack6.wanted = true, true
+	if m.mapper != nil {
+		m.mapper.Refresh()
 	}
-	m.maybeDialBack(true)
+	m.mu.Unlock()
+	m.maybeDialBack()
 }
 
 // --- Port mapping ----------------------------------------------------------
@@ -155,6 +193,7 @@ func (m *Manager) startMapperLocked() {
 	opts.Log = m.log.With("component", "portmap")
 	opts.Port = ap.Port()
 	opts.OnChange = m.mappingChanged
+	opts.OnSettled = m.reachChanged // a port test may be waiting for it
 	m.mapper = portmap.New(opts)
 	m.mapper.Start(m.ctx)
 	m.mapping = m.mapper.Status()
@@ -169,7 +208,7 @@ func (m *Manager) stopMapper() {
 		mp.Stop()
 	}
 	m.mu.Lock()
-	m.mapping = portmap.Status{State: portmap.StateOff}
+	m.setMappingLocked(portmap.Status{State: portmap.StateOff})
 	m.mu.Unlock()
 }
 
@@ -179,9 +218,20 @@ func (m *Manager) mappingChanged(st portmap.Status) {
 		m.mu.Unlock()
 		return
 	}
-	m.mapping = st
+	m.setMappingLocked(st)
 	m.mu.Unlock()
 	m.reachChanged()
+}
+
+// setMappingLocked records the mapping. If it opened or closed the port,
+// the last test over IPv4 no longer holds.
+func (m *Manager) setMappingLocked(st portmap.Status) {
+	old := m.mapping
+	m.mapping = st
+	was, is := old.State == portmap.StateMapped, st.State == portmap.StateMapped
+	if was != is || (is && old.External != st.External) {
+		m.dialBack.State, m.dialBack.Error, m.dialBack.wanted = PortUnknown, "", true
+	}
 }
 
 // --- Diagnosis -------------------------------------------------------------
@@ -193,6 +243,7 @@ func (m *Manager) reachChanged() {
 	if m.ctx == nil || m.ctx.Err() != nil {
 		return
 	}
+	m.reachStale = true
 	if m.reachTimer == nil {
 		m.reachTimer = time.AfterFunc(reachDebounce, m.updateReach)
 	} else {
@@ -215,7 +266,8 @@ func (m *Manager) updateReach() {
 		m.mu.Unlock()
 		return
 	}
-	in := classInput{local: localSet, mapping: m.mapping, dialBack: m.dialBack, dialBack6: m.dialBack6}
+	m.reachStale = false
+	in := classInput{local: localSet, mapping: m.mapping, dialBack: m.dialBack.DialBack, dialBack6: m.dialBack6.DialBack}
 	if m.udp != nil {
 		in.listenPort = listenAddrPort(m.udp).Port()
 	}
@@ -268,7 +320,7 @@ func (m *Manager) updateReach() {
 		m.broadcastProfile(sessions)
 	}
 	m.emit(Event{Kind: ReachabilityChanged})
-	m.maybeDialBack(false)
+	m.maybeDialBack()
 }
 
 func (m *Manager) reachMessage() *pb.Envelope {
@@ -345,10 +397,11 @@ func (m *Manager) reachReceived(s *session, msg *pb.Reachability) {
 // --- Dial-back ---------------------------------------------------------------
 
 // maybeDialBack asks friends outside our network to test our port, over
-// IPv4 and IPv6 separately, when a test is due (or forced) and one can help.
-func (m *Manager) maybeDialBack(force bool) {
-	m.maybeDialBackOver(&m.dialBack, true, force)
-	m.maybeDialBackOver(&m.dialBack6, false, force)
+// IPv4 and IPv6 separately, when a test is due (or wanted) and one can help.
+// Every change of what it depends on comes by here again (reachChanged).
+func (m *Manager) maybeDialBack() {
+	m.maybeDialBackOver(&m.dialBack, true)
+	m.maybeDialBackOver(&m.dialBack6, false)
 }
 
 // dialBackTarget is the best external address of an IP version.
@@ -361,21 +414,34 @@ func dialBackTarget(external []string, v4 bool) (netip.AddrPort, bool) {
 	return netip.AddrPort{}, false
 }
 
-// maybeDialBackOver is maybeDialBack for one IP version, whose latest
-// result is *result (guarded by m.mu).
-func (m *Manager) maybeDialBackOver(result *DialBack, v4, force bool) {
+// maybeDialBackOver is maybeDialBack for one IP version, whose test is
+// *test (guarded by m.mu).
+func (m *Manager) maybeDialBackOver(test *portTest, v4 bool) {
 	m.mu.Lock()
-	targetAP, ok := dialBackTarget(m.reach.External, v4)
-	if !ok || result.Running || m.ctx == nil || m.ctx.Err() != nil {
+	if m.reachStale || test.Running || m.ctx == nil || m.ctx.Err() != nil {
 		m.mu.Unlock()
 		return
 	}
+	wasWaiting := test.waiting
+	test.waiting = false
+	notNow := func() {
+		changed := test.waiting != wasWaiting
+		m.mu.Unlock()
+		if changed {
+			m.emit(Event{Kind: ReachabilityChanged})
+		}
+	}
+	targetAP, ok := dialBackTarget(m.reach.External, v4)
+	if !ok {
+		notNow()
+		return
+	}
 	target := targetAP.String()
-	db := *result
-	due := force || target != db.Address || time.Since(db.At) > dialBackEvery ||
+	db := *test
+	due := db.wanted || target != db.Address || time.Since(db.At) > dialBackEvery ||
 		(db.State == PortUnknown && time.Since(db.At) > dialBackRetry)
 	if !due {
-		m.mu.Unlock()
+		notNow()
 		return
 	}
 	// A helper must see us from outside, or it would test the LAN path, and
@@ -389,7 +455,26 @@ func (m *Manager) maybeDialBackOver(result *DialBack, v4, force bool) {
 		}
 	}
 	if len(helpers) == 0 {
-		m.mu.Unlock()
+		notNow()
+		return
+	}
+	// Not while the router is being asked for the port: it may be closed
+	// for a moment. OnSettled brings us back here.
+	wait := v4 && m.mapper != nil && m.mapper.Busy()
+	if !wait {
+		ready := slices.DeleteFunc(slices.Clone(helpers), func(s *session) bool {
+			return time.Since(s.askedDialBack) < dialBackAskInterval
+		})
+		if len(ready) == 0 {
+			wait = true
+			first := slices.MinFunc(helpers, func(a, b *session) int { return a.askedDialBack.Compare(b.askedDialBack) })
+			time.AfterFunc(time.Until(first.askedDialBack.Add(dialBackAskInterval)), m.reachChanged)
+		}
+		helpers = ready
+	}
+	if wait {
+		test.waiting = true
+		notNow()
 		return
 	}
 	slices.SortFunc(helpers, func(a, b *session) int {
@@ -397,17 +482,42 @@ func (m *Manager) maybeDialBackOver(result *DialBack, v4, force bool) {
 	})
 	helper := helpers[0]
 	mapped := m.mapping.State == portmap.StateMapped && target == m.mapping.External.String()
-	result.Running = true
+	helper.askedDialBack = time.Now()
+	test.Running, test.wanted = true, false
+	before := m.netStateLocked(v4)
 	m.mu.Unlock()
 	m.emit(Event{Kind: ReachabilityChanged})
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		m.runDialBack(result, helper, target, mapped)
+		if res, ok := m.runDialBack(helper, target, mapped); ok {
+			m.dialBackDone(test, v4, before, res)
+		}
 	}()
 }
 
-func (m *Manager) runDialBack(result *DialBack, helper *session, target string, mapped bool) {
+// dialBackDone records a port test's result, unless what it depends on (see
+// netState) changed since before: then it's tested again.
+func (m *Manager) dialBackDone(test *portTest, v4 bool, before netState, res DialBack) {
+	m.mu.Lock()
+	now := m.netStateLocked(v4)
+	switch {
+	case now.network != before.network:
+		// The test was reset, and another may be running already.
+	case now != before:
+		m.log.Debug("port test ignored: the port mapping changed meanwhile", "result", res.State)
+		test.DialBack = DialBack{State: PortUnknown, Address: res.Address, Friend: res.Friend}
+		test.wanted = true
+	default:
+		test.DialBack = res
+	}
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+// runDialBack asks helper to test target. It returns false if we stopped
+// meanwhile.
+func (m *Manager) runDialBack(helper *session, target string, mapped bool) (DialBack, bool) {
 	nonce := randUint64()
 	ch := make(chan dialBackOutcome, 4)
 	m.mu.Lock()
@@ -445,16 +555,13 @@ func (m *Manager) runDialBack(result *DialBack, helper *session, target string, 
 			res.Error = "the friend asked didn't answer"
 		case <-m.ctx.Done():
 			t.Stop()
-			return
+			return DialBack{}, false
 		}
 		t.Stop()
 	}
 	res.At = time.Now()
 	m.log.Info("port test", "address", target, "by", helper.peer.Fingerprint(), "result", res.State, "err", res.Error)
-	m.mu.Lock()
-	*result = res
-	m.mu.Unlock()
-	m.reachChanged()
+	return res, true
 }
 
 // probeArrived: a dial-back connection from a friend reached us.

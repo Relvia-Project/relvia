@@ -4,8 +4,10 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -237,14 +239,153 @@ func TestDialBackHelper(t *testing.T) {
 	})
 	// Bob, connected over IPv4, isn't asked about an IPv6 address.
 	a.m.mu.Lock()
-	a.m.reach.External = []string{own6}
+	a.m.reach.External, a.m.reachStale = []string{own6}, false
+	a.m.dialBack6.wanted = true
 	before := a.m.dialBack6
 	a.m.mu.Unlock()
-	a.m.maybeDialBackOver(&a.m.dialBack6, false, true)
+	a.m.maybeDialBackOver(&a.m.dialBack6, false)
 	a.m.mu.Lock()
 	defer a.m.mu.Unlock()
 	if a.m.dialBack6 != before {
 		t.Errorf("tested over IPv6: %+v", a.m.dialBack6)
+	}
+}
+
+// TestDialBackWaitsForMapping: the port isn't tested while the router is
+// being asked to open it, only once that is settled.
+func TestDialBackWaitsForMapping(t *testing.T) {
+	a := newNodeWith(t, "Alice", false, loopbackPublic)
+	b := newNodeWith(t, "Bob", false, loopbackPublic)
+	// Set by hand, because a node on loopback starts no mapper itself.
+	answer := make(chan struct{})
+	release := sync.OnceFunc(func() { close(answer) })
+	t.Cleanup(release) // before the nodes stop, which waits for the mapper
+	mapper := portmap.New(portmap.Options{NoUPnP: true, OnSettled: a.m.reachChanged,
+		Gateway: func() (netip.Addr, error) { <-answer; return netip.Addr{}, errors.New("no router") }})
+	a.m.mu.Lock()
+	a.m.mapper = mapper
+	mapper.Start(a.m.ctx)
+	a.m.mu.Unlock()
+	a.add(b)
+	b.add(a)
+	waitFor(t, "test waiting", 10*time.Second, func() bool {
+		a.m.mu.Lock()
+		defer a.m.mu.Unlock()
+		return a.m.dialBack.waiting
+	})
+	time.Sleep(2 * reachDebounce)
+	a.m.mu.Lock()
+	if a.m.dialBack.Running || !a.m.dialBack.At.IsZero() {
+		t.Errorf("tested while mapping: %+v", a.m.dialBack)
+	}
+	a.m.mu.Unlock()
+	if !a.m.Reachability().DialBack.Running {
+		t.Error("a waiting test isn't shown as running")
+	}
+	release()
+	waitFor(t, "port test", 10*time.Second, func() bool {
+		return a.m.Reachability().DialBack.State == PortOpen
+	})
+
+	// Asked again at once, Bob would ignore us, so the test waits and the
+	// last result stands.
+	waitFor(t, "idle", 5*time.Second, func() bool { return !a.m.Reachability().DialBack.Running })
+	a.m.CheckReachability()
+	waitFor(t, "second test waiting", 5*time.Second, func() bool {
+		a.m.mu.Lock()
+		defer a.m.mu.Unlock()
+		return a.m.dialBack.waiting && !mapper.Busy()
+	})
+	time.Sleep(2 * reachDebounce)
+	a.m.mu.Lock()
+	if db := a.m.dialBack; db.Running || db.State != PortOpen {
+		t.Errorf("asked again too soon: %+v", db)
+	}
+	a.m.mu.Unlock()
+
+	// With Bob gone there's nothing to wait for, and clients hear of it.
+	b.stop()
+	waitFor(t, "told that nothing is waiting", 10*time.Second, func() bool {
+		for {
+			select {
+			case ev := <-a.events:
+				if ev.Kind == ReachabilityChanged && !a.m.Reachability().DialBack.Running {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	})
+}
+
+// TestDialBackOverlap: a result from before the mapping or the network
+// changed isn't recorded.
+func TestDialBackOverlap(t *testing.T) {
+	a := newNode(t, "Alice", false)
+	closed := DialBack{State: PortClosed, Address: "203.0.113.9:47530", At: time.Now()}
+	m := a.m
+	start := func(v4 bool) (*portTest, netState) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		test := &m.dialBack
+		if !v4 {
+			test = &m.dialBack6
+		}
+		*test = portTest{DialBack: DialBack{State: PortUnknown, Running: true}}
+		return test, m.netStateLocked(v4)
+	}
+	get := func(test *portTest) portTest {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return *test
+	}
+
+	test, before := start(true)
+	m.dialBackDone(test, true, before, closed)
+	if got := get(test); got.DialBack != closed || got.wanted {
+		t.Errorf("undisturbed: %+v", got)
+	}
+
+	// The mapper goes away: IPv4 is tested again, IPv6 doesn't depend on it.
+	mapper := portmap.New(portmap.Options{})
+	setMapper := func(mp *portmap.Mapper) {
+		m.mu.Lock()
+		m.mapper = mp
+		m.mu.Unlock()
+	}
+	setMapper(mapper)
+	test, before = start(true)
+	test6, before6 := start(false)
+	setMapper(nil)
+	m.dialBackDone(test, true, before, closed)
+	m.dialBackDone(test6, false, before6, closed)
+	if got := get(test); got.State != PortUnknown || got.Running || !got.wanted {
+		t.Errorf("mapping changed: %+v", got)
+	}
+	if got := get(test6); got.DialBack != closed {
+		t.Errorf("IPv6 with a mapping change: %+v", got)
+	}
+
+	// Another network: whatever runs there now is left alone.
+	test, before = start(true)
+	m.NetworkChanged("test")
+	m.mu.Lock()
+	test.Running = true
+	m.mu.Unlock()
+	m.dialBackDone(test, true, before, closed)
+	if got := get(test); got.State != PortUnknown || !got.Running {
+		t.Errorf("network changed: %+v", got)
+	}
+
+	// A mapping that opens the port makes an earlier "closed" obsolete.
+	test, before = start(true)
+	m.dialBackDone(test, true, before, closed)
+	m.mu.Lock()
+	m.setMappingLocked(portmap.Status{State: portmap.StateMapped, External: ap("203.0.113.9:47530")})
+	m.mu.Unlock()
+	if got := get(test); got.State != PortUnknown || !got.wanted {
+		t.Errorf("newly mapped: %+v", got)
 	}
 }
 
