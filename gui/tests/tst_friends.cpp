@@ -85,6 +85,27 @@ private Q_SLOTS:
         QCOMPARE(FriendsModel::latencyText(g), QString());
         QCOMPARE(FriendsModel::statusText(g), u"Waiting for them to accept"_s);
 
+        // A request a friend passed on says through whom; older daemons
+        // don't send requestVia.
+        QVERIFY(g.requestVia.isEmpty());
+        Friend sent = Friend::fromJson(QJsonObject{{u"state"_s, u"offline"_s},
+                                                   {u"requestSent"_s, true},
+                                                   {u"requestVia"_s, u"bob-id"_s}});
+        QCOMPARE(sent.requestVia, u"bob-id"_s);
+        QCOMPARE(FriendsModel::statusText(sent, &f), u"Waiting for them to accept (sent through Bob)"_s);
+        QCOMPARE(FriendsModel::statusText(sent), u"Waiting for them to accept (sent through a friend)"_s);
+        const FriendRequest direct = FriendRequest::fromJson(
+            QJsonObject{{u"name"_s, u"Dave"_s}, {u"address"_s, u"198.51.100.7:47530"_s}});
+        QVERIFY(direct.via.isEmpty());
+        QCOMPARE(FriendsModel::requestFromText(direct, nullptr), u"198.51.100.7:47530"_s);
+        QVERIFY(FriendsModel::requestFromToolTip(direct, nullptr).isEmpty());
+        const FriendRequest passed = FriendRequest::fromJson(
+            QJsonObject{{u"name"_s, u"Dave"_s}, {u"address"_s, u""_s}, {u"via"_s, u"bob-id"_s}});
+        QCOMPARE(passed.via, u"bob-id"_s);
+        QCOMPARE(FriendsModel::requestFromText(passed, &f), u"Via Bob"_s);
+        QCOMPARE(FriendsModel::requestFromText(passed, nullptr), u"Via a friend"_s);
+        QVERIFY(FriendsModel::requestFromToolTip(passed, &f).startsWith(u"Bob passed this request on"_s));
+
         // Reachability, and how the connection was made.
         QCOMPARE(f.reach, u"unknown"_s);
         QCOMPARE(FriendsModel::reachText(f), QString());

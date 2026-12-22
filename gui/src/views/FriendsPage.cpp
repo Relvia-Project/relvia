@@ -253,7 +253,9 @@ void FriendsPage::updateRequests()
         item->setText(0, r.name.isEmpty() ? tr("(no name)") : r.name);
         item->setText(1, r.fingerprint);
         item->setFont(1, Ui::monospaceFont());
-        item->setText(2, r.address);
+        const Friend *via = r.via.isEmpty() ? nullptr : m_service->findFriend(r.via);
+        item->setText(2, FriendsModel::requestFromText(r, via));
+        item->setToolTip(2, FriendsModel::requestFromToolTip(r, via));
         item->setText(3, QLocale().toString(r.receivedAt.toLocalTime(), QLocale::ShortFormat));
         if (r.id == selected)
             m_requests->setCurrentItem(item);

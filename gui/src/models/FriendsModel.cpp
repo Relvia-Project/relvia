@@ -43,10 +43,13 @@ int FriendsModel::rowOf(const QString &id) const
     return -1;
 }
 
-QString FriendsModel::statusText(const Friend &f)
+QString FriendsModel::statusText(const Friend &f, const Friend *requestVia)
 {
     if (f.isOnline())
         return tr("Online");
+    if (f.requestSent && !f.requestVia.isEmpty())
+        return requestVia ? tr("Waiting for them to accept (sent through %1)").arg(requestVia->displayName())
+                          : tr("Waiting for them to accept (sent through a friend)");
     if (f.requestSent)
         return tr("Waiting for them to accept");
     if (f.isConnecting())
@@ -108,6 +111,23 @@ QString FriendsModel::addressText(const Friend &f, const Friend *relay)
     return f.address;
 }
 
+QString FriendsModel::requestFromText(const FriendRequest &r, const Friend *via)
+{
+    if (r.via.isEmpty())
+        return r.address;
+    return via ? tr("Via %1").arg(via->displayName()) : tr("Via a friend");
+}
+
+QString FriendsModel::requestFromToolTip(const FriendRequest &r, const Friend *via)
+{
+    if (r.via.isEmpty())
+        return {};
+    const QString name = via ? via->displayName() : tr("A friend");
+    return tr("%1 passed this request on, because they're friends with both of you and the "
+              "request couldn't reach you directly. Only accept it if you know this person.")
+        .arg(name);
+}
+
 QString FriendsModel::reachToolTip(const Friend &f)
 {
     if (f.reach == "public"_L1)
@@ -147,7 +167,7 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
         case NameColumn:
             return f->fullName();
         case StatusColumn:
-            return statusText(*f);
+            return statusText(*f, m_service ? m_service->findFriend(f->requestVia) : nullptr);
         case SharedColumn:
             return sharedText(*f);
         case LatencyColumn:
@@ -198,6 +218,14 @@ QVariant FriendsModel::data(const QModelIndex &index, int role) const
     case Qt::ToolTipRole:
         switch (index.column()) {
         case StatusColumn:
+            if (f->requestSent && !f->requestVia.isEmpty()) {
+                const Friend *by = m_service ? m_service->findFriend(f->requestVia) : nullptr;
+                return by ? tr("%1, a friend you both have, passed your friend request on to them. "
+                               "You'll connect once they accept it.")
+                                .arg(by->displayName())
+                          : tr("A friend you both have passed your friend request on to them. "
+                               "You'll connect once they accept it.");
+            }
             if (f->requestSent)
                 return tr("Your friend request reached them. You'll connect once they accept it.");
             if (!f->isOnline()) {

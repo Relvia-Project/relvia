@@ -43,7 +43,8 @@ public:
     int rowOf(const QString &id) const;
 
     // Human-readable state, e.g. "Online" or "Offline, last seen …".
-    static QString statusText(const Friend &f);
+    // requestVia is the friend who passed our request on, if known.
+    static QString statusText(const Friend &f, const Friend *requestVia = nullptr);
     static QString latencyText(const Friend &f);
     // What they share with us, e.g. "1,234 files, 5.6 GiB".
     static QString sharedText(const Friend &f);
@@ -53,6 +54,10 @@ public:
     // The address column: the live address, or who relays the connection
     // (relay, if known).
     static QString addressText(const Friend &f, const Friend *relay);
+    // A friend request's "From" column and its tooltip: where it came
+    // from, or who passed it on (via, if known).
+    static QString requestFromText(const FriendRequest &r, const Friend *via);
+    static QString requestFromToolTip(const FriendRequest &r, const Friend *via);
 
 private:
     void sync();

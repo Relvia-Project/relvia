@@ -77,6 +77,7 @@ Friend Friend::fromJson(const QJsonObject &o)
     f.lastSeenAt = time(o, "lastSeenAt"_L1);
     f.addedAt = time(o, "addedAt"_L1);
     f.requestSent = o.value("requestSent"_L1).toBool();
+    f.requestVia = o.value("requestVia"_L1).toString();
     f.lastError = o.value("lastError"_L1).toString();
     f.version = o.value("version"_L1).toString();
     f.sharedFiles = o.value("sharedFiles"_L1).toInteger();
@@ -105,6 +106,7 @@ FriendRequest FriendRequest::fromJson(const QJsonObject &o)
     r.addresses = strings(o, "addresses"_L1);
     r.address = o.value("address"_L1).toString();
     r.receivedAt = time(o, "receivedAt"_L1);
+    r.via = o.value("via"_L1).toString();
     return r;
 }
 

@@ -55,6 +55,9 @@ struct Friend
     QDateTime lastSeenAt;
     QDateTime addedAt;
     bool requestSent = false;
+    // The friend who passed our request on, when our own connection didn't
+    // reach them ("" otherwise, and from older daemons).
+    QString requestVia;
     QString lastError;
     QString version; // their Relvia version, while online ("" if unknown)
     // Our copy of their file list.
@@ -98,8 +101,11 @@ struct FriendRequest
     QString fingerprint;
     QString name;
     QStringList addresses;
-    QString address;
+    QString address; // where the last direct attempt came from ("" if none)
     QDateTime receivedAt;
+    // The friend who passed the request on, when it came through one ("" if
+    // it came directly, and from older daemons).
+    QString via;
 
     static FriendRequest fromJson(const QJsonObject &o);
 };
