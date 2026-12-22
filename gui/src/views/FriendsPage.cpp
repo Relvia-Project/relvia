@@ -4,6 +4,7 @@
 #include "client/FriendsService.h"
 #include "models/FriendsModel.h"
 #include "views/AddFriendDialog.h"
+#include "views/LeftEdgeResize.h"
 #include "views/MyCodeDialog.h"
 #include "views/UiHelpers.h"
 
@@ -73,6 +74,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_requests->header()->resizeSection(1, 190);
     m_requests->header()->resizeSection(2, 160);
     m_requests->header()->resizeSection(3, 150);
+    LeftEdgeResize::install(m_requests->header());
     m_requests->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_requests->setAccessibleName(tr("Friend requests"));
     connect(m_requests, &QTreeWidget::itemSelectionChanged, this, &FriendsPage::updateActions);
@@ -102,7 +104,9 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(FriendsModel::SortRole);
     m_view->setModel(m_proxy);
-    m_view->setObjectName(QStringLiteral("friends"));
+    // A new name for the saved column widths since the name took the spare
+    // width from the status, which the widths saved before would bring back.
+    m_view->setObjectName(QStringLiteral("friendsList"));
     m_view->setRootIsDecorated(false);
     m_view->setUniformRowHeights(true);
     m_view->setAllColumnsShowFocus(true);
@@ -113,13 +117,14 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_view->setAccessibleName(tr("Friends"));
     QHeaderView *hdr = m_view->header();
     hdr->setStretchLastSection(false);
-    hdr->setSectionResizeMode(FriendsModel::StatusColumn, QHeaderView::Stretch);
-    hdr->resizeSection(FriendsModel::NameColumn, 170);
+    hdr->setSectionResizeMode(FriendsModel::NameColumn, QHeaderView::Stretch);
+    hdr->resizeSection(FriendsModel::StatusColumn, 150);
     hdr->resizeSection(FriendsModel::SharedColumn, 140);
     hdr->resizeSection(FriendsModel::LatencyColumn, 65);
     hdr->resizeSection(FriendsModel::ReachColumn, 120);
     hdr->resizeSection(FriendsModel::AddressColumn, 150);
     hdr->resizeSection(FriendsModel::FingerprintColumn, 170);
+    LeftEdgeResize::install(hdr);
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             &FriendsPage::updateActions);
 

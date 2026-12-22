@@ -7,6 +7,7 @@
 #include "models/TransfersModel.h"
 #include "views/DownloadDetailPane.h"
 #include "views/FileActions.h"
+#include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
 
 #include <QApplication>
@@ -138,7 +139,7 @@ QTreeView *makeView(QTreeView *view, const QString &name)
     view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     view->setAccessibleName(name);
-    view->header()->setStretchLastSection(true);
+    view->header()->setStretchLastSection(false);
     return view;
 }
 
@@ -201,7 +202,9 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     auto *downloads = new DownloadsView(this);
     m_downloads = makeView(downloads, tr("Downloads"));
     m_downloads->setModel(m_downloadsModel);
-    m_downloads->setObjectName(u"downloads"_s);
+    // A new name for the saved column widths since the name took the spare
+    // width from the last column, which the widths saved before would bring back.
+    m_downloads->setObjectName(u"downloadsList"_s);
     m_downloadsSplit->setObjectName(u"downloadsSplit"_s);
     m_downloads->setItemDelegateForColumn(DownloadsModel::ProgressColumn, new ProgressDelegate(this));
     m_downloads->setDragEnabled(true);
@@ -217,13 +220,15 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
         return urls;
     };
     QHeaderView *h = m_downloads->header();
-    h->resizeSection(DownloadsModel::NameColumn, 260);
+    h->setSectionResizeMode(DownloadsModel::NameColumn, QHeaderView::Stretch);
     h->resizeSection(DownloadsModel::SizeColumn, 80);
     h->resizeSection(DownloadsModel::ProgressColumn, 110);
     h->resizeSection(DownloadsModel::StatusColumn, 200);
     h->resizeSection(DownloadsModel::SpeedColumn, 85);
     h->resizeSection(DownloadsModel::EtaColumn, 75);
     h->resizeSection(DownloadsModel::FromColumn, 100);
+    h->resizeSection(DownloadsModel::FolderColumn, 200);
+    LeftEdgeResize::install(h);
     m_downloadsStack->addWidget(m_downloads);
     m_downloadsStack->addWidget(emptyPage(
         tr("Nothing is downloading. Find files in Search or Browse, then choose Download."), this));
@@ -234,15 +239,19 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_uploadsProxy->setSortRole(UploadsModel::SortRole);
     m_uploads = makeView(new QTreeView(this), tr("Uploads"));
     m_uploads->setModel(m_uploadsProxy);
-    m_uploads->setObjectName(u"uploads"_s);
+    // A new name for the saved column widths since the name took the spare
+    // width from the last column, which the widths saved before would bring back.
+    m_uploads->setObjectName(u"uploadsList"_s);
     m_uploads->setRootIsDecorated(false);
     m_uploads->setSortingEnabled(true);
     m_uploads->sortByColumn(UploadsModel::SpeedColumn, Qt::DescendingOrder);
-    m_uploads->header()->resizeSection(UploadsModel::NameColumn, 260);
+    m_uploads->header()->setSectionResizeMode(UploadsModel::NameColumn, QHeaderView::Stretch);
     m_uploads->header()->resizeSection(UploadsModel::SizeColumn, 80);
     m_uploads->header()->resizeSection(UploadsModel::SentColumn, 80);
     m_uploads->header()->resizeSection(UploadsModel::SpeedColumn, 100);
     m_uploads->header()->resizeSection(UploadsModel::ToColumn, 110);
+    m_uploads->header()->resizeSection(UploadsModel::ShareColumn, 150);
+    LeftEdgeResize::install(m_uploads->header());
     m_uploadsStack->addWidget(m_uploads);
     m_uploadsStack->addWidget(emptyPage(
         tr("Nobody is downloading from you right now. Files your friends download from your "

@@ -8,6 +8,7 @@
 #include "views/DownloadActions.h"
 #include "views/FileActions.h"
 #include "models/StatusIcon.h"
+#include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -207,6 +208,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     hdr->resizeSection(SizeColumn, 90);
     hdr->resizeSection(TypeColumn, 100);
     hdr->resizeSection(ModifiedColumn, 140);
+    LeftEdgeResize::install(hdr);
     connect(m_view, &QTreeView::activated, this, &BrowsePage::openIndex);
 
     auto *copyName = new QAction(QIcon::fromTheme(QIcon::ThemeIcon::EditCopy), tr("&Copy Name"), this);

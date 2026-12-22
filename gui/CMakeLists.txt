@@ -130,6 +130,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/FriendsPage.cpp
     src/views/FriendsPage.h
     src/views/GeneralSettingsPage.cpp
+    src/views/LeftEdgeResize.cpp
+    src/views/LeftEdgeResize.h
     src/views/MainWindow.cpp
     src/views/MainWindow.h
     src/views/MyCodeDialog.cpp

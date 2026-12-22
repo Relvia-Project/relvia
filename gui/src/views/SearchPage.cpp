@@ -5,6 +5,7 @@
 #include "client/TransfersService.h"
 #include "models/SearchModel.h"
 #include "views/DownloadActions.h"
+#include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -131,6 +132,7 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     hdr->resizeSection(SearchModel::TypeColumn, 85);
     hdr->resizeSection(SearchModel::SourcesColumn, 150);
     hdr->resizeSection(SearchModel::FolderColumn, 220);
+    LeftEdgeResize::install(hdr);
     // Double-click downloads; the arrow expands a result's copies.
     m_view->setExpandsOnDoubleClick(false);
     connect(m_view, &QTreeView::activated, this, &SearchPage::activate);

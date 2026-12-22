@@ -4,6 +4,7 @@
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
 #include "models/StatusIcon.h"
+#include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
 
 #include <QHBoxLayout>
@@ -163,6 +164,7 @@ DownloadDetailPane::DownloadDetailPane(TransfersService *transfers, FriendsServi
     h->setSectionResizeMode(StateCol, QHeaderView::Stretch);
     for (int c : {HasCol, SpeedCol, RequestsCol, ReceivedCol, DamagedCol})
         h->resizeSection(c, 80);
+    LeftEdgeResize::install(h);
 
     auto *titleRow = new QHBoxLayout;
     titleRow->addWidget(m_title);
