@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
@@ -171,16 +172,39 @@ func (s *Store) SaveDownloadProgress(ctx context.Context, id int64, have []byte,
 	return err
 }
 
-// SetDownloadState stores a download's state and error message.
-func (s *Store) SetDownloadState(ctx context.Context, id int64, state, errMsg string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET state = ?, error = ? WHERE id = ?`, state, errMsg, id)
-	return err
+// SetDownloadState stores the state and error message of downloads, in one
+// transaction.
+func (s *Store) SetDownloadState(ctx context.Context, ids []int64, state, errMsg string) error {
+	return s.updateEach(ctx, ids, `UPDATE downloads SET state = ?, error = ? WHERE id = ?`, state, errMsg)
 }
 
-// SetDownloadSequential switches in-order fetching on or off.
-func (s *Store) SetDownloadSequential(ctx context.Context, id int64, on bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE downloads SET sequential = ? WHERE id = ?`, on, id)
-	return err
+// SetDownloadSequential switches in-order fetching on or off, in one
+// transaction.
+func (s *Store) SetDownloadSequential(ctx context.Context, ids []int64, on bool) error {
+	return s.updateEach(ctx, ids, `UPDATE downloads SET sequential = ? WHERE id = ?`, on)
+}
+
+// updateEach runs a statement for each ID, its last argument, in one
+// transaction: with one for each, thousands take long on a slow disk.
+func (s *Store) updateEach(ctx context.Context, ids []int64, query string, args ...any) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		st, err := tx.PrepareContext(ctx, query)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		args := append(slices.Clone(args), nil)
+		for _, id := range ids {
+			args[len(args)-1] = id
+			if _, err := st.ExecContext(ctx, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SetDownloadPartPath changes where a download is assembled.

@@ -640,11 +640,29 @@ func wait(chans []chan struct{}) {
 	}
 }
 
-func (m *Manager) setStateLocked(j *job, state, msg string) {
-	j.rec.State, j.rec.Error = state, msg
-	if err := m.opts.Store.SetDownloadState(context.WithoutCancel(m.ctx), j.rec.ID, state, msg); err != nil {
-		m.log.Warn("save download state", "id", j.rec.ID, "err", err)
+func (m *Manager) setStateLocked(state, msg string, jobs ...*job) {
+	ids := make([]int64, len(jobs))
+	for i, j := range jobs {
+		j.rec.State, j.rec.Error = state, msg
+		ids[i] = j.rec.ID
 	}
+	if err := m.opts.Store.SetDownloadState(context.WithoutCancel(m.ctx), ids, state, msg); err != nil {
+		m.log.Warn("save download state", "downloads", len(ids), "err", err)
+	}
+}
+
+// jobsLocked returns the downloads with these IDs, or ErrUnknown if one
+// doesn't exist.
+func (m *Manager) jobsLocked(ids []int64) ([]*job, error) {
+	jobs := make([]*job, len(ids))
+	for i, id := range ids {
+		j, ok := m.jobs[id]
+		if !ok {
+			return nil, ErrUnknown
+		}
+		jobs[i] = j
+	}
+	return jobs, nil
 }
 
 // Pause stops downloads (queued or running) until resumed.
@@ -652,19 +670,17 @@ func (m *Manager) Pause(ids []int64) error {
 	var waits []chan struct{}
 	var changed []int64
 	m.mu.Lock()
-	for _, id := range ids {
-		j, ok := m.jobs[id]
-		if !ok {
-			m.mu.Unlock()
-			return ErrUnknown
-		}
-		if j.rec.State != StateQueued {
-			continue
-		}
-		m.setStateLocked(j, StatePaused, "")
+	jobs, err := m.jobsLocked(ids)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	jobs = slices.DeleteFunc(jobs, func(j *job) bool { return j.rec.State != StateQueued })
+	m.setStateLocked(StatePaused, "", jobs...)
+	for _, j := range jobs {
 		j.status = ""
 		waits = append(waits, m.stopLocked(j))
-		changed = append(changed, id)
+		changed = append(changed, j.rec.ID)
 	}
 	m.mu.Unlock()
 	wait(waits)
@@ -677,35 +693,31 @@ func (m *Manager) Pause(ids []int64) error {
 // changes how it picks its next chunks at once.
 func (m *Manager) SetSequential(ids []int64, on bool) error {
 	m.mu.Lock()
-	for _, id := range ids {
-		if _, ok := m.jobs[id]; !ok {
-			m.mu.Unlock()
-			return ErrUnknown
-		}
-	}
-	m.mu.Unlock()
-	var changed []int64
-	for _, id := range ids {
-		m.mu.Lock()
-		j, ok := m.jobs[id]
-		skip := !ok || j.rec.Sequential == on || j.rec.State == StateCompleted
+	jobs, err := m.jobsLocked(ids)
+	if err != nil {
 		m.mu.Unlock()
-		if skip {
-			continue
-		}
-		if err := m.opts.Store.SetDownloadSequential(m.ctx, id, on); err != nil {
-			return err
-		}
-		m.mu.Lock()
+		return err
+	}
+	jobs = slices.DeleteFunc(jobs, func(j *job) bool {
+		return j.rec.Sequential == on || j.rec.State == StateCompleted
+	})
+	changed := make([]int64, len(jobs))
+	for i, j := range jobs {
+		changed[i] = j.rec.ID
+	}
+	if err := m.opts.Store.SetDownloadSequential(m.ctx, changed, on); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	for _, j := range jobs {
 		j.rec.Sequential = on
 		j.sequential.Store(on)
-		m.mu.Unlock()
 		select {
 		case j.wake <- struct{}{}:
 		default:
 		}
-		changed = append(changed, id)
 	}
+	m.mu.Unlock()
 	m.changed(changed, false)
 	return nil
 }
@@ -714,20 +726,20 @@ func (m *Manager) SetSequential(ids []int64, on bool) error {
 func (m *Manager) Resume(ids []int64) error {
 	var changed []int64
 	m.mu.Lock()
-	for _, id := range ids {
-		j, ok := m.jobs[id]
-		if !ok {
-			m.mu.Unlock()
-			return ErrUnknown
-		}
-		if j.rec.State != StatePaused && j.rec.State != StateFailed {
-			continue
-		}
-		m.setStateLocked(j, StateQueued, "")
+	jobs, err := m.jobsLocked(ids)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	jobs = slices.DeleteFunc(jobs, func(j *job) bool {
+		return j.rec.State != StatePaused && j.rec.State != StateFailed
+	})
+	m.setStateLocked(StateQueued, "", jobs...)
+	for _, j := range jobs {
 		j.notBefore, j.backoff = time.Time{}, 0
 		clear(j.avoid)
 		clear(j.strikes)
-		changed = append(changed, id)
+		changed = append(changed, j.rec.ID)
 	}
 	m.mu.Unlock()
 	m.changed(changed, false)
@@ -1064,7 +1076,7 @@ func (m *Manager) ended(j *job, err error) {
 		switch {
 		case errors.As(err, &local):
 			m.log.Warn("download paused", "id", j.rec.ID, "name", j.rec.Name, "err", err)
-			m.setStateLocked(j, StatePaused, err.Error())
+			m.setStateLocked(StatePaused, err.Error(), j)
 		default:
 			// No friend can continue it now, or connection trouble: try
 			// again after a growing delay.
@@ -1234,7 +1246,7 @@ func (m *Manager) run(ctx context.Context, j *job) error {
 // changes nothing else.
 func (m *Manager) fail(j *job, msg string) error {
 	m.mu.Lock()
-	m.setStateLocked(j, StateFailed, msg)
+	m.setStateLocked(StateFailed, msg, j)
 	j.status = ""
 	m.mu.Unlock()
 	return nil

@@ -39,7 +39,7 @@ func TestDownloads(t *testing.T) {
 	if err := s.SaveDownloadProgress(ctx, single[0].ID, []byte{0b101}, 7); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetDownloadState(ctx, folder[0].ID, DownloadPaused, ""); err != nil {
+	if err := s.SetDownloadState(ctx, []int64{folder[0].ID}, DownloadPaused, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetDownloadPositions(ctx, []int64{folder[1].ID, single[0].ID, folder[0].ID}); err != nil {

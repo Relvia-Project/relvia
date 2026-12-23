@@ -4,6 +4,8 @@ package transfer
 
 import (
 	"context"
+	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -251,5 +253,79 @@ func BenchmarkHaveReceived(b *testing.B) {
 	p := identity.PeerID{1}
 	for b.Loop() {
 		m.haveReceived(p, k, func(old *peerHave, n int64) *peerHave { return &peerHave{bits: newBitfield(n)} })
+	}
+}
+
+// TestBulkChangesInOneTransaction: pausing, resuming and switching many
+// downloads to in-order saves them together. A transaction for each took
+// over 10 seconds for a big folder on a slow disk.
+func TestBulkChangesInOneTransaction(t *testing.T) {
+	n := newNode(t)
+	const count = 300
+	reqs := make([]Request, count)
+	for i := range reqs {
+		root := make([]byte, index.HashSize)
+		binary.BigEndian.PutUint32(root, uint32(i+1))
+		// From a friend who isn't online: they stay queued.
+		reqs[i] = Request{RootHash: root, Size: 1, Name: "f", Dir: n.dir, PartDir: n.dir, Source: identity.PeerID{9}}
+	}
+	dls, err := n.m.Add(context.Background(), nil, reqs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]int64, count)
+	for i, d := range dls {
+		ids[i] = d.ID
+	}
+	path := filepath.Join(n.dir, "relvia.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, c := range []struct {
+		name string
+		do   func() error
+		ok   func(store.Download) bool
+	}{
+		{"pause", func() error { return n.m.Pause(ids) },
+			func(d store.Download) bool { return d.State == StatePaused }},
+		{"resume", func() error { return n.m.Resume(ids) },
+			func(d store.Download) bool { return d.State == StateQueued }},
+		{"sequential", func() error { return n.m.SetSequential(ids, true) },
+			func(d store.Download) bool { return d.Sequential }},
+	} {
+		// Every transaction adds at least one page to the write-ahead log.
+		if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.do(); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		fi, err := os.Stat(path + "-wal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pages := fi.Size() / 4096; pages == 0 || pages >= count {
+			t.Errorf("%s of %d downloads wrote %d pages", c.name, count, pages)
+		}
+		saved, err := n.db.Downloads(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range saved {
+			if !c.ok(d) {
+				t.Fatalf("%s: saved as %+v", c.name, d)
+			}
+		}
+	}
+
+	// An unknown one: nothing changes.
+	if err := n.m.Pause([]int64{ids[0], 1 << 40}); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("pause unknown: %v", err)
+	}
+	if in, _ := n.m.Get(ids[0]); in.State != StateQueued {
+		t.Fatalf("paused along with an unknown one: %+v", in)
 	}
 }
