@@ -71,3 +71,26 @@ func TestInterfaceAddrsRouted(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeReach(t *testing.T) {
+	const lan, ula, v4, v6, name = "192.168.1.5:47530", "[fd00::1]:47530", "5.5.5.5:47530", "[2a00::1]:47530", "me.example.net:47530"
+	for _, tc := range []struct {
+		addrs     []string
+		searching bool
+		want      CodeReach
+	}{
+		{nil, false, CodeLocal},
+		{nil, true, CodeSearching},
+		{[]string{lan, ula}, true, CodeSearching},
+		{[]string{lan, ula}, false, CodeLocal},
+		{[]string{"100.64.0.9:47530"}, false, CodeLocal}, // carrier-grade NAT
+		{[]string{lan, v4}, true, CodeInternet},
+		{[]string{name, lan}, true, CodeInternet},
+		{[]string{lan, v6}, true, CodeSearching}, // the IPv4 address may still come
+		{[]string{lan, v6}, false, CodeInternet},
+	} {
+		if got := codeReach(tc.addrs, isPublicAddr, tc.searching); got != tc.want {
+			t.Errorf("%v, searching %v: %s, want %s", tc.addrs, tc.searching, got, tc.want)
+		}
+	}
+}

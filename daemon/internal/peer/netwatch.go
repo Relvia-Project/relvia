@@ -65,7 +65,7 @@ func (m *Manager) NetworkChanged(reason string) {
 	// The last port test and STUN answers were for the old network.
 	m.resetPortTestsLocked()
 	if m.stunCtx != nil {
-		m.stun.Results = nil
+		m.stun.State, m.stun.Error, m.stun.Results = STUNPending, "", nil
 		m.pokeSTUNLocked()
 	}
 	m.mu.Unlock()

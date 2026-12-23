@@ -83,7 +83,7 @@ func (m *Manager) SetSTUNServers(servers []string) {
 	m.mu.Lock()
 	m.stunServers = slices.Clone(servers)
 	if m.stunCancel != nil {
-		m.stun.Results = nil
+		m.stun.State, m.stun.Error, m.stun.Results = STUNPending, "", nil
 		m.stun.Servers = m.stunServerListLocked()
 		m.pokeSTUNLocked()
 	}

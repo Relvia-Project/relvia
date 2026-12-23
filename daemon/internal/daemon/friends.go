@@ -185,6 +185,7 @@ func (f *friends) identity() (api.Identity, error) {
 		Name:          f.pm.Name(),
 		FriendCode:    code,
 		Addresses:     f.pm.Addresses(),
+		CodeReach:     string(f.pm.CodeReach()),
 		ListenAddress: f.pm.ListenAddress(),
 	}
 	if out.Addresses == nil {

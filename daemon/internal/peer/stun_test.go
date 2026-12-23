@@ -251,3 +251,38 @@ func TestSTUNAnswersCountAtOnce(t *testing.T) {
 	})
 	t.Logf("round took %v", time.Since(start))
 }
+
+// The friend code is "searching" until STUN has answered or given up, and
+// again after a network change.
+func TestCodeReachFollowsSTUN(t *testing.T) {
+	// Listening on loopback, which here is on our own network.
+	local := func(servers ...*fakeSTUN) func(*Options) {
+		return func(o *Options) {
+			withSTUN(servers...)(o)
+			o.isPublic = isPublicAddr
+		}
+	}
+	reach := func(n *node, want CodeReach) func() bool {
+		return func() bool { return n.m.CodeReach() == want }
+	}
+
+	s := newFakeSTUN(t, 0)
+	s.Map = func(a netip.AddrPort) netip.AddrPort {
+		return netip.AddrPortFrom(netip.MustParseAddr("5.5.5.5"), a.Port())
+	}
+	a := newNodeWith(t, "Alice", false, local(s))
+	waitFor(t, "found", 10*time.Second, reach(a, CodeInternet))
+
+	silent := newFakeSTUN(t, 0)
+	silent.Close()
+	b := newNodeWith(t, "Bob", false, local(silent))
+	if got := b.m.CodeReach(); got != CodeSearching {
+		t.Fatalf("at the start: %s", got)
+	}
+	waitFor(t, "given up", 3*stunWait, reach(b, CodeLocal))
+	b.m.NetworkChanged("test")
+	waitFor(t, "searching again", stunWait, reach(b, CodeSearching))
+	waitFor(t, "given up again", 3*stunWait, reach(b, CodeLocal))
+	b.m.SetAddresses([]string{"me.example.net:47530"})
+	waitFor(t, "DNS name", 5*time.Second, reach(b, CodeInternet))
+}

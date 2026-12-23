@@ -293,6 +293,7 @@ func (m *Manager) updateReach() {
 	r.PortMapping, r.LANDiscovery, r.Introductions = m.portMapping, m.lanDiscovery, m.introductions
 	manual := slices.Clone(m.manual)
 	udp := m.udp
+	searching := stunSt.State == STUNPending || (m.mapper != nil && m.mapper.Busy())
 	m.mu.Unlock()
 
 	r.explain(lanAddr)
@@ -310,6 +311,7 @@ func (m *Manager) updateReach() {
 		m.log.Info("reachability", "class", r.Class, "port", r.Port, "external", r.External)
 	}
 	m.reach, m.advertised = r, addrs
+	m.codeReach = codeReach(addrs, m.isPublic, searching)
 	sessions := m.sessionsLocked()
 	m.mu.Unlock()
 

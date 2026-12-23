@@ -88,6 +88,48 @@ func advertisedAddresses(listen netip.AddrPort, manual, external []string, local
 	return out
 }
 
+// CodeReach says how far the addresses in our friend code reach.
+type CodeReach string
+
+const (
+	// CodeSearching: our internet address is still being looked for, so the
+	// code may be about to change.
+	CodeSearching CodeReach = "searching"
+	// CodeLocal: the code has only addresses on our own network. Others can
+	// still use it if a friend we have in common passes their request on.
+	CodeLocal CodeReach = "local"
+	// CodeInternet: the code has a public address or a DNS name. Whether the
+	// port is open is another matter (see Reachability).
+	CodeInternet CodeReach = "internet"
+)
+
+// codeReach says how far these addresses reach, while we are or aren't still
+// searching for our internet address. A public IPv6 address
+// alone doesn't end the search: computers often have one from the start, but
+// friends without IPv6 can't use it.
+func codeReach(addrs []string, isPublic func(netip.Addr) bool, searching bool) CodeReach {
+	public6 := false
+	for _, a := range addrs {
+		ap, err := netip.ParseAddrPort(a)
+		switch {
+		case err != nil: // a DNS name, which only the user can have added
+			return CodeInternet
+		case !isPublic(ap.Addr()):
+		case isIPv4(ap.Addr()):
+			return CodeInternet
+		default:
+			public6 = true
+		}
+	}
+	switch {
+	case searching:
+		return CodeSearching
+	case public6:
+		return CodeInternet
+	}
+	return CodeLocal
+}
+
 // onePerPrefix keeps one IPv6 address of each /64 network: a lasting one if
 // there is one, because friends keep our addresses for a long time.
 func onePerPrefix(addrs []localAddr) []netip.Addr {

@@ -317,6 +317,7 @@ type Manager struct {
 	probes        map[uint64]*probeWait
 	reach         Reachability
 	advertised    []string
+	codeReach     CodeReach // how far the advertised addresses reach
 	reachTimer    *time.Timer
 	reachStale    bool // reach is about to be recomputed
 	relays        map[uint64]*introRelay
@@ -664,6 +665,19 @@ func (m *Manager) Addresses() []string {
 		return manual
 	}
 	return advertisedAddresses(listenAddrPort(udp), manual, external, m.localAddrs())
+}
+
+// CodeReach says how far the addresses in our friend code reach.
+func (m *Manager) CodeReach() CodeReach {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.codeReach != "":
+		return m.codeReach
+	case m.udp != nil:
+		return CodeSearching // just started
+	}
+	return CodeLocal
 }
 
 // Name is our display name.

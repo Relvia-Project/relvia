@@ -192,6 +192,11 @@ type Identity struct {
 	Name        string   `json:"name"`        // display name sent to friends
 	FriendCode  string   `json:"friendCode"`
 	Addresses   []string `json:"addresses"` // what the friend code advertises
+	// CodeReach says how far those addresses reach: searching (our internet
+	// address is still being looked for), local (only our own network;
+	// others need a friend in common, who passes their request on) or
+	// internet. Absent from older daemons.
+	CodeReach string `json:"codeReach,omitempty"`
 	// ListenAddress is the bound peer (UDP) address; ListenError says why
 	// the port couldn't be opened.
 	ListenAddress string `json:"listenAddress,omitempty"`

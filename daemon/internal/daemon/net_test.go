@@ -41,6 +41,15 @@ func TestNetAPI(t *testing.T) {
 		t.Fatal("bad address accepted")
 	}
 
+	// Listening on loopback, the daemon can't ask STUN servers, and clients
+	// hear that it has stopped looking.
+	eventually(t, "identity.changed: local", func() bool {
+		return events.has(func(m string, p json.RawMessage) bool {
+			var id api.Identity
+			return m == "identity.changed" && json.Unmarshal(p, &id) == nil && id.CodeReach == "local"
+		})
+	})
+
 	off := false
 	addrs := []string{"me.example.net:47530"}
 	out = call[api.NetSettings](t, c, "net.setSettings", api.NetSettings{
@@ -57,7 +66,8 @@ func TestNetAPI(t *testing.T) {
 	eventually(t, "identity.changed", func() bool {
 		return events.has(func(m string, p json.RawMessage) bool {
 			var id api.Identity
-			return m == "identity.changed" && json.Unmarshal(p, &id) == nil && slices.Contains(id.Addresses, "me.example.net:47530")
+			return m == "identity.changed" && json.Unmarshal(p, &id) == nil && slices.Contains(id.Addresses, "me.example.net:47530") &&
+				id.CodeReach == "internet"
 		})
 	})
 	eventually(t, "net.reachability", func() bool {

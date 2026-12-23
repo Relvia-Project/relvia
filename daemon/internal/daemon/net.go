@@ -145,8 +145,9 @@ type netsvc struct {
 
 	mu       sync.Mutex
 	settings netSettings
-	lastIDs  []string // advertised addresses last announced in identity.changed
-	lastCls  string   // our class when friends were last refreshed
+	lastIDs  []string       // advertised addresses last announced in identity.changed
+	lastCode peer.CodeReach // how far they reach, as last announced there
+	lastCls  string         // our class when friends were last refreshed
 }
 
 func (n *netsvc) register(srv *control.Server) {
@@ -164,13 +165,15 @@ func (n *netsvc) register(srv *control.Server) {
 }
 
 // reachabilityChanged broadcasts net.reachability, and identity.changed
-// when the advertised addresses (and so the friend code) changed.
+// when the advertised addresses (and so the friend code) or how far they
+// reach changed.
 func (n *netsvc) reachabilityChanged() {
 	st := n.status()
+	code := n.fr.pm.CodeReach()
 	n.srv.Broadcast("net.reachability", st)
 	n.mu.Lock()
-	changed := !slices.Equal(n.lastIDs, st.Addresses)
-	n.lastIDs = slices.Clone(st.Addresses)
+	changed := !slices.Equal(n.lastIDs, st.Addresses) || n.lastCode != code
+	n.lastIDs, n.lastCode = slices.Clone(st.Addresses), code
 	classChanged := n.lastCls != st.Class+"/"+st.Port
 	n.lastCls = st.Class + "/" + st.Port
 	n.mu.Unlock()
