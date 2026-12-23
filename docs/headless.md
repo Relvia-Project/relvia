@@ -210,6 +210,9 @@ mentions a new version and how to get it.
 - **Docker:** `docker logs relvia`. Log files are also in `/config/logs`.
 - **systemd:** `journalctl --user -u relviad` or `journalctl -u relviad`.
 - In the app: **Help ▸ View Log**.
+- Files and folders whose names aren't valid UTF-8 (often old files on a NAS) are logged with
+  their path when a share is scanned, once each time the daemon runs. Friends see those names
+  with codes in them, such as `caf%E9.txt`, until you rename them.
 - If the daemon crashes, its crash report is in `crash.log` in the log folder (moved to
   `crash.previous.log` when it starts again, which the log then mentions). Include it when you
   report the problem.

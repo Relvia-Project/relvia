@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 )
@@ -109,6 +110,8 @@ type Indexer struct {
 	postponed    map[string]bool // not hashed yet, to be looked at again
 	settleTime   time.Duration
 	settleSize   int64
+
+	badNames map[string]bool // paths warned about by checkName
 
 	filesTotal, filesDone, bytesTotal, bytesDone, errCount atomic.Int64
 }
@@ -533,6 +536,7 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 	present := make(map[string]bool, len(l.files))
 	for _, f := range l.files {
 		present[f.name] = true
+		w.ix.checkName(abs, f.name)
 		if l.changed(f) {
 			file := walked{rel: joinRel(rel, f.name), abs: filepath.Join(abs, f.name), stat: f.stat}
 			if w.ix.unsettled(file.abs, file.stat) {
@@ -555,11 +559,34 @@ func (w *walker) walk(ctx context.Context, rel, abs string) error {
 	subdirs := l.subdirs
 	l, present = dirList{}, nil
 	for _, name := range subdirs {
+		w.ix.checkName(abs, name)
 		if err := w.walk(ctx, joinRel(rel, name), filepath.Join(abs, name)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// checkName warns, once per run, about a file or folder in dir whose name
+// isn't valid UTF-8: friends see it with codes in it (filelist.listName),
+// until it's renamed. The log shows the invalid bytes as \xNN.
+func (ix *Indexer) checkName(dir, name string) {
+	if utf8.ValidString(name) {
+		return
+	}
+	p := filepath.Join(dir, name)
+	ix.mu.Lock()
+	seen := ix.badNames[p]
+	if !seen {
+		if ix.badNames == nil {
+			ix.badNames = map[string]bool{}
+		}
+		ix.badNames[p] = true
+	}
+	ix.mu.Unlock()
+	if !seen {
+		ix.opts.Log.Warn("name isn't valid UTF-8, friends see it escaped; rename it to fix that", "path", p)
+	}
 }
 
 func (w *walker) flushRemovals(ctx context.Context, force bool) error {

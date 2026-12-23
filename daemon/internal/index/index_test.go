@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -471,5 +472,35 @@ func TestWait(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if s := ix.Status(); s.State != "idle" {
 		t.Fatalf("a scan runs after Wait: %+v", s)
+	}
+}
+
+// TestInvalidNamesLogged: names that aren't valid UTF-8 are logged, so they
+// can be fixed: also when the files are indexed already, but once per run.
+func TestInvalidNamesLogged(t *testing.T) {
+	e := newEnv(t)
+	const bad = "caf\xed\xa0\x80" // see filelist.listName; Windows can have this one too
+	if err := os.WriteFile(filepath.Join(e.sh.Path, bad+".txt"), []byte("one"), 0o644); err != nil {
+		t.Skipf("the file system refuses names that aren't UTF-8: %v", err)
+	}
+	e.write("café.txt", "fine")
+	e.write(bad+"/two.txt", "two")
+	e.scan("")
+	if n := len(e.files()); n != 3 {
+		t.Fatalf("%d files indexed", n)
+	}
+
+	// The daemon starts again, with everything indexed.
+	var log bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	e.ix = New(ctx, Options{Store: e.db, NoLowPriority: true, Log: slog.New(slog.NewTextHandler(&log, nil))})
+	e.scan("")
+	e.scan("")
+	e.ix.Wait()
+	out := log.String()
+	if strings.Count(out, "level=WARN") != 2 || strings.Count(out, `caf\xed\xa0\x80.txt"`) != 1 ||
+		strings.Count(out, `caf\xed\xa0\x80"`) != 1 {
+		t.Fatalf("log:\n%s", out)
 	}
 }
