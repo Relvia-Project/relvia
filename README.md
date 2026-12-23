@@ -203,6 +203,10 @@ computer: it reconnects to friends and opens its port on the router again. Chang
 **Settings ▸ General** changes both: closing the window can quit the app, and quitting can
 leave the daemon running in the background. It can also start Relvia when you sign in.
 
+**Statistics.** **Help ▸ Statistics** shows how much you have sent, received and relayed between
+friends in total, and your highest upload and download speeds. Only you can see them; friends
+can't. Relvia keeps totals only, not who downloaded what.
+
 **Notifications** tell you when a download finishes, a friend comes online or someone sends a
 friend request.
 

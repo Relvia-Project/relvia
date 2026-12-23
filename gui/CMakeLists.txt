@@ -64,6 +64,8 @@ add_library(relvia_client STATIC
     src/client/SharesService.h
     src/client/SingleInstance.cpp
     src/client/SingleInstance.h
+    src/client/Statistics.cpp
+    src/client/Statistics.h
     src/client/Transfers.cpp
     src/client/Transfers.h
     src/client/TransfersService.cpp
@@ -158,6 +160,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/SharesPage.h
     src/views/SettingsDialog.cpp
     src/views/SettingsDialog.h
+    src/views/StatisticsDialog.cpp
+    src/views/StatisticsDialog.h
     src/views/TransfersPage.cpp
     src/views/TransfersPage.h
     src/views/TrayIcon.cpp

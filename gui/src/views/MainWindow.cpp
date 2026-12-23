@@ -20,6 +20,7 @@
 #include "views/PathMappingsDialog.h"
 #include "views/SearchPage.h"
 #include "views/SharesPage.h"
+#include "views/StatisticsDialog.h"
 #include "views/TransfersPage.h"
 #include "views/TrayIcon.h"
 #include "views/UpdateBar.h"
@@ -302,6 +303,16 @@ void MainWindow::createMenus()
     QMenu *help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&User Guide"), this, [this] {
         openWebPage(u"https://github.com/Relvia-Project/relvia#readme"_s);
+    });
+    QAction *statistics = help->addAction(tr("&Statistics…"), this, &MainWindow::showStatistics);
+    help->setToolTipsVisible(true);
+    connect(help, &QMenu::aboutToShow, this, [this, statistics] {
+        const bool supported = StatisticsDialog::isSupported(m_client);
+        statistics->setEnabled(supported);
+        statistics->setToolTip(!supported && m_client->state() == DaemonClient::State::Connected
+                                   ? tr("This daemon is too old to keep statistics. "
+                                        "Update Relvia where it runs.")
+                                   : tr("How much you have sent, received and relayed"));
     });
     m_connectedActions << help->addAction(tr("View &Log…"), this, [this] {
         AdvancedSettingsPage::showLog(m_client, this);
@@ -665,6 +676,17 @@ void MainWindow::openWebPage(const QString &url)
 {
     if (!QDesktopServices::openUrl(QUrl(url)))
         QMessageBox::warning(this, tr("Open Web Page"), tr("Couldn't open a web browser. The page is %1").arg(url));
+}
+
+void MainWindow::showStatistics()
+{
+    if (!m_statistics) {
+        m_statistics = new StatisticsDialog(m_client, this);
+        m_statistics->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    m_statistics->show();
+    m_statistics->raise();
+    m_statistics->activateWindow();
 }
 
 void MainWindow::showAbout()

@@ -69,6 +69,15 @@ target_link_libraries(tst_transferspage PRIVATE relvia_client relvia_models Qt6:
 add_test(NAME transferspage COMMAND tst_transferspage)
 set_tests_properties(transferspage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
+qt_add_executable(tst_statisticsdialog
+    tst_statisticsdialog.cpp
+    ../src/views/StatisticsDialog.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_statisticsdialog PRIVATE ../src)
+target_link_libraries(tst_statisticsdialog PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME statisticsdialog COMMAND tst_statisticsdialog)
+set_tests_properties(statisticsdialog PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
 # SettingsDialog.h declares every settings page, so all of them are built.
 qt_add_executable(tst_generalsettings
     tst_generalsettings.cpp

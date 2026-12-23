@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QDialog>
+
+class DaemonClient;
+class QLabel;
+
+// Help ▸ Statistics: the connected daemon's overall transfer totals and
+// highest speeds, kept up to date while open.
+class StatisticsDialog : public QDialog
+{
+    Q_OBJECT
+
+public:
+    explicit StatisticsDialog(DaemonClient *client, QWidget *parent = nullptr);
+
+    // Whether the connected daemon keeps statistics (older ones don't).
+    static bool isSupported(const DaemonClient *client);
+
+private:
+    void refresh();
+    void clear(const QString &note);
+
+    DaemonClient *m_client;
+    QLabel *m_sent;
+    QLabel *m_received;
+    QLabel *m_relayed;
+    QLabel *m_peakSent;
+    QLabel *m_peakReceived;
+    QLabel *m_note;
+};

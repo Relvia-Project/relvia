@@ -4,6 +4,7 @@
 #include "client/DaemonClient.h"
 
 #include <QMainWindow>
+#include <QPointer>
 
 class BrowsePage;
 class DisconnectedPage;
@@ -16,6 +17,7 @@ class MappingHealth;
 class SearchPage;
 class SharesPage;
 class SharesService;
+class StatisticsDialog;
 class TransfersPage;
 class TransfersService;
 class TrayIcon;
@@ -54,6 +56,7 @@ private:
     void addPage(const QIcon &icon, const QString &name, QWidget *page);
     void onStateChanged();
     void showAbout();
+    void showStatistics();
     void rebuildConnectMenu();
     void updateTitle();
     void addRemoteDaemon();
@@ -122,6 +125,7 @@ private:
     QLabel *m_transferText;
     QList<QAction *> m_pageActions;
     TrayIcon *m_tray;
+    QPointer<StatisticsDialog> m_statistics; // while open
     bool m_quitting = false;
     QString m_setupOffered; // profile the wizard was last offered for
     // The controller a profile had before pairing again.
