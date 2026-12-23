@@ -66,6 +66,22 @@ nobody is signed in, and one daemon serves the whole PC. Only the user who insta
 control it at first; an administrator can add others with `relvia service allow-user NAME`.
 Sign out and back in before you open the app.
 
+Windows may show two warnings:
+
+- **"Windows protected your PC"** when you open the installer. The installer isn't signed, so
+  Windows can't tell who made it. If you downloaded it from the
+  [releases page](https://github.com/Relvia-Project/relvia/releases/latest), click **More info**,
+  then **Run anyway**.
+- **A Windows Firewall prompt about `relviad.exe`** the first time Relvia runs. That's the part
+  of Relvia friends connect to. Click **Allow**, which needs administrator rights. If you cancel,
+  Windows blocks incoming connections, and some friends may not be able to reach you.
+
+To avoid the firewall prompt, tick **Allow friends to connect through Windows Firewall** in
+setup. If you install only for yourself, it's off by default, and Windows asks for administrator
+rights for that one step. If you dismissed the prompt earlier, run setup again with this ticked:
+it also removes the block. Uninstalling removes the rule, and asks for administrator rights again
+if needed.
+
 Uninstall from **Settings ▸ Apps**. Your identity, friends and settings stay in
 `%APPDATA%\Relvia` in case you reinstall.
 

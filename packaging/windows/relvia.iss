@@ -8,7 +8,8 @@
 ; user without asking for administrator rights, unless the user chooses
 ; to install for everyone. Only then is the daemon offered as a Windows
 ; service: its program must be somewhere only
-; administrators can change, and installing it needs their rights.
+; administrators can change, and installing it needs their rights. The
+; firewall rule is offered either way, and needs those rights for itself.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -61,6 +62,12 @@ Name: "autostart"; Description: "Start Relvia when I sign in"; Components: gui
 Name: "autostartdaemon"; Description: "Start the Relvia daemon when I sign in"; Components: daemon and not gui
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Components: gui; Flags: unchecked
 Name: "path"; Description: "Add the relvia command to PATH"; Components: daemon; Flags: unchecked
+; Windows Firewall rules are for the whole computer, so an install for one user
+; asks for administrator rights for this alone (SetFirewallRule).
+Name: "firewall"; Description: "Allow friends to connect through Windows Firewall (requires administrator rights)"; \
+    Components: daemon; Check: not IsAdminInstallMode; Flags: unchecked
+Name: "firewallall"; Description: "Allow friends to connect through Windows Firewall"; \
+    Components: daemon; Check: IsAdminInstallMode
 Name: "service"; Description: "Run the daemon as a Windows service"; Components: daemon; Check: IsAdminInstallMode; Flags: unchecked
 
 [Files]
@@ -113,6 +120,10 @@ Type: dirifempty; Name: "{app}"
 [Code]
 const
   EnvKey = 'Environment';
+  // Where setup notes the program it added a firewall rule for.
+  SetupKey = 'Software\Relvia\Setup';
+  FirewallValue = 'FirewallProgram';
+  FirewallRule = 'Relvia';
 
 var
   // The service was set up by this run, not just updated.
@@ -177,6 +188,69 @@ begin
       'of Windows and back in before you open Relvia.';
 end;
 
+// The program our firewall rule is for, as noted when it was added ('' if none).
+function FirewallProgram: String;
+begin
+  if not RegQueryStringValue(HKA, SetupKey, FirewallValue, Result) then
+    Result := '';
+end;
+
+// Whether a rule with our name exists. Reading rules needs no rights.
+function FirewallRuleExists: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\netsh.exe'),
+    'advfirewall firewall show rule name="' + FirewallRule + '"', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    and (Code = 0);
+end;
+
+// Replaces every firewall rule for Prog with one that lets connections in,
+// or with none. The old rules have to go: dismissing Windows' own prompt
+// leaves rules that block the program, and those win over ours. As in the
+// rules Windows makes, any port counts, since the user can change it. Both
+// commands run in one elevated process, so Windows asks at most once.
+function SetFirewallRule(const Prog: String; Allow: Boolean): Boolean;
+var
+  Netsh, Cmd: String;
+  Code: Integer;
+begin
+  Netsh := '"' + ExpandConstant('{sys}\netsh.exe') + '" advfirewall firewall ';
+  Cmd := Netsh + 'delete rule name=all dir=in program="' + Prog + '"';
+  if Allow then
+    Cmd := Cmd + ' & ' + Netsh + 'add rule name="' + FirewallRule + '" dir=in action=allow profile=any program="' +
+      Prog + '" description="Lets friends connect to Relvia."';
+  Result := ShellExec('runas', ExpandConstant('{sys}\cmd.exe'), '/D /S /C "' + Cmd + '"', '', SW_HIDE,
+    ewWaitUntilTerminated, Code) and (FirewallRuleExists = Allow);
+  if Result then begin
+    if Allow then
+      RegWriteStringValue(HKA, SetupKey, FirewallValue, Prog)
+    else begin
+      RegDeleteValue(HKA, SetupKey, FirewallValue);
+      RegDeleteKeyIfEmpty(HKA, SetupKey);
+    end;
+  end;
+end;
+
+// Adds the firewall rule when its task is chosen, and removes ours when an
+// upgrade leaves the task out. If the rule is there already, an upgrade
+// doesn't ask for administrator rights again.
+procedure UpdateFirewall;
+var
+  Prog: String;
+begin
+  Prog := ExpandConstant('{app}\relviad.exe');
+  if WizardIsTaskSelected('firewall') or WizardIsTaskSelected('firewallall') then begin
+    if (CompareText(FirewallProgram, Prog) = 0) and FirewallRuleExists then
+      exit;
+    if not SetFirewallRule(Prog, True) then
+      SuppressibleMsgBox('Relvia is installed, but the Windows Firewall rule wasn''t added. If Windows asks ' +
+        'whether to let relviad.exe through the firewall, allow it, or run setup again.', mbInformation,
+        MB_OK, IDOK);
+  end else if FirewallProgram <> '' then
+    SetFirewallRule(FirewallProgram, False);
+end;
+
 function PathHas(const Path, Dir: String): Boolean;
 begin
   Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') > 0;
@@ -216,12 +290,17 @@ begin
   if CurStep = ssPostInstall then begin
     if WizardIsTaskSelected('path') then
       AddToPath(ExpandConstant('{app}'));
+    UpdateFirewall; // before anything starts the daemon, or Windows asks too
     UpdateService;
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usUninstall then begin
     RemoveFromPath(ExpandConstant('{app}'));
+    // A silent uninstall for one user can't ask for administrator rights.
+    if (FirewallProgram <> '') and (IsAdminInstallMode or not UninstallSilent) then
+      SetFirewallRule(FirewallProgram, False);
+  end;
 end;

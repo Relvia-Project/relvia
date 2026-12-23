@@ -167,6 +167,13 @@ start of the `.AppImage` file that mounts the rest, which comes from the AppImag
     sign-in. Upgrades stop and restart the service; uninstalling removes it and its group,
     and keeps its data in `%ProgramData%\Relvia`. Silently:
     `/ALLUSERS /MERGETASKS=service`.
+  - **Allow friends to connect through Windows Firewall** (a task): adds an inbound rule for
+    `relviad.exe`, on any port, and removes other inbound rules for it, such as the blocking ones
+    Windows adds when its own prompt is dismissed. It's on when installing for everyone. For one
+    user it's off, and choosing it shows one administrator (UAC) prompt; the rest of setup stays
+    unelevated. Upgrades ask again only if the rule is gone. Uninstalling removes the rule, except
+    silently for one user, which can't ask. Silently: `/MERGETASKS=firewall` (one user), or
+    `/ALLUSERS`, where it's on already.
 - `icons/`: `relvia.svg` is the logo, and `gui/src/views/AppIcon.cpp` draws the same shapes for
   the window and tray icons. The PNGs and `relvia.ico` are rendered from `AppIcon.cpp` by the
   `relvia-render-icons` target. Change both after changing the logo, then rebuild the icons.
