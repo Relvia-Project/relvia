@@ -401,6 +401,9 @@ func (m *Manager) splice(c *circuit) {
 					return
 				}
 				c.bytes.Add(int64(n))
+				if m.opts.Relayed != nil {
+					m.opts.Relayed(n)
+				}
 			}
 			if err != nil {
 				dst.Close()

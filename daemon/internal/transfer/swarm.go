@@ -537,6 +537,9 @@ func (s *swarm) launch(src *source, i int64, now time.Time) {
 		err := fetchChunk(ctx, m.opts.Peers, m.opts.Limits, src.id, s.root, s.size, i, buf, want, func(n int) {
 			now := time.Now()
 			r.got.Add(int64(n))
+			if m.opts.Received != nil {
+				m.opts.Received(n)
+			}
 			src.speed.add(now, int64(n))
 			j.speed.add(now, int64(n))
 			s.coming.Do(func() { m.dataComing(j) })

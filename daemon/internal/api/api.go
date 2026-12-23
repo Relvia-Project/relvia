@@ -31,6 +31,21 @@ type Status struct {
 	Service bool `json:"service,omitempty"`
 }
 
+// Stats is the result of stats.get: overall totals since the daemon began
+// counting. They aren't broken down by friend or file, and friends never see
+// them.
+type Stats struct {
+	Since         time.Time `json:"since"`
+	SentBytes     int64     `json:"sentBytes"`     // file data sent to friends
+	ReceivedBytes int64     `json:"receivedBytes"` // file data received from friends
+	// RelayedBytes is what we passed on between friends who can't reach
+	// each other, each byte counted once.
+	RelayedBytes int64 `json:"relayedBytes"`
+	// The highest overall speeds, averaged over a few seconds.
+	PeakSentPerSec     int64 `json:"peakSentPerSec"`
+	PeakReceivedPerSec int64 `json:"peakReceivedPerSec"`
+}
+
 // LogTailParams is the request of log.tail.
 type LogTailParams struct {
 	// After is the last line already seen (0 for the start).

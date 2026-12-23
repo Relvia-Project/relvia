@@ -86,6 +86,9 @@ type ManagerOptions struct {
 	Changed func(ids []int64, list bool)
 	// Limits are the speed limits (nil: none).
 	Limits *Limits
+	// Received, if set, is told of file data as it arrives (whether or not
+	// it turns out to be needed). It must not block.
+	Received func(n int)
 	// HasComplete reports whether a friend can download a complete copy of
 	// some content from us (to answer their HaveQuery).
 	HasComplete func(p identity.PeerID, root []byte, size int64) bool

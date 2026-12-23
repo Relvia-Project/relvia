@@ -29,4 +29,5 @@ var APIFeatures = []string{
 	"update",            // update.status, update.setSettings, update.checkNow, update.changed
 	"shares.browse",     // shares.browse
 	"daemon.restart",    // daemon.restart
+	"stats",             // stats.get
 }

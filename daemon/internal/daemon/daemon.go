@@ -28,6 +28,7 @@ import (
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/logging"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/peer"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/remote"
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/stats"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/store"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/tlsutil"
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/transfer"
@@ -198,6 +199,12 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		return false, err
 	}
 	registerFS(srv)
+	st, err := stats.Load(ctx, opts.Log.With("component", "stats"), db)
+	if err != nil {
+		return false, err
+	}
+	registerStats(srv, st)
+	onStop(st.Stop) // after everything it counts for
 
 	name, acceptRequests, err := loadFriendSettings(ctx, db)
 	if err != nil {
@@ -228,6 +235,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		STUNServers:    ns.stunServers,
 		Relay:          ns.relay,
 		RelayLimit:     ns.relayLimit,
+		Relayed:        st.AddRelayed,
 		Name:           name,
 		AcceptRequests: acceptRequests,
 		Features:       []string{filelist.Feature, transfer.Feature, transfer.SwarmFeature},
@@ -329,6 +337,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		},
 		Limits: dl.limits,
 		Slots:  ts.uploadSlots,
+		Sent:   st.AddSent,
 	})
 	onStop(dl.up.Close)
 	dl.m = transfer.NewManager(ctx, transfer.ManagerOptions{
@@ -343,7 +352,8 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		Completed: func(path string, _ int64, root, chunks []byte) {
 			sh.addIndexed(context.WithoutCancel(ctx), path, root, chunks)
 		},
-		Changed: dl.changed,
+		Changed:  dl.changed,
+		Received: st.AddReceived,
 	})
 	// Before the shares stop: completed downloads are added to them.
 	onStop(dl.m.Stop)
@@ -364,6 +374,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 		return false, err
 	}
 	onStop(func() { l.Close() })
+	st.Start(ctx)
 	if err := rm.Start(ctx); err != nil {
 		return false, err
 	}

@@ -167,6 +167,9 @@ type Options struct {
 	// cap).
 	Relay      bool
 	RelayLimit int64
+	// Relayed, if set, is told of the bytes relayed between friends as they
+	// pass, each counted once. It must not block.
+	Relayed func(n int)
 	// PortMap adjusts port mapping (tests); Port and OnChange are set by
 	// the manager.
 	PortMap portmap.Options

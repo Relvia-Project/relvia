@@ -55,6 +55,8 @@ type UploaderOptions struct {
 	// Slots is how many chunks are sent at once (default
 	// DefaultUploadSlots).
 	Slots int
+	// Sent, if set, is told of file data as it's sent. It must not block.
+	Sent func(n int)
 }
 
 // PartialFile is an unfinished download that can serve the chunks it has.
@@ -467,6 +469,9 @@ func (u *Uploader) failed(up *upload) {
 
 // sent counts bytes sent.
 func (u *Uploader) sent(up *upload, n int64) {
+	if u.opts.Sent != nil {
+		u.opts.Sent(int(n))
+	}
 	now := time.Now()
 	up.speed.add(now, n)
 	u.mu.Lock()

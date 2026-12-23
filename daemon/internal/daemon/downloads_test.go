@@ -149,6 +149,14 @@ func TestDownloadsEndToEnd(t *testing.T) {
 		h := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin").Have
 		return h != nil && h.ShareID == st.ShareID && h.Path == "big.bin"
 	})
+	// Both count it.
+	if s := call[api.Stats](t, bob, "stats.get", nil); s.ReceivedBytes != int64(len(big)) || s.SentBytes != 0 || s.Since.IsZero() {
+		t.Fatalf("Bob's statistics %+v", s)
+	}
+	eventually(t, "Alice counted what she sent", func() bool {
+		s := call[api.Stats](t, alice, "stats.get", nil)
+		return s.SentBytes == int64(len(big)) && s.ReceivedBytes == 0
+	})
 	// Alice sees the upload.
 	ups := call[api.UploadsEvent](t, alice, "uploads.list", nil)
 	if len(ups.Uploads) != 1 || ups.Uploads[0].Friend != bID.ID || ups.Uploads[0].Bytes != int64(len(big)) ||
@@ -209,8 +217,12 @@ func TestDownloadsEndToEnd(t *testing.T) {
 			t.Fatalf("added twice: %d and %d", d3.ID, again.ID)
 		}
 	}
+	before := call[api.Stats](t, bob, "stats.get", nil)
 	stopBob()
 	bob, _ = startDaemonIn(t, bobHome, "")
+	if s := call[api.Stats](t, bob, "stats.get", nil); s.ReceivedBytes < before.ReceivedBytes || !s.Since.Equal(before.Since) {
+		t.Fatalf("statistics after a restart %+v, before %+v", s, before)
+	}
 	d3 = waitDownload(t, bob, d3.ID, api.DownloadCompleted)
 	sameContent(t, d3.Path, second)
 	if !d3.Sequential {

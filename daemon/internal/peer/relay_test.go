@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,6 +151,8 @@ func TestRelayPacketConnBadFrame(t *testing.T) {
 type dialBlock struct {
 	mu    sync.Mutex
 	ports map[uint16]bool
+	// relayed is what relayTrio's Bob reports as relayed.
+	relayed atomic.Int64
 }
 
 func (b *dialBlock) opt(o *Options) {
@@ -201,7 +204,10 @@ func relayTrio(t *testing.T, relay bool, limit int64) (a, b, c *node, blk *dialB
 	blk = &dialBlock{}
 	a = newNodeWith(t, "Alice", false, both(blk.opt, echoStreams))
 	c = newNodeWith(t, "Carol", false, both(blk.opt, echoStreams))
-	b = newNodeWith(t, "Bob", false, func(o *Options) { o.Relay, o.RelayLimit = relay, limit })
+	b = newNodeWith(t, "Bob", false, func(o *Options) {
+		o.Relay, o.RelayLimit = relay, limit
+		o.Relayed = func(n int) { blk.relayed.Add(int64(n)) }
+	})
 	blk.block(a, c)
 	a.add(b)
 	b.add(a)
@@ -248,7 +254,7 @@ func echo(t *testing.T, from, to *node, n int) {
 }
 
 func TestRelay(t *testing.T) {
-	a, b, c, _ := relayTrio(t, true, 0)
+	a, b, c, blk := relayTrio(t, true, 0)
 	waitFor(t, "relayed", 30*time.Second, func() bool { return online(a, c) })
 	connected(t, a, c) // both tried the relay: let the duplicate settle
 	for _, s := range []FriendStatus{a.state(c), c.state(a)} {
@@ -272,6 +278,13 @@ func TestRelay(t *testing.T) {
 	}
 	if ci := st.Circuits[0]; ci.Bytes < 1<<20 || !(ci.From == a.id.ID && ci.To == c.id.ID || ci.From == c.id.ID && ci.To == a.id.ID) {
 		t.Fatalf("circuit %+v", ci)
+	}
+	// The echoes went there and back, each byte counted once although it
+	// crosses Bob's connection twice.
+	const echoed = 2 * (1<<20 + 100<<10)
+	waitFor(t, "relayed bytes counted", 10*time.Second, func() bool { return blk.relayed.Load() >= echoed })
+	if n := blk.relayed.Load(); n > echoed*3/2 {
+		t.Fatalf("%d bytes counted for %d relayed", n, echoed)
 	}
 	// Bob's last address for each stays a real one.
 	if la := a.state(c).LastAddr; la != "" {
