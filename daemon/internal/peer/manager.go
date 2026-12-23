@@ -48,6 +48,11 @@ const (
 	maxNameAddrs = 4
 	backoffMin   = 2 * time.Second
 	backoffMax   = 5 * time.Minute
+	// Friends who have been away for longAway are tried less often: each
+	// attempt sends about 15 KB to every address we know, which adds up
+	// for someone who may never come back. When they do, they dial us too.
+	longAway       = 24 * time.Hour
+	backoffMaxAway = 30 * time.Minute
 	// After a friend recorded our connection as a friend request, retry
 	// now and then: they connect to us once they accept if they can, but
 	// behind NAT only our retry gets through. Each retry just refreshes the
@@ -1582,8 +1587,23 @@ func jitter(d time.Duration) time.Duration {
 	return d/2 + rand.N(d)
 }
 
+// nextBackoff returns the backoff that follows cur for a friend we're not
+// connected to. Someone we never reached counts as away since we added them.
+func nextBackoff(cur time.Duration, rec store.Friend, now time.Time) time.Duration {
+	since := rec.LastSeenAt
+	if since.IsZero() {
+		since = rec.AddedAt
+	}
+	limit := backoffMax
+	if now.Sub(since) >= longAway {
+		limit = backoffMaxAway
+	}
+	return min(cur*2, limit)
+}
+
 // runFriend keeps one friend connected: it waits while a session is up and
-// otherwise dials with exponential backoff.
+// otherwise dials with exponential backoff, up to a longer pause for friends
+// who have been away for long.
 func (m *Manager) runFriend(ctx context.Context, f *friend) {
 	backoff := backoffMin
 	sleep := func(d time.Duration) bool {
@@ -1674,7 +1694,9 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 			continue
 		}
 		wait := jitter(backoff)
-		backoff = min(backoff*2, backoffMax)
+		m.mu.Lock()
+		backoff = nextBackoff(backoff, f.rec, time.Now())
+		m.mu.Unlock()
 		if !sleep(wait) {
 			return
 		}

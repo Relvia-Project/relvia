@@ -436,6 +436,37 @@ func TestReconnectAfterRestart(t *testing.T) {
 	})
 }
 
+func TestNextBackoff(t *testing.T) {
+	now := time.Now()
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	month := 30 * 24 * time.Hour
+	for _, c := range []struct {
+		name        string
+		seen, added time.Time
+		limit       time.Duration
+	}{
+		{"seen just now", now, ago(month), backoffMax},
+		{"seen within a day", ago(longAway - time.Minute), ago(month), backoffMax},
+		{"seen a day ago", ago(longAway), ago(month), backoffMaxAway},
+		{"never seen, just added", time.Time{}, now, backoffMax},
+		{"never seen, added long ago", time.Time{}, ago(month), backoffMaxAway},
+		{"clock set back", now.Add(month), ago(month), backoffMax},
+	} {
+		rec := store.Friend{LastSeenAt: c.seen, AddedAt: c.added}
+		// Everyone starts with the same short pauses.
+		if got := nextBackoff(backoffMin, rec, now); got != 2*backoffMin {
+			t.Errorf("%s: backoff after %v is %v", c.name, backoffMin, got)
+		}
+		b := backoffMin
+		for range 20 {
+			b = nextBackoff(b, rec, now)
+		}
+		if b != c.limit {
+			t.Errorf("%s: backoff grows to %v, want %v", c.name, b, c.limit)
+		}
+	}
+}
+
 func TestAddSelfAndDuplicate(t *testing.T) {
 	a := newNode(t, "Alice", false)
 	b := newNode(t, "Bob", false)
