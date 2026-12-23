@@ -162,6 +162,16 @@ private Q_SLOTS:
 
         QVERIFY(FriendCodes::looksLikeCode(u"here: RELVIA1:abc"_s));
         QVERIFY(!FriendCodes::looksLikeCode(u"hello"_s));
+
+        // A note while the code can't work everywhere; nothing from daemons
+        // too old to say.
+        const auto note = [](const QString &reach) {
+            return FriendCodes::reachNote(Identity::fromJson(QJsonObject{{u"codeReach"_s, reach}}));
+        };
+        QVERIFY(note(u"searching"_s).startsWith(u"Finding your internet address"_s));
+        QVERIFY(note(u"local"_s).contains(u"friend in common"_s));
+        QCOMPARE(note(u"internet"_s), QString());
+        QCOMPARE(FriendCodes::reachNote(Identity::fromJson({})), QString());
     }
 
     // Two real daemons befriend each other through the GUI's service and

@@ -418,8 +418,14 @@ public:
         auto *copy = new QPushButton(tr("&Copy Code"), this);
         connect(copy, &QPushButton::clicked, this, [this] {
             QApplication::clipboard()->setText(m_friends->identity().friendCode);
-            m_copied->setText(tr("Copied. Send it to your friend by email or a message."));
+            m_copiedEarly = m_friends->identity().isFindingAddress();
+            m_copied->setText(m_copiedEarly
+                                  ? tr("Copied, but the code isn't complete yet.")
+                                  : tr("Copied. Send it to your friend by email or a message."));
         });
+        m_reach = new QLabel(this);
+        m_reach->setObjectName(u"reach"_s);
+        m_reach->setWordWrap(true);
         m_copied = note(QString(), this);
         auto *addFriend = new QPushButton(tr("&Add a Friend Now…"), this);
         connect(addFriend, &QPushButton::clicked, wizard, &SetupWizard::requestAddFriend);
@@ -434,6 +440,7 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->addWidget(new QLabel(tr("1. Send your friend this code:"), this));
         layout->addWidget(m_code);
+        layout->addWidget(m_reach);
         layout->addLayout(copyRow);
         layout->addSpacing(12);
         layout->addWidget(new QLabel(tr("2. When your friend sends you their code, add them:"), this));
@@ -446,7 +453,16 @@ public:
                                   "see what you share."),
                                this));
 
-        auto fill = [this] { m_code->setPlainText(m_friends->identity().friendCode); };
+        auto fill = [this] {
+            const Identity &id = m_friends->identity();
+            m_code->setPlainText(id.friendCode);
+            const QString note = FriendCodes::reachNote(id);
+            m_reach->setText(note);
+            m_reach->setVisible(!note.isEmpty());
+            if (m_copiedEarly && !id.isFindingAddress())
+                m_copied->setText(id.isCodeLocal() ? QString()
+                                                   : tr("Your internet address was found. Copy the code again."));
+        };
         connect(m_friends, &FriendsService::identityChanged, this, fill);
         fill();
     }
@@ -455,6 +471,8 @@ private:
     FriendsService *m_friends;
     QPlainTextEdit *m_code;
     QLabel *m_copied;
+    QLabel *m_reach;            // where the code works, if that's limited
+    bool m_copiedEarly = false; // last copied while our address was being looked for
 };
 
 } // namespace

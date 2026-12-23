@@ -49,6 +49,7 @@ Identity Identity::fromJson(const QJsonObject &o)
     i.name = o.value("name"_L1).toString();
     i.friendCode = o.value("friendCode"_L1).toString();
     i.addresses = strings(o, "addresses"_L1);
+    i.codeReach = o.value("codeReach"_L1).toString();
     i.listenAddress = o.value("listenAddress"_L1).toString();
     i.listenError = o.value("listenError"_L1).toString();
     return i;
@@ -138,4 +139,18 @@ FriendCodeInfo FriendCodeInfo::fromJson(const QJsonObject &o)
 bool FriendCodes::looksLikeCode(const QString &text)
 {
     return text.contains("relvia1:"_L1, Qt::CaseInsensitive);
+}
+
+QString FriendCodes::reachNote(const Identity &identity)
+{
+    if (identity.isFindingAddress())
+        return QCoreApplication::translate("FriendCodes", "Finding your internet address… "
+                                                          "Wait a moment before you send this code.");
+    // Not only on the own network: a mutual friend passes requests on.
+    if (identity.isCodeLocal())
+        return QCoreApplication::translate("FriendCodes",
+                                           "This code has no internet address where friends can reach you. Right now "
+                                           "it only works for people on your own network, or who have a friend in "
+                                           "common with you.");
+    return {};
 }

@@ -5,15 +5,19 @@
 #include "client/SharesService.h"
 #include "client/TransfersService.h"
 #include "client/Updates.h"
+#include "views/MyCodeDialog.h"
 #include "views/SetupWizard.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QTest>
 #include <QTimer>
 
+#include <algorithm>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -167,6 +171,62 @@ private Q_SLOTS:
         refuse = false;
         wizard.next();
         QTRY_COMPARE(wizard.currentId(), 2);
+    }
+
+    // The friend code page and dialog say when the code has no internet
+    // address (yet), and a code copied too early is to be copied again.
+    void codeWithoutInternetAddress()
+    {
+        const auto identity = [](const QString &reach) {
+            return QJsonObject{{"id", "me"}, {"name", "Me"}, {"friendCode", "relvia1:" + reach},
+                               {"addresses", QJsonArray{"192.168.1.5:47530"}}, {"codeReach", reach}};
+        };
+        FakeDaemon d;
+        serveStatus(d);
+        d.on("identity.get", [&](const QJsonValue &, bool &) { return identity(u"searching"_s); });
+        QVERIFY(d.listen());
+        DaemonClient client;
+        client.setProfile(ConnectionProfile::makeLocal(d.name()));
+        FriendsService friends(&client);
+        SharesService shares(&client);
+        TransfersService transfers(&client);
+        UpdateService updates(&client);
+        client.start();
+        QTRY_VERIFY_WITH_TIMEOUT(friends.identity().isValid(), 10000);
+
+        SetupWizard wizard(&client, &friends, &shares, &transfers, &updates);
+        wizard.setStartId(4); // Your Friend Code
+        wizard.show();
+        MyCodeDialog dialog(&friends);
+        dialog.show();
+        const auto *page = wizard.currentPage()->findChild<QLabel *>(u"reach"_s);
+        const auto *inDialog = dialog.findChild<QLabel *>(u"warning"_s);
+        QVERIFY(page && inDialog);
+        const auto pageSays = [&](const QString &text) {
+            const auto labels = wizard.currentPage()->findChildren<QLabel *>();
+            return std::any_of(labels.begin(), labels.end(),
+                               [&](const QLabel *l) { return l->isVisible() && l->text().contains(text); });
+        };
+        QVERIFY(page->isVisible() && page->text().startsWith(u"Finding"_s));
+        QVERIFY(inDialog->isVisible() && inDialog->text().startsWith(u"Finding"_s));
+        const auto buttons = wizard.currentPage()->findChildren<QPushButton *>();
+        for (QPushButton *b : buttons) {
+            if (b->text() == u"&Copy Code"_s)
+                b->click();
+        }
+        QVERIFY(pageSays(u"isn't complete yet"_s));
+
+        d.notifyAll(u"identity.changed"_s, identity(u"internet"_s));
+        QTRY_VERIFY(!page->isVisible());
+        QVERIFY(!inDialog->isVisible());
+        QVERIFY(pageSays(u"Copy the code again"_s));
+
+        d.notifyAll(u"identity.changed"_s, identity(u"local"_s));
+        QTRY_VERIFY(page->isVisible());
+        QVERIFY(page->text().contains(u"friend in common"_s));
+        QCOMPARE(inDialog->text(), page->text());
+        QVERIFY(inDialog->isVisible());
+        QVERIFY(!pageSays(u"was found"_s));
     }
 
 private:

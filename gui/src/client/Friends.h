@@ -16,10 +16,16 @@ struct Identity
     QString name;
     QString friendCode;
     QStringList addresses;
+    // How far those reach: searching (the daemon is still finding our
+    // internet address), local (only our own network) or internet ("" from
+    // older daemons).
+    QString codeReach;
     QString listenAddress;
     QString listenError;
 
     bool isValid() const { return !id.isEmpty(); }
+    bool isFindingAddress() const { return codeReach == QLatin1String("searching"); }
+    bool isCodeLocal() const { return codeReach == QLatin1String("local"); }
     static Identity fromJson(const QJsonObject &o);
 };
 
@@ -143,4 +149,7 @@ namespace FriendCodes {
 // True if the text contains something that looks like a friend code, so the
 // UI can tell "nothing pasted yet" from "damaged code".
 bool looksLikeCode(const QString &text);
+// What to tell the user, next to their own code, about where it works ("" if
+// there's nothing to say).
+QString reachNote(const Identity &identity);
 } // namespace FriendCodes

@@ -134,6 +134,11 @@ A friend code is a long line of text starting with `relvia1:`. It holds your pub
 the addresses where friends can reach you. Get yours from **Friends ▸ Copy My Friend Code**
 and send it to a friend by chat or email. Ask for theirs, too.
 
+Just after Relvia starts, it may still be finding your internet address, and says so next to the
+code: wait a moment before you copy it. Without an address that friends can use, the code
+only works for people on your own network, or who have a friend in common with you (that
+friend passes their request on).
+
 The code is not a secret, but whoever adds it can see what you share with them, so only add
 codes you got from the person directly. To be extra careful, compare fingerprints (like
 `RLV-7QK4-M2XD-9HFA`) over the phone. The Add Friend dialog shows the fingerprint of the code

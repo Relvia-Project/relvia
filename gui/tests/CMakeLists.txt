@@ -13,6 +13,7 @@ endforeach()
 # the executable rather than a library.
 qt_add_executable(tst_setupwizard
     tst_setupwizard.cpp
+    ../src/views/MyCodeDialog.cpp
     ../src/views/SetupWizard.cpp
     ../src/views/FileActions.cpp
     ../src/views/RemoteFolderDialog.cpp

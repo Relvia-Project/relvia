@@ -425,11 +425,22 @@ void MainWindow::showPage(QWidget *page)
 
 void MainWindow::copyMyCode()
 {
-    const QString code = m_friends->identity().friendCode;
-    if (code.isEmpty())
+    const Identity &id = m_friends->identity();
+    if (id.friendCode.isEmpty())
         return;
-    QApplication::clipboard()->setText(code);
-    statusBar()->showMessage(tr("Your friend code was copied to the clipboard."), 4000);
+    if (id.isFindingAddress()) {
+        // Copied now, it wouldn't work from elsewhere: the dialog says so, and
+        // shows when it's ready.
+        m_friendsPage->showMyCode();
+        return;
+    }
+    QApplication::clipboard()->setText(id.friendCode);
+    if (id.isCodeLocal())
+        statusBar()->showMessage(tr("Your friend code was copied, but it only works on your own network or "
+                                    "through a friend in common right now."),
+                                 10000);
+    else
+        statusBar()->showMessage(tr("Your friend code was copied to the clipboard."), 4000);
 }
 
 void MainWindow::onStateChanged()

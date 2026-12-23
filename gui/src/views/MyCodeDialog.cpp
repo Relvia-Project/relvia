@@ -68,7 +68,7 @@ MyCodeDialog::MyCodeDialog(FriendsService *service, QWidget *parent)
     m_addresses->setTextInteractionFlags(Qt::TextSelectableByMouse);
     Ui::makeSecondary(m_addresses);
 
-    m_warningIcon->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxWarning).pixmap(16, 16));
+    m_warning->setObjectName(QStringLiteral("warning"));
     m_warning->setWordWrap(true);
     auto *warningRow = new QHBoxLayout;
     warningRow->addWidget(m_warningIcon, 0, Qt::AlignTop);
@@ -117,12 +117,17 @@ void MyCodeDialog::update()
             ? tr("The code contains no address, so friends can't connect to you until you "
                  "connect to them.")
             : tr("Friends will try to reach you at: %1").arg(id.addresses.join(QStringLiteral(", "))));
-    const bool problem = !id.listenError.isEmpty();
-    m_warning->setText(problem ? tr("The peer port couldn't be opened, so friends can't connect: %1")
-                                     .arg(id.listenError)
-                               : QString());
-    m_warning->setVisible(problem);
-    m_warningIcon->setVisible(problem);
+    const bool portProblem = !id.listenError.isEmpty();
+    const QString warning = portProblem
+        ? tr("The peer port couldn't be opened, so friends can't connect: %1").arg(id.listenError)
+        : FriendCodes::reachNote(id);
+    const bool waiting = !portProblem && id.isFindingAddress();
+    m_warningIcon->setPixmap(
+        style()->standardIcon(waiting ? QStyle::SP_MessageBoxInformation : QStyle::SP_MessageBoxWarning)
+            .pixmap(16, 16));
+    m_warning->setText(warning);
+    m_warning->setVisible(!warning.isEmpty());
+    m_warningIcon->setVisible(!warning.isEmpty());
 }
 
 void MyCodeDialog::copy()
