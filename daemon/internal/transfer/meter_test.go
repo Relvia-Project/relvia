@@ -100,6 +100,27 @@ func TestSlowTransfer(t *testing.T) {
 	near("source speed", d.Sources[0].BytesPerSec, limit)
 }
 
+// TestNoSpeedOnceCompleted: a completed download has no speed, even while
+// its run is still finishing up.
+func TestNoSpeedOnceCompleted(t *testing.T) {
+	alice, bob := newNode(t), newNode(t)
+	connect(t, alice, bob)
+	f := alice.addFile("big.bin", randomData(index.ChunkSize))
+	bob.complete = make(chan string) // unbuffered: holds the run in Completed
+	id := bob.download(alice, f, "big.bin")
+	in := bob.waitState(id, StateCompleted)
+	bob.m.mu.Lock()
+	running := bob.m.jobs[id].running()
+	bob.m.mu.Unlock()
+	<-bob.complete
+	if !running {
+		t.Fatal("the run ended already, so this tests nothing")
+	}
+	if in.BytesPerSec != 0 {
+		t.Errorf("completed at %.0f bytes/s", in.BytesPerSec)
+	}
+}
+
 // TestUploadActiveWhileServing: an upload lasts as long as a request is
 // being served, and keeps its byte count.
 func TestUploadActiveWhileServing(t *testing.T) {

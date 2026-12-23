@@ -396,13 +396,13 @@ func (m *Manager) infoLocked(j *job) Info {
 	case j.have != nil:
 		in.ChunksDone = int64(j.have.count())
 	}
+	// A run takes a moment to end after its download completed or was
+	// paused, which then isn't active any more.
 	if j.running() && j.rec.State == StateQueued {
 		in.State = StateActive
-	}
-	if !j.running() {
-		in.Current = identity.PeerID{}
-	} else {
 		in.BytesPerSec = j.speed.rate(time.Now())
+	} else {
+		in.Current = identity.PeerID{}
 	}
 	return in
 }
