@@ -53,6 +53,16 @@ func (s *Service) BrowseOwn(ctx context.Context, viewer *identity.PeerID, shareI
 	if err != nil {
 		return out, err
 	}
+	// raw is the folder's path on disk: a listed path can be an escaped one.
+	raw := path
+	if path != "" && len(dirs) == 0 {
+		if p, ok := unlistName(path); ok {
+			raw = p
+			if dirs, err = s.opts.Store.DirTotalsUnder(ctx, shareID, raw); err != nil {
+				return out, err
+			}
+		}
+	}
 	// A folder exists if files are in it or below it; the share root
 	// always does.
 	if path != "" && len(dirs) == 0 {
@@ -60,14 +70,15 @@ func (s *Service) BrowseOwn(ctx context.Context, viewer *identity.PeerID, shareI
 	}
 	prefix := ""
 	if path != "" {
-		prefix = path + "/"
+		prefix = raw + "/"
 	}
 	children := map[string]*Folder{}
 	for _, d := range dirs {
-		if d.Dir == path {
+		if d.Dir == raw {
 			continue
 		}
 		name, rest, deeper := strings.Cut(strings.TrimPrefix(d.Dir, prefix), "/")
+		name = listName(name)
 		f := children[name]
 		if f == nil {
 			f = &Folder{ShareID: shareID, Name: name}
@@ -77,9 +88,12 @@ func (s *Service) BrowseOwn(ctx context.Context, viewer *identity.PeerID, shareI
 		f.Bytes += d.Bytes
 		f.HasFolders = f.HasFolders || (deeper && rest != "")
 	}
-	files, err := s.opts.Store.DirFiles(ctx, shareID, path)
+	files, err := s.opts.Store.DirFiles(ctx, shareID, raw)
 	if err != nil {
 		return out, err
+	}
+	for i := range files {
+		files[i].Name = listName(files[i].Name)
 	}
 	slices.SortFunc(files, func(a, b store.ListFile) int { return compareNames(a.Name, b.Name) })
 	names := sortedNames(children)

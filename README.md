@@ -178,7 +178,8 @@ restart or when a friend comes back online.
 shared with all friends or only some of them; friends who aren't allowed never see the folder,
 not even its name. Relvia reads each file once to index it (the status bar shows the progress)
 and notices new and changed files after that. To check what a friend can see, open **Browse**,
-pick **My Shares**, and choose that friend under **Show**.
+pick **My Shares**, and choose that friend under **Show**. Names that aren't valid UTF-8 (often
+old files on a NAS) are listed with the odd characters written as codes, such as `caf%E9.txt`.
 
 **Speed limits.** **Settings ▸ Transfers** sets overall upload and download limits, how many
 downloads run at once, and a second set of limits on a weekly schedule (for example, slower

@@ -567,3 +567,65 @@ func TestSharesBrowse(t *testing.T) {
 		t.Fatal("unknown friend accepted")
 	}
 }
+
+// TestFileListInvalidNames: names that aren't valid UTF-8 can't be sent as
+// they are. They're listed escaped, rather than failing the whole list, and
+// can be browsed, downloaded and removed like others.
+func TestFileListInvalidNames(t *testing.T) {
+	alice := startDaemon(t, "")
+	bob := startDaemon(t, "")
+	// An unpaired surrogate as Go decodes it from a Windows file name, and
+	// on Linux just bytes that aren't UTF-8. macOS refuses such names.
+	const bad, listed = "caf\xed\xa0\x80", "caf%ED%A0%80"
+	films := t.TempDir()
+	if err := os.WriteFile(filepath.Join(films, bad+".txt"), []byte("one"), 0o644); err != nil {
+		t.Skipf("the file system refuses names that aren't UTF-8: %v", err)
+	}
+	writeFiles(t, films, map[string]string{"ok.txt": "ok", bad + "/sub/two.txt": "two"})
+	share := call[api.Share](t, alice, "shares.add", api.ShareAddParams{Path: films, Name: "Films"})
+	eventually(t, "Alice indexed", func() bool {
+		s, _ := shareByID(t, alice, share.ID)
+		return s.Files == 3
+	})
+	aID, _ := befriend(t, alice, bob)
+	eventually(t, "Bob has Alice's list", func() bool {
+		f, _ := friendState(t, bob, aID.ID)
+		return f.ListState == "synced" && f.SharedFiles == 3
+	})
+
+	// Bob's copy and Alice's own view show the same names.
+	own := func(path string) api.BrowseListing {
+		return call[api.BrowseListing](t, alice, "shares.browse", api.ShareBrowseParams{ShareID: share.ID, Path: path})
+	}
+	his := func(path string) api.BrowseListing { return browse(t, bob, aID.ID, share.ID, path) }
+	for who, list := range map[string]func(string) api.BrowseListing{"Alice": own, "Bob": his} {
+		if folders, files := names(list("")); !slices.Equal(folders, []string{listed}) ||
+			!slices.Equal(files, []string{listed + ".txt", "ok.txt"}) {
+			t.Fatalf("%s: root %q %q", who, folders, files)
+		}
+		if folders, _ := names(list(listed)); !slices.Equal(folders, []string{"sub"}) {
+			t.Fatalf("%s: folder %q", who, folders)
+		}
+		if _, files := names(list(listed + "/sub")); !slices.Equal(files, []string{"two.txt"}) {
+			t.Fatalf("%s: subfolder %q", who, files)
+		}
+	}
+
+	f := his("").Files[0]
+	d := call[api.Download](t, bob, "downloads.add", api.DownloadAddParams{Friend: aID.ID, Hash: f.Hash,
+		Size: f.Size, Name: f.Name, Dir: t.TempDir()})
+	d = waitDownload(t, bob, d.ID, api.DownloadCompleted)
+	if filepath.Base(d.Path) != listed+".txt" {
+		t.Fatalf("downloaded as %q", d.Path)
+	}
+	sameContent(t, d.Path, []byte("one"))
+
+	// Its removal reaches Bob in a delta.
+	if err := os.Remove(filepath.Join(films, bad+".txt")); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "removal at Bob", func() bool {
+		_, files := names(his(""))
+		return slices.Equal(files, []string{"ok.txt"})
+	})
+}

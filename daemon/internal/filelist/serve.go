@@ -67,7 +67,7 @@ func (s *Service) HandleStream(p identity.PeerID, first *pb.Envelope, st *quic.S
 		s.opts.OnServe(p, false)
 	}
 	if err := s.serve(p, req, st); err != nil && s.ctx.Err() == nil {
-		s.log.Debug("serving file list failed", "peer", p.Fingerprint(), "err", err)
+		s.log.Info("serving file list failed", "peer", p.Fingerprint(), "err", err)
 		st.CancelWrite(streamFailed)
 	}
 	st.CancelRead(0)
@@ -158,19 +158,20 @@ func (s *Service) serve(p identity.PeerID, req *pb.FileListRequest, st *quic.Str
 	}
 	var count uint64
 	err = s.opts.Store.ExportList(ctx, ids, since, func(d store.ListDir) error {
-		frame := &pb.FileListDir{ShareId: uint64(d.ShareID), Path: d.Dir}
+		dir := listName(d.Dir)
+		frame := &pb.FileListDir{ShareId: uint64(d.ShareID), Path: dir}
 		size := 0
 		send := func() error {
 			if len(frame.Files) == 0 && len(frame.Removed) == 0 {
 				return nil
 			}
 			err := peer.WriteFrame(zw, &pb.Envelope{Msg: &pb.Envelope_FileListDir{FileListDir: frame}})
-			frame = &pb.FileListDir{ShareId: uint64(d.ShareID), Path: d.Dir}
+			frame = &pb.FileListDir{ShareId: uint64(d.ShareID), Path: dir}
 			size = 0
 			return err
 		}
 		for _, f := range d.Files {
-			e := &pb.FileEntry{Name: f.Name, Size: uint64(f.Size), Mtime: f.Mtime, RootHash: f.RootHash}
+			e := &pb.FileEntry{Name: listName(f.Name), Size: uint64(f.Size), Mtime: f.Mtime, RootHash: f.RootHash}
 			frame.Files = append(frame.Files, e)
 			count++
 			if size += proto.Size(e) + 4; size >= frameBytes {
@@ -180,6 +181,7 @@ func (s *Service) serve(p identity.PeerID, req *pb.FileListRequest, st *quic.Str
 			}
 		}
 		for _, r := range d.Removed {
+			r = listName(r)
 			frame.Removed = append(frame.Removed, r)
 			if size += len(r) + 4; size >= frameBytes {
 				if err := send(); err != nil {
