@@ -264,7 +264,14 @@ QWidget *GeneralSettingsPage::createUpdatesBox()
     m_updatesState = new QLabel(box);
     m_updatesState->setWordWrap(true);
     m_updatesState->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_download = new QLabel(box);
+    m_download->setObjectName(u"updateDownload"_s);
+    m_download->setTextFormat(Qt::RichText);
+    m_download->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    m_download->setOpenExternalLinks(true);
+    m_download->setToolTip(tr("Open the release page in your web browser"));
     m_checkNow = new QPushButton(tr("&Check Now"), box);
+    m_checkNow->setObjectName(u"checkNow"_s);
     m_olderApp = new QLabel(box);
     m_olderApp->setWordWrap(true);
     Ui::makeSecondary(m_olderApp);
@@ -276,6 +283,7 @@ QWidget *GeneralSettingsPage::createUpdatesBox()
     l->addWidget(m_checkUpdates);
     l->addWidget(m_updatesNote);
     l->addLayout(row);
+    l->addWidget(m_download);
     l->addWidget(m_olderApp);
 
     connect(m_checkUpdates, &QCheckBox::toggled, this, [this](bool on) {
@@ -334,13 +342,17 @@ void GeneralSettingsPage::refreshUpdates()
                                    .arg(m_client->profile().name));
 
     QStringList lines;
+    QString download;
     if (supported && m_updates->isLoaded()) {
         const UpdateNotice n = UpdateNotice::from(st, app, local, m_client->profile().name);
         if (m_checking)
             lines << tr("Checking…");
-        else if (n.show)
+        else if (n.show) {
             lines << n.text;
-        else if (!st.latest.isEmpty())
+            if (!n.url.isEmpty())
+                download = u"<a href=\"%1\">%2</a>"_s.arg(
+                    n.url.toHtmlEscaped(), tr("Download Relvia %1").arg(n.latest).toHtmlEscaped());
+        } else if (!st.latest.isEmpty())
             lines << tr("Relvia %1 is the latest release.").arg(st.latest);
         if (st.checkedAt.isValid())
             lines << tr("Last checked %1.")
@@ -355,6 +367,8 @@ void GeneralSettingsPage::refreshUpdates()
     }
     m_updatesState->setText(lines.join(u'\n'));
     m_updatesState->setVisible(!lines.isEmpty());
+    m_download->setText(download);
+    m_download->setVisible(!download.isEmpty());
 
     // Without any check: an app older than the daemon it controls.
     const bool older = connected && ReleaseVersion::isNewer(daemon, app);

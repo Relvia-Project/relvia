@@ -165,6 +165,7 @@ private:
     QCheckBox *m_checkUpdates = nullptr;
     QLabel *m_updatesNote = nullptr;
     QLabel *m_updatesState = nullptr;
+    QLabel *m_download = nullptr; // link to the newer release's page
     QLabel *m_olderApp = nullptr;
     QPushButton *m_checkNow = nullptr;
     bool m_checking = false;

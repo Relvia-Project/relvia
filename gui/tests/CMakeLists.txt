@@ -68,3 +68,20 @@ target_include_directories(tst_transferspage PRIVATE ../src)
 target_link_libraries(tst_transferspage PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
 add_test(NAME transferspage COMMAND tst_transferspage)
 set_tests_properties(transferspage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
+# SettingsDialog.h declares every settings page, so all of them are built.
+qt_add_executable(tst_generalsettings
+    tst_generalsettings.cpp
+    ../src/views/AdvancedSettingsPage.cpp
+    ../src/views/AppSettings.cpp
+    ../src/views/FileActions.cpp
+    ../src/views/GeneralSettingsPage.cpp
+    ../src/views/NetworkSettingsPage.cpp
+    ../src/views/RemoteFolderDialog.cpp
+    ../src/views/SettingsDialog.cpp
+    ../src/views/SharingSettingsPage.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_generalsettings PRIVATE ../src)
+target_link_libraries(tst_generalsettings PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME generalsettings COMMAND tst_generalsettings)
+set_tests_properties(generalsettings PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")

@@ -243,6 +243,8 @@ list, protected by a passphrase you choose. **Import Identity** restores it on a
 Relvia can tell you when a new version comes out. The check is off until you turn it on
 (during setup or under **Settings ▸ General ▸ Updates**), because it contacts relvia.drakai.xyz once a day. That site
 learns your IP address and Relvia version and nothing else, and nothing is downloaded for you.
+**Check Now** in the same place looks right away. When there's a newer version, the main window and
+the settings both link to its download page.
 
 To update, install the new version over the old one. Your friends, shares and settings stay.
 For Docker, pull the new image and recreate the container.
