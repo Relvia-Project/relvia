@@ -175,31 +175,36 @@ func TestRefreshKeepsMapping(t *testing.T) {
 		proto   Protocol
 		opts    Options
 		deletes func() int
+		router  sync.Locker // while held, the router doesn't answer
 	}{
-		{PCP, Options{Gateway: loopbackGW, PMPPort: pcp.port(), NoUPnP: true}, pcp.deleted},
-		{NATPMP, Options{Gateway: loopbackGW, PMPPort: pmp.port(), NoUPnP: true}, pmp.deleted},
-		{UPnP, Options{UPnPURL: startIGD(t, igd), NoPMP: true}, igd.deleted},
+		{PCP, Options{Gateway: loopbackGW, PMPPort: pcp.port(), NoUPnP: true}, pcp.deleted, &pcp.mu},
+		{NATPMP, Options{Gateway: loopbackGW, PMPPort: pmp.port(), NoUPnP: true}, pmp.deleted, &pmp.mu},
+		{UPnP, Options{UPnPURL: startIGD(t, igd), NoPMP: true}, igd.deleted, &igd.mu},
 	} {
 		t.Run(string(tc.proto), func(t *testing.T) {
 			settled := make(chan struct{}, 10)
 			tc.opts.Port = 47530
 			tc.opts.OnSettled = func() { settled <- struct{}{} }
 			m := New(tc.opts)
+			tc.router.Lock()
 			m.Start(context.Background())
 			defer m.Stop()
 			if !m.Busy() {
 				t.Error("not busy after Start")
 			}
+			tc.router.Unlock()
 			<-settled
 			st, changes := m.Status(), m.Changes()
 			if st.State != StateMapped || st.Protocol != tc.proto || m.Busy() {
 				t.Fatalf("status %+v, busy %v", st, m.Busy())
 			}
 			time.Sleep(20 * time.Millisecond) // the clock's resolution on Windows
+			tc.router.Lock()
 			m.Refresh()
 			if !m.Busy() {
 				t.Error("not busy after Refresh")
 			}
+			tc.router.Unlock()
 			<-settled
 			if got := m.Status(); got.External != st.External || !got.CheckedAt.After(st.CheckedAt) {
 				t.Errorf("not renewed: %+v, was %+v", got, st)
