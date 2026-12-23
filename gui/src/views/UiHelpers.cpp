@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/UiHelpers.h"
 
-#include "models/StatusIcon.h"
-
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileIconProvider>
@@ -181,11 +179,9 @@ void makeHeading(QLabel *label, qreal scale)
 
 void makeSecondary(QLabel *label)
 {
-    QPalette p = label->palette();
-    p.setColor(QPalette::WindowText, p.color(QPalette::PlaceholderText));
-    // On a Base background (inside a list's frame) labels draw with Text.
-    p.setColor(QPalette::Text, p.color(QPalette::PlaceholderText));
-    label->setPalette(p);
+    // A role, not its colour now, so the label follows a switch between light
+    // and dark.
+    label->setForegroundRole(QPalette::PlaceholderText);
 }
 
 void fixWrappedLabelWidth(QLabel *label, int width)
@@ -219,11 +215,6 @@ QString safeFileName(const QString &name)
     while (s.endsWith(u'.'))
         s.chop(1);
     return s.isEmpty() ? QStringLiteral("Relvia") : s;
-}
-
-QIcon statusDot(const QColor &color, int size)
-{
-    return StatusIcon::dot(color, size);
 }
 
 QFont monospaceFont()

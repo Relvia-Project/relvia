@@ -48,6 +48,7 @@ public:
     qint64 download() const { return m_id; }
 
 protected:
+    void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
 

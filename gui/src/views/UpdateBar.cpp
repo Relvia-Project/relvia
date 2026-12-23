@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QDesktopServices>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -27,14 +28,7 @@ UpdateBar::UpdateBar(DaemonClient *client, UpdateService *updates, QWidget *pare
     setObjectName(u"updateBar"_s);
     setFrameShape(QFrame::StyledPanel);
     setAutoFillBackground(true);
-    // A tint of the highlight colour, readable in light and dark themes.
-    QPalette pal = palette();
-    const QColor base = pal.color(QPalette::Window);
-    const QColor hl = pal.color(QPalette::Highlight);
-    pal.setColor(QPalette::Window, QColor::fromRgbF(base.redF() * 0.85 + hl.redF() * 0.15,
-                                                    base.greenF() * 0.85 + hl.greenF() * 0.15,
-                                                    base.blueF() * 0.85 + hl.blueF() * 0.15));
-    setPalette(pal);
+    applyTint();
 
     const int size = style()->pixelMetric(QStyle::PM_SmallIconSize);
     m_icon->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxInformation).pixmap(size, size));
@@ -57,6 +51,29 @@ UpdateBar::UpdateBar(DaemonClient *client, UpdateService *updates, QWidget *pare
     connect(m_updates, &UpdateService::changed, this, &UpdateBar::refresh);
     connect(m_client, &DaemonClient::stateChanged, this, &UpdateBar::refresh);
     refresh();
+}
+
+// A tint of the highlight colour, readable in light and dark themes.
+void UpdateBar::applyTint()
+{
+    const QPalette app = QApplication::palette();
+    const QColor base = app.color(QPalette::Window);
+    const QColor hl = app.color(QPalette::Highlight);
+    const QColor tint = QColor::fromRgbF(base.redF() * 0.85 + hl.redF() * 0.15,
+                                         base.greenF() * 0.85 + hl.greenF() * 0.15,
+                                         base.blueF() * 0.85 + hl.blueF() * 0.15);
+    if (palette().color(QPalette::Window) == tint)
+        return; // also ends the change event that setting it causes
+    QPalette pal; // only the background: the rest follows the application's
+    pal.setColor(QPalette::Window, tint);
+    setPalette(pal);
+}
+
+void UpdateBar::changeEvent(QEvent *event)
+{
+    QFrame::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange)
+        applyTint();
 }
 
 QString UpdateBar::settingsKey(const char *name) const

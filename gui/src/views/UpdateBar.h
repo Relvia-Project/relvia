@@ -28,7 +28,11 @@ Q_SIGNALS:
     // worth a desktop notification.
     void newNotice(const UpdateNotice &notice);
 
+protected:
+    void changeEvent(QEvent *event) override;
+
 private:
+    void applyTint();
     void refresh();
     void dismiss();
     QString settingsKey(const char *name) const;

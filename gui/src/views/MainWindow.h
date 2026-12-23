@@ -48,6 +48,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     void createMenus();
@@ -80,6 +81,8 @@ private:
     void showFriendsPage();
     void showPage(QWidget *page);
     void updateFriendsSummary();
+    // Redraws the status bar's dots, whose grey depends on the theme.
+    void updateStatusDots();
     void updateIndexSummary();
     void updateTransfersSummary();
     void copyMyCode();

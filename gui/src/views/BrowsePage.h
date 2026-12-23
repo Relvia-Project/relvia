@@ -45,6 +45,9 @@ public:
     void showLocation(const QString &friendId, qint64 shareId, const QString &path,
                       const QString &select = {});
 
+protected:
+    void changeEvent(QEvent *event) override;
+
 private:
     struct Place
     {

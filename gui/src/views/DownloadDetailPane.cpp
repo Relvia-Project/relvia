@@ -7,6 +7,7 @@
 #include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
 
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -224,6 +225,17 @@ void DownloadDetailPane::hideEvent(QHideEvent *event)
     m_timer->stop();
 }
 
+void DownloadDetailPane::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) {
+        // The rows hold colours of the palette: fill them in again, also for a
+        // download that isn't running.
+        m_shownId = 0;
+        refresh();
+    }
+}
+
 QString DownloadDetailPane::friendName(const QString &id) const
 {
     if (m_friends) {
@@ -328,10 +340,12 @@ void DownloadDetailPane::showDetail(const DownloadDetail &det)
                                                            : tr("%1 of %2").arg(s.inFlight).arg(s.pipeline));
         item->setText(ReceivedCol, formatSize(s.bytes));
         item->setText(DamagedCol, s.strikes > 0 ? QString::number(s.strikes) : QString());
-        const bool bad = s.strikes > 0 || s.state == "dropped"_L1;
-        const QBrush fg = s.strikes > 0 ? QBrush(QColor(0xc0, 0x39, 0x2b))
-                                        : palette().brush(bad ? QPalette::PlaceholderText : QPalette::Text);
+        QVariant fg; // the view's text colour
+        if (s.strikes > 0)
+            fg = QBrush(QColor(0xc0, 0x39, 0x2b));
+        else if (s.state == "dropped"_L1)
+            fg = palette().brush(QPalette::PlaceholderText);
         for (int c = 0; c < ColCount; ++c)
-            item->setForeground(c, fg);
+            item->setData(c, Qt::ForegroundRole, fg);
     }
 }

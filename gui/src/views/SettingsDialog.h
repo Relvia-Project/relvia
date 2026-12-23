@@ -25,6 +25,7 @@ class QPlainTextEdit;
 class QPushButton;
 class QTimer;
 class QTreeWidget;
+class QTreeWidgetItem;
 class QTimeEdit;
 
 // Settings ▸ Remote Control: lets other computers control this daemon.
@@ -36,11 +37,15 @@ public:
     explicit RemoteControlPage(DaemonClient *client, QWidget *parent = nullptr);
     ~RemoteControlPage() override;
 
+protected:
+    void changeEvent(QEvent *event) override;
+
 private:
     void onClientState();
     void refresh();
     void applyStatus(const QJsonObject &status);
     void applyControllers(const QJsonArray &controllers);
+    static void showConnected(QTreeWidgetItem *item);
     void applyConfig();
     void createCode();
     void updateCodeExpiry();

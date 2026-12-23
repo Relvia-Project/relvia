@@ -35,6 +35,7 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenuBar>
@@ -399,9 +400,8 @@ void MainWindow::updateFriendsSummary()
     const int online = m_friends->onlineCount();
     m_friendsIcon->setVisible(show);
     m_friendsText->setVisible(show);
+    updateStatusDots();
     if (show) {
-        m_friendsIcon->setPixmap(
-            StatusIcon::dot(online > 0 ? StatusIcon::online() : StatusIcon::offline()).pixmap(10, 10));
         m_friendsText->setText(total == 0 ? tr("No friends yet")
                                           : total == 1 ? tr("%1/1 friend online").arg(online)
                                                        : tr("%1/%2 friends online").arg(online).arg(total));
@@ -411,6 +411,25 @@ void MainWindow::updateFriendsSummary()
         const qsizetype pending = show ? m_friends->requests().size() : 0;
         m_tabs->setTabText(m_friendsRow, pending > 0 ? tr("Friends (%1)").arg(pending) : tr("Friends"));
     }
+}
+
+void MainWindow::updateStatusDots()
+{
+    const DaemonClient::State state = m_client->state();
+    m_connIcon->setPixmap(StatusIcon::dot(state == DaemonClient::State::Connected      ? StatusIcon::online()
+                                          : state == DaemonClient::State::Disconnected ? StatusIcon::offline()
+                                                                                       : StatusIcon::pending())
+                              .pixmap(10, 10));
+    m_friendsIcon->setPixmap(
+        StatusIcon::dot(m_friends->onlineCount() > 0 ? StatusIcon::online() : StatusIcon::offline())
+            .pixmap(10, 10));
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange)
+        updateStatusDots();
 }
 
 void MainWindow::showFriendsPage()
@@ -450,26 +469,21 @@ void MainWindow::onStateChanged()
     const bool connected = state == State::Connected;
     m_root->setCurrentWidget(connected ? static_cast<QWidget *>(m_tabs) : m_disconnected);
 
-    QColor dot;
     QString text;
     switch (state) {
     case State::Connected: {
         const DaemonStatus &s = m_client->status();
-        dot = QColor(0x2e, 0x9d, 0x4e);
         text = tr("Connected to daemon %1 on %2").arg(s.version, s.hostname);
         break;
     }
     case State::Connecting:
     case State::StartingDaemon:
-        dot = QColor(0xd3, 0x9b, 0x1f);
         text = state == State::Connecting ? tr("Connecting…") : tr("Starting daemon…");
         break;
     case State::Disconnected:
-        dot = palette().color(QPalette::PlaceholderText);
         text = tr("Not connected");
         break;
     }
-    m_connIcon->setPixmap(Ui::statusDot(dot).pixmap(10, 10));
     m_connText->setText(text);
     if (m_settingsAction)
         m_settingsAction->setEnabled(connected);

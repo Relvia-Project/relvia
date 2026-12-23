@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -440,6 +441,16 @@ bool BrowsePage::rebuildViewers(const QList<const Friend *> &sorted)
     return gone;
 }
 
+void BrowsePage::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) {
+        // These items hold colours made from the palette.
+        updateFriendNames();
+        updateFileStates();
+    }
+}
+
 void BrowsePage::updateFriendNames()
 {
     for (int i = 0; i < m_friendCombo->count(); ++i) {
@@ -448,8 +459,7 @@ void BrowsePage::updateFriendNames()
             continue;
         m_friendCombo->setItemText(i, f->fullName());
         m_friendCombo->setItemIcon(
-            i, Ui::statusDot(f->isOnline() ? QColor(0x2e, 0x9d, 0x4e)
-                                           : palette().color(QPalette::PlaceholderText)));
+            i, StatusIcon::dot(f->isOnline() ? StatusIcon::online() : StatusIcon::offline()));
     }
     for (int i = 1; i < m_viewerCombo->count(); ++i)
         if (const Friend *f = m_friends->findFriend(m_viewerCombo->itemData(i).toString()))

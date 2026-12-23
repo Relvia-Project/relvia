@@ -5,12 +5,14 @@
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
 #include "views/FileActions.h"
+#include "models/StatusIcon.h"
 #include "views/UiHelpers.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -256,6 +258,22 @@ void RemoteControlPage::applyStatus(const QJsonObject &s)
     updateCodeExpiry();
 }
 
+void RemoteControlPage::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() != QEvent::PaletteChange)
+        return;
+    for (int i = 0; i < m_controllers->topLevelItemCount(); ++i)
+        showConnected(m_controllers->topLevelItem(i));
+}
+
+// The dot for whether a controller is connected.
+void RemoteControlPage::showConnected(QTreeWidgetItem *item)
+{
+    item->setIcon(1, StatusIcon::dot(item->data(1, Qt::UserRole).toBool() ? StatusIcon::online()
+                                                                          : StatusIcon::offline()));
+}
+
 void RemoteControlPage::applyControllers(const QJsonArray &list)
 {
     const QTreeWidgetItem *cur = m_controllers->currentItem();
@@ -272,9 +290,8 @@ void RemoteControlPage::applyControllers(const QJsonArray &list)
         if (c.value("current"_L1).toBool())
             status = tr("This computer");
         item->setText(1, status);
-        item->setIcon(1, Ui::statusDot(c.value("connected"_L1).toBool()
-                                           ? QColor(0x2e, 0x9d, 0x4e)
-                                           : palette().color(QPalette::PlaceholderText)));
+        item->setData(1, Qt::UserRole, c.value("connected"_L1).toBool());
+        showConnected(item);
         const QDateTime seen = parseTime(c.value("lastSeenAt"_L1));
         item->setText(2, seen.isValid() ? formatTime(seen) : tr("Never"));
         item->setText(3, c.value("lastAddr"_L1).toString());

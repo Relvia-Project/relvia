@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -262,9 +263,17 @@ public:
                                 : n == 1     ? tr("%1 (shared with 1 friend)")
                                              : tr("%1 (shared with %n friends)", nullptr, int(n));
             auto *item = new QListWidgetItem(Ui::folderIcon(), who.arg(s.path));
-            item->setForeground(palette().color(QPalette::PlaceholderText));
+            item->setForeground(QApplication::palette().color(QPalette::PlaceholderText));
             m_list->insertItem(row++, item);
         }
+    }
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        ApplyPage::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange)
+            showShared(); // in the new theme's grey
     }
 
 private:
