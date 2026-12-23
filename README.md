@@ -226,7 +226,9 @@ leave the daemon running in the background. It can also start Relvia when you si
 
 **Statistics.** **Help ▸ Statistics** shows how much you have sent, received and relayed between
 friends in total, and your highest upload and download speeds. Only you can see them; friends
-can't. Relvia keeps totals only, not who downloaded what.
+can't. Relvia keeps totals only, not who downloaded what. It also shows the total size of what
+you and your friends share, with identical files counted once. That is calculated from the file
+lists on your computer each time you open the window.
 
 **Notifications** tell you when a download finishes, a friend comes online or someone sends a
 friend request.

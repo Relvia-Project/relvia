@@ -7,7 +7,9 @@ class DaemonClient;
 class QLabel;
 
 // Help ▸ Statistics: the connected daemon's overall transfer totals and
-// highest speeds, kept up to date while open.
+// highest speeds, kept up to date while open, and the size of what everyone
+// shares. That one takes the daemon a while with many files, so it is only
+// calculated once, when the dialog opens.
 class StatisticsDialog : public QDialog
 {
     Q_OBJECT
@@ -20,9 +22,12 @@ public:
 
 private:
     void refresh();
+    void fetchNetworkSize();
     void clear(const QString &note);
 
     DaemonClient *m_client;
+    QLabel *m_network;
+    QLabel *m_files;
     QLabel *m_sent;
     QLabel *m_received;
     QLabel *m_relayed;

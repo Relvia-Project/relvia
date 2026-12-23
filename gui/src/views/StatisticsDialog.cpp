@@ -33,6 +33,8 @@ QString peak(qint64 bytesPerSec)
 StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
     : QDialog(parent)
     , m_client(client)
+    , m_network(new QLabel(this))
+    , m_files(new QLabel(this))
     , m_sent(new QLabel(this))
     , m_received(new QLabel(this))
     , m_relayed(new QLabel(this))
@@ -41,6 +43,8 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
     , m_note(new QLabel(this))
 {
     setWindowTitle(tr("Statistics"));
+    m_network->setObjectName("network"_L1);
+    m_files->setObjectName("files"_L1);
     m_sent->setObjectName("sent"_L1);
     m_received->setObjectName("received"_L1);
     m_relayed->setObjectName("relayed"_L1);
@@ -56,6 +60,19 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
         value->setMinimumWidth(value->fontMetrics().horizontalAdvance(u"0,000.00 MiB/s"_s));
         form->addRow(new QLabel(name, this), value);
     };
+    addRow(tr("Total network size:"), m_network);
+    addRow(tr("Unique files:"), m_files);
+    const QString networkHelp = tr("Everything you and your friends share. Identical files are counted once. "
+                                   "It includes what your friends share with you, also while they're offline, "
+                                   "but not what their other friends share. "
+                                   "Calculated when you open this window.");
+    const bool hasNetwork = m_client->state() == DaemonClient::State::Connected
+        && m_client->status().has("stats.network"_L1);
+    for (QLabel *l : {m_network, m_files}) {
+        l->setToolTip(networkHelp);
+        form->labelForField(l)->setToolTip(networkHelp);
+        form->setRowVisible(l, hasNetwork);
+    }
     addRow(tr("Sent to friends:"), m_sent);
     addRow(tr("Received from friends:"), m_received);
     addRow(tr("Relayed between friends:"), m_relayed);
@@ -86,6 +103,7 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
     connect(m_client, &DaemonClient::stateChanged, this, &StatisticsDialog::refresh);
     clear({});
     refresh();
+    fetchNetworkSize();
 }
 
 bool StatisticsDialog::isSupported(const DaemonClient *client)
@@ -95,7 +113,7 @@ bool StatisticsDialog::isSupported(const DaemonClient *client)
 
 void StatisticsDialog::clear(const QString &note)
 {
-    for (QLabel *l : {m_sent, m_received, m_relayed, m_peakSent, m_peakReceived})
+    for (QLabel *l : {m_network, m_files, m_sent, m_received, m_relayed, m_peakSent, m_peakReceived})
         l->setText(u"–"_s);
     m_note->setText(note);
 }
@@ -118,8 +136,24 @@ void StatisticsDialog::refresh()
         m_peakSent->setText(peak(s.peakSentPerSec));
         m_peakReceived->setText(peak(s.peakReceivedPerSec));
         m_note->setText(s.since.isValid()
-                            ? tr("Counted since %1.").arg(QLocale().toString(s.since.toLocalTime().date(),
-                                                                             QLocale::LongFormat))
+                            ? tr("Transfers counted since %1.")
+                                  .arg(QLocale().toString(s.since.toLocalTime().date(), QLocale::LongFormat))
                             : QString());
     });
+}
+
+// Called once, not from refresh(): see the class comment.
+void StatisticsDialog::fetchNetworkSize()
+{
+    if (m_client->state() != DaemonClient::State::Connected || !m_client->status().has("stats.network"_L1))
+        return;
+    m_network->setText(tr("Calculating…"));
+    m_client->rpc()->call(
+        u"stats.network"_s, QJsonValue(), this,
+        [this](const QJsonValue &v) {
+            const NetworkSize n = NetworkSize::fromJson(v.toObject());
+            m_network->setText(total(n.bytes));
+            m_files->setText(QLocale().toString(n.files));
+        },
+        [this](const RpcError &) { m_network->setText(tr("Not available")); });
 }

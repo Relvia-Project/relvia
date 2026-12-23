@@ -14,3 +14,8 @@ Statistics Statistics::fromJson(const QJsonObject &o)
     s.peakReceivedPerSec = o.value("peakReceivedPerSec"_L1).toInteger();
     return s;
 }
+
+NetworkSize NetworkSize::fromJson(const QJsonObject &o)
+{
+    return {o.value("files"_L1).toInteger(), o.value("bytes"_L1).toInteger()};
+}

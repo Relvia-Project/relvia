@@ -17,6 +17,8 @@ class TestStatisticsDialog : public QObject
 private Q_SLOTS:
     void initTestCase() { QLocale::setDefault(QLocale::c()); }
     void showsTotals();
+    void networkSizeOncePerOpening();
+    void networkSizeFails();
     void olderDaemon();
 };
 
@@ -54,6 +56,10 @@ void TestStatisticsDialog::showsTotals()
     StatisticsDialog dlg(&client);
     QTRY_COMPARE(text(dlg, "sent"), u"3.00 TiB"_s);
     QCOMPARE(text(dlg, "received"), u"1.50 KiB"_s);
+    // This daemon can't tell the network size.
+    QVERIFY(dlg.findChild<QLabel *>("network"_L1)->isHidden());
+    QVERIFY(dlg.findChild<QLabel *>("files"_L1)->isHidden());
+    QCOMPARE(daemon.callCount(u"stats.network"_s), 0);
     QCOMPARE(text(dlg, "relayed"), u"0 bytes"_s);
     QCOMPARE(text(dlg, "peakSent"), u"5.0 MiB/s"_s);
     QCOMPARE(text(dlg, "peakReceived"), u"–"_s); // nothing measured yet
@@ -65,6 +71,54 @@ void TestStatisticsDialog::showsTotals()
     QTRY_COMPARE(text(dlg, "sent"), u"4.00 TiB"_s);
     client.disconnectFromDaemon();
     QTRY_COMPARE(text(dlg, "sent"), u"–"_s);
+}
+
+// The network size is slow to calculate: it's asked for when the dialog
+// opens, not on every refresh.
+void TestStatisticsDialog::networkSizeOncePerOpening()
+{
+    FakeDaemon daemon;
+    daemon.on(u"stats.get"_s, [](const QJsonValue &, bool &) { return QJsonObject{}; });
+    daemon.on(u"stats.network"_s, [](const QJsonValue &, bool &) {
+        return QJsonObject{{"files", 486753}, {"bytes", 3LL << 40}};
+    });
+    DaemonClient client;
+    connectTo(daemon, client, {u"stats"_s, u"stats.network"_s});
+    if (QTest::currentTestFailed())
+        return;
+    {
+        StatisticsDialog dlg(&client);
+        dlg.show();
+        QCOMPARE(text(dlg, "network"), u"Calculating…"_s);
+        QTRY_COMPARE(text(dlg, "network"), u"3.00 TiB"_s);
+        QCOMPARE(text(dlg, "files"), u"486753"_s);
+        // The dialog doesn't grow for values that arrive later.
+        for (const auto name : {"network"_L1, "files"_L1}) {
+            const auto *l = dlg.findChild<QLabel *>(name);
+            QVERIFY(l->width() >= l->sizeHint().width());
+        }
+        const int before = daemon.callCount(u"stats.get"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(daemon.callCount(u"stats.get"_s) >= before + 2, 10000);
+        QCOMPARE(daemon.callCount(u"stats.network"_s), 1);
+        QCOMPARE(text(dlg, "network"), u"3.00 TiB"_s);
+    }
+    StatisticsDialog again(&client);
+    QTRY_COMPARE(daemon.callCount(u"stats.network"_s), 2);
+}
+
+void TestStatisticsDialog::networkSizeFails()
+{
+    FakeDaemon daemon;
+    daemon.on(u"stats.get"_s, [](const QJsonValue &, bool &) { return QJsonObject{}; });
+    daemon.on(u"stats.network"_s, [](const QJsonValue &, bool &) {
+        return QJsonObject{{"__error", QJsonObject{{"code", -32603}, {"message", "disk error"}}}};
+    });
+    DaemonClient client;
+    connectTo(daemon, client, {u"stats"_s, u"stats.network"_s});
+    if (QTest::currentTestFailed())
+        return;
+    StatisticsDialog dlg(&client);
+    QTRY_COMPARE(text(dlg, "network"), u"Not available"_s);
 }
 
 void TestStatisticsDialog::olderDaemon()

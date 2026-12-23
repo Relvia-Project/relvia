@@ -17,3 +17,14 @@ struct Statistics
 
     static Statistics fromJson(const QJsonObject &o);
 };
+
+// Result of stats.network (daemon/internal/api.NetworkSize): what the daemon
+// and its friends share, the same content counted once. Needs the
+// "stats.network" API feature.
+struct NetworkSize
+{
+    qint64 files = 0;
+    qint64 bytes = 0;
+
+    static NetworkSize fromJson(const QJsonObject &o);
+};
