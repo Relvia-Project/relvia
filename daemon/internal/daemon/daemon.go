@@ -203,7 +203,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	registerStats(srv, st)
+	registerStats(srv, st, db)
 	onStop(st.Stop) // after everything it counts for
 
 	name, acceptRequests, err := loadFriendSettings(ctx, db)

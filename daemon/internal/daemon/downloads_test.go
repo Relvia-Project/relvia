@@ -149,6 +149,14 @@ func TestDownloadsEndToEnd(t *testing.T) {
 		h := fileByName(t, browse(t, bob, aID.ID, sid, ""), "big.bin").Have
 		return h != nil && h.ShareID == st.ShareID && h.Path == "big.bin"
 	})
+	// Bob has a copy of one of Alice's files now; it counts once for both.
+	inAll := call[api.NetworkSize](t, alice, "stats.network", nil)
+	if inAll.Files == 0 || inAll.Bytes < int64(len(big)) {
+		t.Fatalf("Alice's network size %+v", inAll)
+	}
+	if n := call[api.NetworkSize](t, bob, "stats.network", nil); n != inAll {
+		t.Fatalf("Bob's network size %+v, Alice's %+v", n, inAll)
+	}
 	// Both count it.
 	if s := call[api.Stats](t, bob, "stats.get", nil); s.ReceivedBytes != int64(len(big)) || s.SentBytes != 0 || s.Since.IsZero() {
 		t.Fatalf("Bob's statistics %+v", s)

@@ -229,6 +229,62 @@ func TestRemoteListGenerations(t *testing.T) {
 	}
 }
 
+// The network size counts each content once, whoever has it and under
+// whatever name, and only the lists in use.
+func TestNetworkSize(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	check := func(what string, files, bytes int64) {
+		t.Helper()
+		if f, b, err := s.NetworkSize(ctx); err != nil || f != files || b != bytes {
+			t.Fatalf("%s: %d files, %d bytes, %v; want %d, %d", what, f, b, err, files, bytes)
+		}
+	}
+	check("empty", 0, 0)
+
+	share, err := s.AddShare(ctx, Share{Path: "/a", Name: "A", CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutFiles(ctx, []IndexedFile{
+		{ShareID: share, RelPath: "own", Size: 1, RootHash: []byte{1}, ChunkHashes: []byte{1}},
+		{ShareID: share, RelPath: "copy of own", Size: 1, RootHash: []byte{1}, ChunkHashes: []byte{1}},
+		{ShareID: share, RelPath: "everyone's", Size: 10, RootHash: []byte{2}, ChunkHashes: []byte{1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("own files", 2, 11)
+
+	f := func(name string, hash byte, size int64) RemoteChange {
+		return RemoteChange{RemoteFile: RemoteFile{ShareID: 1, Name: name, Size: size, RootHash: []byte{hash}}}
+	}
+	shares := []RemoteShare{{ID: 1, Name: "Share"}}
+	a, b := identity.PeerID{1}, identity.PeerID{2}
+	for p, own := range map[identity.PeerID]RemoteChange{a: f("a", 3, 100), b: f("b", 4, 1000)} {
+		if err := s.ApplyRemoteChanges(ctx, p, []RemoteChange{own, f("theirs", 2, 10), f("friends'", 5, 10000)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRemoteList(ctx, RemoteList{Peer: p, View: []byte{1}, Revision: 1}, shares); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("with friends", 5, 11111)
+
+	// A snapshot counts once it's complete, in place of the old list.
+	if err := s.StageRemoteChanges(ctx, a, 1, []RemoteChange{f("new", 6, 100000)}); err != nil {
+		t.Fatal(err)
+	}
+	check("while staging", 5, 11111)
+	if err := s.FinishRemoteList(ctx, RemoteList{Peer: a, View: []byte{2}, Revision: 2, Gen: 1}, shares); err != nil {
+		t.Fatal(err)
+	}
+	check("after the switch", 5, 111011)
+	if err := s.ClearRemoteList(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	check("without b", 3, 100011)
+}
+
 // Migration 11 keeps the lists stored before it.
 func TestRemoteFilesMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relvia.db")

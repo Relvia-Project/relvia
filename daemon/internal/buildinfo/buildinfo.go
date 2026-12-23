@@ -30,4 +30,5 @@ var APIFeatures = []string{
 	"shares.browse",     // shares.browse
 	"daemon.restart",    // daemon.restart
 	"stats",             // stats.get
+	"stats.network",     // stats.network
 }

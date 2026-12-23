@@ -299,6 +299,19 @@ func (s *Store) RemoteFiles(ctx context.Context, peer identity.PeerID, fn func(R
 	return rows.Err()
 }
 
+// NetworkSize counts the files in our shares and in every friend's list (the
+// generations in use), and their bytes. Files with the same content count
+// once. It reads both content indexes in full: about a second per million
+// files, more on a slow disk.
+func (s *Store) NetworkSize(ctx context.Context) (files, bytes int64, err error) {
+	err = s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(size), 0) FROM (
+		   SELECT root_hash, size FROM remote_files f WHERE gen = `+liveGen+`
+		   UNION
+		   SELECT root_hash, size FROM files)`).Scan(&files, &bytes)
+	return files, bytes, err
+}
+
 // ClearRemoteList forgets a friend's list, every generation of it (when
 // they're removed). The stored view is cleared, so the next sync fetches
 // it in full.

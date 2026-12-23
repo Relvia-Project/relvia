@@ -46,6 +46,14 @@ type Stats struct {
 	PeakReceivedPerSec int64 `json:"peakReceivedPerSec"`
 }
 
+// NetworkSize is the result of stats.network: what we and our friends share,
+// by the lists stored here. Files with the same content count once. Friends'
+// lists hold only what they share with us, and are as of their last sync.
+type NetworkSize struct {
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
 // LogTailParams is the request of log.tail.
 type LogTailParams struct {
 	// After is the last line already seen (0 for the start).
