@@ -285,6 +285,12 @@ func TestRelay(t *testing.T) {
 		t.Fatalf("%d circuits left", n)
 	}
 	waitFor(t, "relay closed", 10*time.Second, func() bool { return !online(a, c) && !online(c, a) })
+	// Alice may see the session close before she hears that Bob stopped
+	// relaying. An attempt in between would still ask him.
+	waitFor(t, "Alice knows Bob stopped relaying", 10*time.Second, func() bool {
+		s := a.m.session(b.id.ID)
+		return s != nil && !s.relays.Load()
+	})
 	// Next attempt now, not relayEvery after the last one.
 	a.m.mu.Lock()
 	fc := a.m.friends[c.id.ID]
