@@ -45,13 +45,15 @@ type Watcher struct {
 	ix    *Indexer
 	share func(id int64) (store.Share, bool)
 	b     backend // nil if no watcher could be created
+
+	quiet, maxWait time.Duration // watchQuiet and watchMaxWait, except in tests
 }
 
 // NewWatcher creates a watcher. share looks up a share's current settings.
 // If the OS watcher can't be created, the Watcher does nothing (periodic
 // rescans still catch changes).
 func NewWatcher(ix *Indexer, share func(id int64) (store.Share, bool)) *Watcher {
-	w := &Watcher{ix: ix, share: share}
+	w := &Watcher{ix: ix, share: share, quiet: watchQuiet, maxWait: watchMaxWait}
 	b, err := newBackend(ix.opts.Log, ix.opts.MaxWatches)
 	if err != nil {
 		ix.opts.Log.Warn("filesystem watcher unavailable; relying on periodic rescans", "err", err)
@@ -129,15 +131,15 @@ func (w *Watcher) Run(ctx context.Context) {
 					w.ix.Touched(ev.path)
 				}
 			}
+			if len(pending) == 0 {
+				first = time.Now()
+			}
 			if pending[ev.shareID] == nil {
 				pending[ev.shareID] = map[string]bool{}
 			}
 			pending[ev.shareID][rel] = true
-			if len(pending) == 1 && len(pending[ev.shareID]) == 1 {
-				first = time.Now()
-			}
-			wait := watchQuiet
-			if left := watchMaxWait - time.Since(first); left < wait {
+			wait := w.quiet
+			if left := w.maxWait - time.Since(first); left < wait {
 				wait = max(left, 0)
 			}
 			timer.Reset(wait)
