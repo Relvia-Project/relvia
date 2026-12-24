@@ -124,6 +124,26 @@ void AppStyle::polish(QWidget *widget)
         widget->installEventFilter(this);
 }
 
+// Qt has the style polish the application's palette each time the system's
+// changes, so this follows a switch between light and dark.
+void AppStyle::polish(QPalette &palette)
+{
+    QProxyStyle::polish(palette);
+#ifdef Q_OS_MACOS
+    strengthenSecondaryText(palette);
+#endif
+}
+
+void AppStyle::strengthenSecondaryText(QPalette &palette)
+{
+    for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+        // The active text colour for all: the disabled one is faint itself.
+        QColor c = palette.color(QPalette::Active, QPalette::WindowText);
+        c.setAlphaF(0.55f);
+        palette.setColor(group, QPalette::PlaceholderText, c);
+    }
+}
+
 void AppStyle::unpolish(QWidget *widget)
 {
     if (qobject_cast<QAbstractSpinBox *>(widget))

@@ -82,6 +82,7 @@ set_tests_properties(statisticsdialog PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LO
 
 qt_add_executable(tst_theme
     tst_theme.cpp
+    ../src/views/AppStyle.cpp
     ../src/views/UiHelpers.cpp
     ../src/views/UpdateBar.cpp)
 target_include_directories(tst_theme PRIVATE ../src)

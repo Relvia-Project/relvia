@@ -33,6 +33,11 @@ public:
     // Installs an AppStyle over the application's current style.
     static void install();
 
+    // Makes the secondary text colour (PlaceholderText) strong enough to
+    // read. macOS's is meant for hints in empty text fields only, at about a
+    // quarter of the text's strength; Qt's own on other systems is at half.
+    static void strengthenSecondaryText(QPalette &palette);
+
     QSize sizeFromContents(ContentsType type, const QStyleOption *option, const QSize &contents,
                            const QWidget *widget) const override;
     int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr,
@@ -46,6 +51,7 @@ public:
     QRect subControlRect(ComplexControl control, const QStyleOptionComplex *option,
                          SubControl subControl, const QWidget *widget = nullptr) const override;
     void polish(QWidget *widget) override;
+    void polish(QPalette &palette) override;
     void unpolish(QWidget *widget) override;
     using QProxyStyle::polish;
     using QProxyStyle::unpolish;

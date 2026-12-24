@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/DaemonClient.h"
 #include "client/Updates.h"
+#include "views/AppStyle.h"
 #include "views/UiHelpers.h"
 #include "views/UpdateBar.h"
 
@@ -9,6 +10,9 @@
 #include <QLabel>
 #include <QStyleHints>
 #include <QTest>
+
+#include <algorithm>
+#include <cmath>
 
 using namespace Qt::StringLiterals;
 
@@ -40,6 +44,20 @@ class TestTheme : public QObject
             }
         }
         return false;
+    }
+
+    // WCAG contrast of the palette's secondary text on its window colour;
+    // 4.5 is the least for ordinary text.
+    static double secondaryContrast(const QPalette &p)
+    {
+        const QColor bg = p.color(QPalette::Window);
+        const QColor fg = p.color(QPalette::PlaceholderText);
+        auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        auto mix = [&](double f, double b) { return linear(f * fg.alphaF() + b * (1 - fg.alphaF())); };
+        const double l1 = 0.2126 * mix(fg.redF(), bg.redF()) + 0.7152 * mix(fg.greenF(), bg.greenF())
+            + 0.0722 * mix(fg.blueF(), bg.blueF());
+        const double l2 = 0.2126 * linear(bg.redF()) + 0.7152 * linear(bg.greenF()) + 0.0722 * linear(bg.blueF());
+        return (std::max(l1, l2) + 0.05) / (std::min(l1, l2) + 0.05);
     }
 
 private Q_SLOTS:
@@ -99,6 +117,35 @@ private Q_SLOTS:
                      QApplication::palette().color(QPalette::PlaceholderText));
         }
         QGuiApplication::styleHints()->unsetColorScheme();
+    }
+
+    // macOS's placeholder colour was too faint for the text of a page. With
+    // the colours it has in light and dark.
+    void secondaryTextIsReadable()
+    {
+        QPalette light = theme(QColor(0xec, 0xec, 0xec), QColor(0, 0, 0, 216), QColor(0, 0, 0, 63));
+        QPalette dark = theme(QColor(0x32, 0x32, 0x32), QColor(255, 255, 255, 216), QColor(255, 255, 255, 63));
+        for (QPalette *p : {&light, &dark}) {
+            QVERIFY(secondaryContrast(*p) < 3);
+            AppStyle::strengthenSecondaryText(*p);
+            QVERIFY2(secondaryContrast(*p) >= 4.5, qPrintable(QString::number(secondaryContrast(*p))));
+        }
+    }
+
+    void secondaryTextIsReadableOnMac()
+    {
+#ifndef Q_OS_MACOS
+        QSKIP("macOS only");
+#else
+        AppStyle::install();
+        for (const Qt::ColorScheme scheme : {Qt::ColorScheme::Dark, Qt::ColorScheme::Light}) {
+            QGuiApplication::styleHints()->setColorScheme(scheme);
+            QTest::qWait(50);
+            const double contrast = secondaryContrast(QApplication::palette());
+            QVERIFY2(contrast >= 4.5, qPrintable(QString::number(contrast)));
+        }
+        QGuiApplication::styleHints()->unsetColorScheme();
+#endif
     }
 
     // The bar's tinted background has to change with its text.
