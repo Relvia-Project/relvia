@@ -45,7 +45,8 @@ Rules and practical notes for anyone changing this repository, people and coding
 
 ## Git
 
-- One commit per logical step, directly on `main`, pushed to `origin`. No feature branches.
+- One commit per logical step, directly on `main`. No feature branches.
+- Coding agents only commit locally and never push to `origin`. Pushing is up to the developer.
 - Commits are attributed solely to the repository owner: no `Co-Authored-By` or
   "Generated with" trailers.
 - Subject line `area: what changed`, with a lower-case area (`daemon`, `gui`, `peer`,
