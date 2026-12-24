@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Builds and tests on macOS, for macos-ci.yml and release.yml.
+
+name: macOS tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # As in ci.yml.
+  GOFLAGS: -buildvcs=false
+  CCACHE_MAXSIZE: 200M
+  CCACHE_COMPILERCHECK: '%compiler% -v'
+
+jobs:
+  test:
+    # Not macos-latest: Qt 6.8.3 links the AGL framework, which the macOS 26
+    # SDK no longer has.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Keep Go from trimming its cache
+        # As in ci.yml's Linux jobs: setup-go restores the cache with old dates.
+        run: |
+          mkdir -p "$(go env GOCACHE)"
+          date +%s >"$(go env GOCACHE)/trim.txt"
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: clang_64
+          dir: ${{ runner.temp }}
+          cache: true
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
+      - name: Install ccache
+        continue-on-error: true
+        run: command -v ccache || brew install ccache
+      # The ccache steps are those of ci.yml.
+      - name: Set up ccache
+        run: |
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >>"$GITHUB_ENV"
+          if command -v ccache; then
+            # CMake reads this one when it configures.
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >>"$GITHUB_ENV"
+          else
+            echo "::warning::ccache isn't installed: building without it"
+          fi
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
+      - name: Build and test
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+        run: sh scripts/ci/macos.sh
+      - name: Show what ccache did
+        if: ${{ !cancelled() }}
+        run: if command -v ccache; then ccache -s; ccache -z; fi
+      - name: Save ccache
+        # Also when a test failed: what was compiled is still good.
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}

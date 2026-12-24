@@ -64,11 +64,14 @@ jobs:
 
   # The packages don't wait for it, to save time: they only become artifacts
   # of this run. Whatever makes something public (docker, publish) must need
-  # it.
+  # it and ci-macos.
   ci:
     uses: ./.github/workflows/ci.yml
-    with:
-      require-macos: true # other runs of CI let it pass without a runner
+
+  # CI's macOS part. Without a macOS runner this fails, and so does the
+  # release: its notes link to the disk image.
+  ci-macos:
+    uses: ./.github/workflows/macos-test.yml
 
   daemon:
     needs: version
@@ -163,7 +166,7 @@ jobs:
       version: ${{ needs.version.outputs.version }}
 
   docker:
-    needs: [version, ci] # it pushes the image
+    needs: [version, ci, ci-macos] # it pushes the image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -191,7 +194,7 @@ jobs:
             --build-arg VERSION="$VERSION" $tags .
 
   publish:
-    needs: [version, ci, daemon, gui-deb, appimage, windows, macos, docker]
+    needs: [version, ci, ci-macos, daemon, gui-deb, appimage, windows, macos, docker]
     runs-on: ubuntu-latest
     environment: release
     permissions:

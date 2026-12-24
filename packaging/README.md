@@ -42,9 +42,9 @@ release from then on. Put `[security]` in the tag message for a release that fix
 security problem: the notice says so and can't be dismissed for good. A tag like
 `v1.3.0-rc1` makes a prerelease: no `latest` image and no manifest.
 
-GitHub sometimes has no macOS runner free and gives up on a macOS job after 15 minutes. Ordinary
-CI runs let that pass, but a release fails, as its notes link to the macOS image. Use **Re-run
-failed jobs** on the run to try again.
+GitHub sometimes has no macOS runner free and gives up on a macOS job after 15 minutes. Outside
+releases the **macOS CI** run is then cancelled, but a release fails, as its notes link to the
+macOS image. Use **Re-run failed jobs** on the run to try again.
 
 The macOS image can also be built without a release or a Mac: run the **macOS package** workflow
 ([macos.yml](../.github/workflows/macos.yml)) from the **Actions** tab. The run then has the

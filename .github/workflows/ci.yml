@@ -7,13 +7,15 @@
 # The golang:1.26-* images track the newest Go 1.26 release, and go.mod
 # requires 1.26.12 at least. GitHub pulls the image for every job, so it is
 # never stale.
+#
+# The macOS tests are a workflow of their own, macos-ci.yml, which says why.
 
 name: CI
 
 # Only changes that can affect a CI result start it: the code, the CI steps,
-# and what the Windows and macOS GUI builds take from packaging/ (the icons,
-# Info.plist). Documentation, other packaging and other scripts don't. The release always runs it in full, as
-# path filters don't apply to workflow_call; workflow_dispatch starts it by
+# and what the GUI builds take from packaging/ (the icons). Documentation,
+# other packaging and other scripts don't. The release always runs it in full,
+# as path filters don't apply to workflow_call; workflow_dispatch starts it by
 # hand. The pull_request list is the push list (a YAML anchor).
 on:
   push:
@@ -22,18 +24,12 @@ on:
       - 'daemon/**'
       - 'gui/**'
       - 'packaging/icons/**'
-      - 'packaging/macos/**'
       - 'scripts/ci/**'
       - '.github/workflows/ci.yml'
       - '!**/*.md'
   pull_request:
     paths: *paths
   workflow_call: # the release runs it first
-    inputs:
-      require-macos:
-        description: Fail when GitHub has no macOS runner for the tests
-        default: false
-        type: boolean
   workflow_dispatch:
 
 permissions:
@@ -185,8 +181,7 @@ jobs:
         with:
           go-version-file: daemon/go.mod
           cache-dependency-path: daemon/go.sum
-      - &setup-go-keep
-        name: Keep Go from trimming its cache
+      - name: Keep Go from trimming its cache
         # As go-cache-keep does for the Linux jobs.
         shell: bash
         run: |
@@ -214,74 +209,3 @@ jobs:
         run: ./scripts/ci/windows.ps1
       - *ccache-stats
       - *ccache-save
-
-  macos:
-    # Not macos-latest: Qt 6.8.3 links the AGL framework, which the macOS 26
-    # SDK no longer has.
-    runs-on: macos-15
-    # GitHub often has no macOS runner free, and gives up on the job after 15
-    # minutes. That says nothing about the code, so only a release fails for
-    # it. This also lets failed tests pass: macos-result catches those.
-    continue-on-error: ${{ !inputs.require-macos }}
-    outputs:
-      started: ${{ steps.started.outputs.started }}
-      passed: ${{ steps.passed.outputs.passed }}
-    steps:
-      - name: Note that a runner took the job
-        id: started # first, so that any failure after it counts
-        run: echo "started=true" >>"$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: daemon/go.mod
-          cache-dependency-path: daemon/go.sum
-      - *setup-go-keep
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          arch: clang_64
-          dir: ${{ runner.temp }}
-          cache: true
-      - name: Install Ninja
-        run: command -v ninja || brew install ninja
-      - name: Install ccache
-        continue-on-error: true
-        run: command -v ccache || brew install ccache
-      - *ccache-setup
-      - *ccache-restore
-      - name: Build and test
-        env:
-          QT_DIR: ${{ env.QT_ROOT_DIR }}
-        run: sh scripts/ci/macos.sh
-      - name: Note that the tests passed
-        id: passed
-        run: echo "passed=true" >>"$GITHUB_OUTPUT"
-      - *ccache-stats
-      - *ccache-save
-
-  macos-result:
-    # Tells a macOS job that failed from one that never got a runner. It goes
-    # by the outputs, as needs.macos.result hides a failure that
-    # continue-on-error let pass.
-    needs: macos
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check how the macOS job ended
-        env:
-          STARTED: ${{ needs.macos.outputs.started }}
-          PASSED: ${{ needs.macos.outputs.passed }}
-          REQUIRED: ${{ inputs.require-macos }}
-        run: |
-          if [ "$PASSED" = true ]; then
-            echo "The macOS tests passed."
-          elif [ "$STARTED" = true ]; then
-            echo "::error::The macOS job failed: see its log"
-            exit 1
-          elif [ "$REQUIRED" = true ]; then
-            echo "::error::The macOS job never ran, and a release needs it: re-run the failed jobs"
-            exit 1
-          else
-            echo "::warning::GitHub had no macOS runner: this commit is untested on macOS"
-          fi

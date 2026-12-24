@@ -21,7 +21,7 @@ Rules and practical notes for anyone changing this repository, people and coding
 | `scripts/ci/` | The CI steps, runnable locally. `scripts/nat/` is the NAT traversal test bed, `scripts/screenshots/` re-creates the website's screenshots. |
 | `docs/` | User documentation (headless/NAS setup). |
 | `website/` | The project's website, deployed by `website.yml` on every change to it on `main`. |
-| `.github/workflows/` | CI (`ci.yml`), releases (`release.yml`) the macOS package (`macos.yml`, which releases call) and the website (`website.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. CI only starts for changes to the paths listed in `ci.yml`. A new folder the build or tests read must be added there. |
+| `.github/workflows/` | CI (`ci.yml`, and `macos-ci.yml` for macOS), releases (`release.yml`), the macOS package (`macos.yml`, which releases call) and the website (`website.yml`) on GitHub Actions, which runs on the GitHub mirror of the Forgejo repository. CI only starts for changes to the paths listed in those two. A new folder the build or tests read must be added to both. |
 
 ## Building and testing
 
@@ -39,8 +39,8 @@ Rules and practical notes for anyone changing this repository, people and coding
   `golang:1.26-trixie` container with `cmake ninja-build g++ qt6-base-dev dbus-daemon`. Debian
   13 ships Qt 6.8, so this also checks the Qt minimum.
 - **macOS:** `scripts/ci/macos.sh` builds and tests the daemon and GUI. It needs a Mac, so
-  usually only CI runs it. When GitHub has no macOS runner free, CI passes with a warning that
-  the commit is untested on macOS; a release fails instead.
+  usually only CI runs it. It has its own workflow (**macOS CI**), whose run is cancelled, not
+  failed, when GitHub has no macOS runner free; a release fails instead.
 - **Fuzzing:** `scripts/ci/fuzz.sh` runs every `Fuzz*` target briefly: the parsers that take
   input from friends, controllers or users. A new parser of such input gets a fuzz target.
 

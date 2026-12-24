@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The macOS part of CI. GitHub often has no macOS runner free: it gives up on
+# the job after 15 minutes and fails the whole run, even with
+# continue-on-error. So it isn't part of ci.yml, and the watchdog cancels this
+# run before that: cancelled means untested on macOS, failed means a failure.
+#
+# Releases call macos-test.yml themselves, without the watchdog: they need the
+# tests to have passed.
+
+name: macOS CI
+
+# As in ci.yml, with what only the macOS build reads.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'daemon/**'
+      - 'gui/**'
+      - 'packaging/icons/**'
+      - 'packaging/macos/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/macos-ci.yml'
+      - '.github/workflows/macos-test.yml'
+      - '!**/*.md'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    uses: ./.github/workflows/macos-test.yml
+
+  watchdog:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # to cancel this run
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cancel the run if no macOS runner turns up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci/macos-watchdog.sh "macos / test"
