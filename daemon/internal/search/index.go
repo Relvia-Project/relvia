@@ -45,8 +45,11 @@ type wordSpan struct {
 }
 
 type dirEntry struct {
-	key  string
-	toks tokSeq
+	key   string // dirKey(owner, share, dir)
+	owner uint32
+	share uint32
+	dir   string
+	segs  []tokSeq // the name of each folder in the path
 	// docs may hold removed documents until the next compaction.
 	docs []DocID
 	live int
@@ -154,7 +157,17 @@ func (ix *Index) internDir(owner, share uint32, dir string) uint32 {
 	if id, ok := ix.dirIDs[key]; ok {
 		return id
 	}
-	e := dirEntry{key: key, toks: ix.tokenize(dir)}
+	e := dirEntry{key: key, owner: owner, share: share, dir: key[len(key)-len(dir):]}
+	var terms []uint32
+	if dir != "" {
+		for name := range strings.SplitSeq(dir, "/") {
+			seq := ix.tokenize(name)
+			e.segs = append(e.segs, seq)
+			terms = append(terms, seq.uniqueTerms()...)
+		}
+		slices.Sort(terms)
+		terms = slices.Compact(terms)
+	}
 	var id uint32
 	if n := len(ix.freeDirs); n > 0 {
 		id = ix.freeDirs[n-1]
@@ -165,7 +178,7 @@ func (ix *Index) internDir(owner, share uint32, dir string) uint32 {
 		ix.dirs = append(ix.dirs, e)
 	}
 	ix.dirIDs[key] = id
-	for _, t := range e.toks.uniqueTerms() {
+	for _, t := range terms {
 		ix.dpost[t] = append(ix.dpost[t], id)
 	}
 	return id

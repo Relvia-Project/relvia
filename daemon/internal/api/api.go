@@ -672,7 +672,8 @@ type SearchParams struct {
 	MaxSize    int64    `json:"maxSize,omitempty"` // 0: no limit
 	Friends    []string `json:"friends,omitempty"` // empty: everyone
 	OnlineOnly bool     `json:"onlineOnly,omitempty"`
-	Limit      int      `json:"limit,omitempty"` // results; default 200, at most 1000
+	// Limit is for results and folders each; default 200, at most 1000.
+	Limit int `json:"limit,omitempty"`
 }
 
 // SearchLocation is one copy of a found file.
@@ -703,12 +704,35 @@ type SearchResult struct {
 	Downloading *DownloadRef `json:"downloading,omitempty"`
 }
 
+// SearchFolder is a folder of a friend found by its name. With a filter for
+// kinds or sizes, only folders with such a file are found.
+type SearchFolder struct {
+	Friend    string `json:"friend"`
+	Online    bool   `json:"online"`
+	ShareID   int64  `json:"shareId"`
+	ShareName string `json:"shareName"`
+	// Path is the folder itself, within the share; empty for the whole
+	// share. browse.list and downloads.addFolder take it as it is.
+	Path string `json:"path"`
+	Name string `json:"name"`
+	// Files and Bytes are of everything in it and below, whatever the
+	// filter.
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// Score compares with SearchResult.Score.
+	Score float64 `json:"score"`
+}
+
 // SearchResults is the result of search.query.
 type SearchResults struct {
 	Results    []SearchResult `json:"results"`
 	Total      int            `json:"total"`      // results before the limit
 	TotalFiles int            `json:"totalFiles"` // matching files
-	ElapsedMs  float64        `json:"elapsedMs"`
+	// Folders are those whose name matches, best first. Results and Total
+	// don't count them.
+	Folders      []SearchFolder `json:"folders"`
+	TotalFolders int            `json:"totalFolders"` // before the limit
+	ElapsedMs    float64        `json:"elapsedMs"`
 }
 
 // NewsFilter selects new files, as SearchParams does for a search.

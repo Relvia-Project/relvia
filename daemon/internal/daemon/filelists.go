@@ -143,7 +143,13 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 		}
 		online := fr.pm.Online()
 		out := api.SearchResults{Results: make([]api.SearchResult, len(res.Results)), Total: res.TotalGroups,
-			TotalFiles: res.TotalFiles, ElapsedMs: float64(res.Elapsed.Microseconds()) / 1000}
+			TotalFiles: res.TotalFiles, ElapsedMs: float64(res.Elapsed.Microseconds()) / 1000,
+			Folders: make([]api.SearchFolder, len(res.Folders)), TotalFolders: res.TotalFolders}
+		for i, f := range res.Folders {
+			out.Folders[i] = api.SearchFolder{Friend: f.Peer.String(), Online: slices.Contains(online, f.Peer),
+				ShareID: f.ShareID, ShareName: f.ShareName, Path: f.Path, Name: f.Name, Files: f.Files,
+				Bytes: f.Bytes, Score: f.Score}
+		}
 		for i, r := range res.Results {
 			sr := api.SearchResult{Hash: hex.EncodeToString(r.Hash[:]), Size: r.Size, Score: r.Score,
 				Sources: r.Sources, Copies: r.Copies, Locations: make([]api.SearchLocation, len(r.Locations))}

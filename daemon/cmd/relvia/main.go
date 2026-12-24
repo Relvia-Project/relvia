@@ -84,7 +84,7 @@ Commands:
                                 (--only-copies: only files that neither you nor
                                 another friend shares a copy of)
   search [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
-         [--limit N] [--all] TEXT  search your friends' files
+         [--limit N] [--all] TEXT  search your friends' files and folders
   new [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
       [--limit N]               list what your friends added lately
   get [--to DIR] FRIEND SHARE[/PATH]  download a file or folder from a friend

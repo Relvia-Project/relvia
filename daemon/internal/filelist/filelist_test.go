@@ -106,6 +106,33 @@ func TestApply(t *testing.T) {
 		t.Fatalf("search %+v %v", res, err)
 	}
 
+	// Shares are found by name too, and only with files the filters let
+	// through.
+	for _, c := range []struct {
+		q     search.Query
+		files int64 // 0: not found
+	}{
+		{search.Query{Text: "shar"}, 2},
+		{search.Query{Text: "share", MinSize: 7}, 2},
+		{search.Query{Text: "share", MinSize: 8}, 0},
+		{search.Query{Text: "share", Kinds: []search.Kind{search.KindVideo}}, 0},
+	} {
+		res, err := s.Search(Query{Query: c.q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.files == 0 {
+			if len(res.Folders) != 0 || res.TotalFolders != 0 {
+				t.Errorf("%+v found %+v", c.q, res.Folders)
+			}
+			continue
+		}
+		if len(res.Folders) != 1 || res.TotalFolders != 1 || res.Folders[0].Name != "Share" || res.Folders[0].Path != "" ||
+			res.Folders[0].Peer != p || res.Folders[0].Files != c.files || res.Folders[0].Bytes != 8 {
+			t.Errorf("%+v found %+v", c.q, res.Folders)
+		}
+	}
+
 	// A share the friend no longer lists goes with its files.
 	s.mu.Lock()
 	s.dropSharesLocked(l, nil)

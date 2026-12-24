@@ -364,7 +364,7 @@ relvia setup                   # the setup wizard, in the terminal
 relvia code                    # print your friend code
 relvia friends add relvia1:…   # add a friend
 relvia shares add ~/Music      # share a folder
-relvia search pink floyd       # search friends' files
+relvia search pink floyd       # search friends' files and folders
 relvia new                     # what friends added lately
 relvia downloads               # list downloads
 relvia net                     # can friends reach you?

@@ -147,6 +147,13 @@ func TestFileListsEndToEnd(t *testing.T) {
 	if got := searchNames(t, bob, api.SearchParams{Text: "breaking bad s01e01"}); !slices.Equal(got, []string{"S01E01.mkv"}) {
 		t.Fatalf("path search %q", got)
 	}
+	// Folders are found by name, also ones with only folders in them.
+	res = call[api.SearchResults](t, bob, "search.query", api.SearchParams{Text: "sci fi"})
+	if len(res.Folders) != 1 || res.TotalFolders != 1 || res.Folders[0].Path != "Sci-Fi" || res.Folders[0].Name != "Sci-Fi" ||
+		res.Folders[0].Friend != aID.ID || res.Folders[0].ShareID != sid || res.Folders[0].ShareName != "Films" ||
+		res.Folders[0].Files != 2 || !res.Folders[0].Online {
+		t.Fatalf("folder search %+v", res)
+	}
 	if got := searchNames(t, bob, api.SearchParams{Text: "diary"}); len(got) != 0 {
 		t.Fatalf("private file found: %q", got)
 	}

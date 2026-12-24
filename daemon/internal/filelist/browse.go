@@ -3,6 +3,7 @@
 package filelist
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"slices"
@@ -186,12 +187,27 @@ type Result struct {
 	Locations []Location
 }
 
+// FoundFolder is a folder found by its name: one friend's, as folders with
+// the same name may differ.
+type FoundFolder struct {
+	Peer      identity.PeerID
+	ShareID   int64
+	ShareName string
+	Path      string // the folder within the share, "" for the whole share
+	Name      string
+	Files     int64 // in it and below, whatever the filters
+	Bytes     int64
+	Score     float64
+}
+
 // Results is the outcome of Search.
 type Results struct {
-	Results     []Result
-	TotalGroups int
-	TotalFiles  int
-	Elapsed     time.Duration
+	Results      []Result
+	TotalGroups  int
+	TotalFiles   int
+	Folders      []FoundFolder // best first
+	TotalFolders int
+	Elapsed      time.Duration
 }
 
 // Search runs a query over every friend's list.
@@ -210,14 +226,63 @@ func (s *Service) Search(q Query) (Results, error) {
 			(len(q.Friends) == 0 || slices.Contains(q.Friends, p)) &&
 			(!q.OnlineOnly || slices.Contains(online, p))
 	}
+	// The index has the folders in shares, but not the shares' own names.
+	var shares []search.Folder
+	var shareNames []string
+	for _, l := range s.lists {
+		if !allowed[l.owner] {
+			continue
+		}
+		for id, sh := range l.shares {
+			if sh.dirs[""].nfiles > 0 {
+				shares = append(shares, search.Folder{Owner: l.owner, Share: uint32(id)})
+				shareNames = append(shareNames, sh.name)
+			}
+		}
+	}
 	s.mu.Unlock()
 	q.Allow = func(o uint32) bool { return int(o) < len(allowed) && allowed[o] }
 	res, err := s.ix.Search(q.Query)
 	if err != nil {
 		return Results{}, err
 	}
-	out := Results{TotalGroups: res.TotalGroups, TotalFiles: res.TotalDocs, Results: make([]Result, len(res.Groups))}
+	scores, err := search.MatchNames(q.Text, shareNames)
+	if err != nil {
+		return Results{}, err
+	}
+	filtered := len(q.Kinds) > 0 || q.MinSize > 0 || q.MaxSize > 0
+	folders := res.Folders
+	for i, score := range scores {
+		f := shares[i]
+		if filtered && !s.ix.ShareHas(q.Query, f.Owner, f.Share) {
+			continue
+		}
+		f.Score = score
+		folders = append(folders, f)
+		res.TotalFolders++
+	}
+	out := Results{TotalGroups: res.TotalGroups, TotalFiles: res.TotalDocs, Results: make([]Result, len(res.Groups)),
+		Folders: make([]FoundFolder, 0, len(folders)), TotalFolders: res.TotalFolders}
 	s.mu.Lock()
+	for _, f := range folders {
+		peer := s.ownerIDs[f.Owner]
+		l := s.lists[peer]
+		if l == nil {
+			continue
+		}
+		// The list may have changed since.
+		sh := l.shares[int64(f.Share)]
+		if sh == nil || sh.dirs[f.Dir] == nil {
+			continue
+		}
+		d := sh.dirs[f.Dir]
+		found := FoundFolder{Peer: peer, ShareID: sh.id, ShareName: sh.name, Path: f.Dir, Name: sh.name,
+			Files: d.nfiles, Bytes: d.nbytes, Score: f.Score}
+		if f.Dir != "" {
+			found.Name = f.Name()
+		}
+		out.Folders = append(out.Folders, found)
+	}
 	for i, g := range res.Groups {
 		r := Result{Hash: g.Hash, Size: g.Size, Score: g.Score, Copies: g.Copies, Sources: g.Owners}
 		for _, d := range g.Docs {
@@ -235,6 +300,15 @@ func (s *Service) Search(q Query) (Results, error) {
 		out.Results[i] = r
 	}
 	s.mu.Unlock()
+	slices.SortFunc(out.Folders, func(a, b FoundFolder) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), compareNames(a.Name, b.Name), compareNames(a.Path, b.Path),
+			bytes.Compare(a.Peer[:], b.Peer[:]), cmp.Compare(a.ShareID, b.ShareID))
+	})
+	limit := q.Limit
+	if limit <= 0 {
+		limit = search.DefaultLimit
+	}
+	out.Folders = out.Folders[:min(len(out.Folders), limit)]
 	out.Elapsed = time.Since(start)
 	return out, nil
 }

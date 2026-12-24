@@ -214,9 +214,30 @@ func cmdSearch(g globals, args []string, out io.Writer) error {
 	if err := call(g, "search.query", p, &res); err != nil {
 		return err
 	}
-	if len(res.Results) == 0 {
+	if len(res.Results) == 0 && len(res.Folders) == 0 {
 		fmt.Fprintln(out, "Nothing found.")
 		return nil
+	}
+	if len(res.Folders) > 0 {
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "FOLDER\tFILES\tSIZE\tWHERE")
+		for _, f := range res.Folders {
+			where := location(names, api.SearchLocation{Friend: f.Friend, ShareName: f.ShareName, Path: f.Path})
+			if !f.Online {
+				where += " (offline)"
+			}
+			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", f.Name, f.Files, formatBytes(f.Bytes), where)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		if res.TotalFolders > len(res.Folders) {
+			fmt.Fprintf(out, "(%d of %d folders; --limit shows more)\n", len(res.Folders), res.TotalFolders)
+		}
+		if len(res.Results) == 0 {
+			return nil
+		}
+		fmt.Fprintln(out)
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSIZE\tSOURCES\tWHERE")

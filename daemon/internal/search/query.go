@@ -23,7 +23,7 @@ type Query struct {
 	MaxSize int64 // 0: no limit
 	// Allow filters by owner (friend); nil allows all.
 	Allow func(owner uint32) bool
-	// Limit caps the groups returned (default 200).
+	// Limit caps the groups returned, and the folders (default 200).
 	Limit int
 	// MaxCopies caps the copies listed per group (default 50); Owners and
 	// Copies still count them all.
@@ -45,10 +45,14 @@ type Results struct {
 	Groups      []Group
 	TotalGroups int // before Limit
 	TotalDocs   int // matching documents
+	// Folders are the folders found by name, best first.
+	Folders      []Folder
+	TotalFolders int // before Limit
 }
 
 const (
-	defaultLimit     = 200
+	// DefaultLimit is Query.Limit when it isn't set.
+	DefaultLimit     = 200
 	defaultMaxCopies = 50
 )
 
@@ -172,7 +176,7 @@ type qword struct {
 type wmatch struct {
 	q          quality
 	inName     bool
-	start, end int // atom positions (in the name, or in the folder path)
+	start, end int // atom positions (in the name; of no use for the path)
 }
 
 // Search runs a query. An empty query (no letters or digits) finds nothing.
@@ -182,15 +186,12 @@ func (ix *Index) Search(q Query) (Results, error) {
 		return Results{}, nil
 	}
 	if q.Limit <= 0 {
-		q.Limit = defaultLimit
+		q.Limit = DefaultLimit
 	}
 	if q.MaxCopies <= 0 {
 		q.MaxCopies = defaultMaxCopies
 	}
-	var kinds uint32
-	for _, k := range q.Kinds {
-		kinds |= 1 << k
-	}
+	kinds := q.kindMask()
 
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -227,8 +228,7 @@ func (ix *Index) Search(q Query) (Results, error) {
 	matches := make([]wmatch, len(qws))
 	for _, id := range cands {
 		e := &ix.docs[id]
-		if !e.live || (kinds != 0 && kinds&(1<<e.kind) == 0) || e.Size < q.MinSize ||
-			(q.MaxSize > 0 && e.Size > q.MaxSize) || (q.Allow != nil && !q.Allow(e.Owner)) {
+		if !q.passes(e, kinds) {
 			continue
 		}
 		ok := true
@@ -243,7 +243,9 @@ func (ix *Index) Search(q Query) (Results, error) {
 		}
 	}
 
-	return ix.group(hits, q), nil
+	res := ix.group(hits, q)
+	res.Folders, res.TotalFolders = ix.folders(qws, &q, kinds)
+	return res, nil
 }
 
 type hit struct {
@@ -528,7 +530,14 @@ func (ix *Index) match(qw *qword, e *docEntry) wmatch {
 		m.inName = true
 		return m
 	}
-	return matchSeq(qw, &ix.dirs[e.dir].toks)
+	var best wmatch
+	segs := ix.dirs[e.dir].segs
+	for i := range segs {
+		if m := matchSeq(qw, &segs[i]); m.q > best.q {
+			best = m
+		}
+	}
+	return best
 }
 
 func matchSeq(qw *qword, s *tokSeq) wmatch {
