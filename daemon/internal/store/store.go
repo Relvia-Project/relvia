@@ -212,6 +212,34 @@ var migrations = []string{
 	// 13: friend requests passed on by a mutual friend: who passed it on
 	// (empty for a request that came directly).
 	`ALTER TABLE friend_requests ADD COLUMN via_friend BLOB NOT NULL DEFAULT X'';`,
+
+	// 14: friends introducing their friends to each other. suggestions: the
+	// people our friends suggested to us. introductions: the ones we
+	// suggested to a friend; sent_at is 0 until they got it. Then who
+	// suggested a friend to us and our message to them, and what came with
+	// a request.
+	`CREATE TABLE suggestions (
+		peer_id     BLOB NOT NULL,
+		by_friend   BLOB NOT NULL,
+		public_key  BLOB NOT NULL,
+		name        TEXT NOT NULL,
+		note        TEXT NOT NULL,
+		received_at INTEGER NOT NULL,
+		PRIMARY KEY (peer_id, by_friend)
+	);
+	CREATE TABLE introductions (
+		friend     BLOB NOT NULL,
+		target     BLOB NOT NULL,
+		note       TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		sent_at    INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (friend, target)
+	);
+	ALTER TABLE friends ADD COLUMN suggested_by BLOB NOT NULL DEFAULT X'';
+	ALTER TABLE friends ADD COLUMN request_message TEXT NOT NULL DEFAULT '';
+	ALTER TABLE friend_requests ADD COLUMN introduced INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE friend_requests ADD COLUMN note TEXT NOT NULL DEFAULT '';
+	ALTER TABLE friend_requests ADD COLUMN message TEXT NOT NULL DEFAULT '';`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

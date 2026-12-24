@@ -3,7 +3,10 @@
 package peer
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
@@ -75,6 +78,7 @@ func (m *Manager) tryForwardRequest(ctx context.Context, f *friend) error {
 		return nil
 	}
 	f.forwardAt = time.Now()
+	suggestedBy, message := f.rec.SuggestedBy, f.rec.RequestMessage
 	var helpers []*session
 	for id, o := range m.friends {
 		if id != f.rec.ID && o.sess != nil && o.sess.has(FeatureRequest) {
@@ -85,8 +89,12 @@ func (m *Manager) tryForwardRequest(ctx context.Context, f *friend) error {
 	if len(helpers) == 0 {
 		return nil
 	}
+	// Whoever suggested them first: the others needn't know whom we add.
+	slices.SortStableFunc(helpers, func(a, b *session) int {
+		return cmp.Compare(btoi(b.peer == suggestedBy), btoi(a.peer == suggestedBy))
+	})
 	target := f.rec.ID
-	req, err := m.opts.Identity.SignRequest(m.Name(), m.Addresses(), target, time.Now())
+	req, err := m.opts.Identity.SignRequest(m.Name(), m.Addresses(), target, message, time.Now())
 	if err != nil {
 		m.log.Warn("sign friend request", "err", err)
 		return nil
@@ -101,6 +109,13 @@ func (m *Manager) tryForwardRequest(ctx context.Context, f *friend) error {
 		}
 	}
 	return nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // askForward (A) asks helper h to pass req on to target and waits for the
@@ -144,6 +159,12 @@ func (m *Manager) forwardRequested(s *session, msg *pb.RequestForward) {
 		no()
 		return
 	}
+	// Did we suggest target to them?
+	intro, err := m.opts.Store.Introduction(m.ctx, s.peer, target)
+	introduced := err == nil
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		m.log.Warn("look up introduction", "err", err)
+	}
 	now := time.Now()
 	pair := [2]identity.PeerID{s.peer, target}
 	m.mu.Lock()
@@ -178,7 +199,7 @@ func (m *Manager) forwardRequested(s *session, msg *pb.RequestForward) {
 	m.mu.Unlock()
 	m.log.Debug("passing on a friend request", "from", s.peer.Fingerprint(), "to", target.Fingerprint())
 	go ts.send(&pb.Envelope{Msg: &pb.Envelope_ForwardedRequest{ForwardedRequest: &pb.ForwardedRequest{
-		Nonce: bn, Request: msg.Request,
+		Nonce: bn, Request: msg.Request, Introduced: introduced, Note: intro.Note,
 	}}})
 }
 
@@ -263,6 +284,11 @@ func (m *Manager) forwardedRequestReceived(s *session, msg *pb.ForwardedRequest)
 		Addresses:  sr.Addresses,
 		ReceivedAt: now.UTC(),
 		Via:        s.peer,
+		Introduced: msg.Introduced,
+		Message:    sr.Message,
+	}
+	if msg.Introduced {
+		r.Note = identity.CleanText(msg.Note)
 	}
 	saved, isNew, err := m.saveRequest(m.ctx, r)
 	if err != nil {

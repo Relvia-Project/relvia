@@ -237,6 +237,8 @@ type Envelope struct {
 	//	*Envelope_RequestForward
 	//	*Envelope_ForwardedRequest
 	//	*Envelope_RequestForwardReply
+	//	*Envelope_FriendSuggestion
+	//	*Envelope_FriendSuggestionReply
 	//	*Envelope_HashListRequest
 	//	*Envelope_HashListReply
 	//	*Envelope_ChunkRequest
@@ -535,6 +537,24 @@ func (x *Envelope) GetRequestForwardReply() *RequestForwardReply {
 	return nil
 }
 
+func (x *Envelope) GetFriendSuggestion() *FriendSuggestion {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FriendSuggestion); ok {
+			return x.FriendSuggestion
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFriendSuggestionReply() *FriendSuggestionReply {
+	if x != nil {
+		if x, ok := x.Msg.(*Envelope_FriendSuggestionReply); ok {
+			return x.FriendSuggestionReply
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetHashListRequest() *HashListRequest {
 	if x != nil {
 		if x, ok := x.Msg.(*Envelope_HashListRequest); ok {
@@ -690,6 +710,14 @@ type Envelope_RequestForwardReply struct {
 	RequestForwardReply *RequestForwardReply `protobuf:"bytes,61,opt,name=request_forward_reply,json=requestForwardReply,proto3,oneof"`
 }
 
+type Envelope_FriendSuggestion struct {
+	FriendSuggestion *FriendSuggestion `protobuf:"bytes,62,opt,name=friend_suggestion,json=friendSuggestion,proto3,oneof"`
+}
+
+type Envelope_FriendSuggestionReply struct {
+	FriendSuggestionReply *FriendSuggestionReply `protobuf:"bytes,63,opt,name=friend_suggestion_reply,json=friendSuggestionReply,proto3,oneof"`
+}
+
 type Envelope_HashListRequest struct {
 	// 64-79: transfers.
 	HashListRequest *HashListRequest `protobuf:"bytes,64,opt,name=hash_list_request,json=hashListRequest,proto3,oneof"`
@@ -762,6 +790,10 @@ func (*Envelope_RequestForward) isEnvelope_Msg() {}
 func (*Envelope_ForwardedRequest) isEnvelope_Msg() {}
 
 func (*Envelope_RequestForwardReply) isEnvelope_Msg() {}
+
+func (*Envelope_FriendSuggestion) isEnvelope_Msg() {}
+
+func (*Envelope_FriendSuggestionReply) isEnvelope_Msg() {}
 
 func (*Envelope_HashListRequest) isEnvelope_Msg() {}
 
@@ -2561,13 +2593,16 @@ func (x *RelayAnswer) GetOk() bool {
 
 // SignedRequestBody is the signed part of a SignedRequest.
 type SignedRequestBody struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`                     // 1
-	PublicKey     []byte                 `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // Ed25519, 32 bytes: the requester's identity
-	DisplayName   string                 `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	Addresses     []*Address             `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
-	Target        []byte                 `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`                      // the peer ID the request is for
-	SignedAt      int64                  `protobuf:"varint,6,opt,name=signed_at,json=signedAt,proto3" json:"signed_at,omitempty"` // Unix seconds
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Version     uint32                 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`                     // 1
+	PublicKey   []byte                 `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // Ed25519, 32 bytes: the requester's identity
+	DisplayName string                 `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	Addresses   []*Address             `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	Target      []byte                 `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`                      // the peer ID the request is for
+	SignedAt    int64                  `protobuf:"varint,6,opt,name=signed_at,json=signedAt,proto3" json:"signed_at,omitempty"` // Unix seconds
+	// What the requester wants to say to the target (optional). Whoever
+	// passes the request on can read it.
+	Message       string `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2642,6 +2677,13 @@ func (x *SignedRequestBody) GetSignedAt() int64 {
 		return x.SignedAt
 	}
 	return 0
+}
+
+func (x *SignedRequestBody) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 // SignedRequest is a friend request that can travel through someone else:
@@ -2763,9 +2805,13 @@ func (x *RequestForward) GetRequest() *SignedRequest {
 // ForwardedRequest, from B to C: a friend of mine (A) asks to be your
 // friend.
 type ForwardedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"` // chosen by B
-	Request       *SignedRequest         `protobuf:"bytes,2,opt,name=request,proto3" json:"request,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Nonce   uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"` // chosen by B
+	Request *SignedRequest         `protobuf:"bytes,2,opt,name=request,proto3" json:"request,omitempty"`
+	// B suggested C to A (see FriendSuggestion), rather than just passing on
+	// a request A made by itself. note is what B wrote about it.
+	Introduced    bool   `protobuf:"varint,3,opt,name=introduced,proto3" json:"introduced,omitempty"`
+	Note          string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2812,6 +2858,20 @@ func (x *ForwardedRequest) GetRequest() *SignedRequest {
 		return x.Request
 	}
 	return nil
+}
+
+func (x *ForwardedRequest) GetIntroduced() bool {
+	if x != nil {
+		return x.Introduced
+	}
+	return false
+}
+
+func (x *ForwardedRequest) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
 }
 
 // RequestForwardReply, from C to B and from B to A: whether C saved the
@@ -2868,12 +2928,180 @@ func (x *RequestForwardReply) GetDelivered() bool {
 	return false
 }
 
+// FriendSuggestion, from B to A: you may want to add these friends of mine.
+type FriendSuggestion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	People        []*SuggestedPeer       `protobuf:"bytes,2,rep,name=people,proto3" json:"people,omitempty"` // at most 200
+	Note          string                 `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`     // from B's user, optional
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FriendSuggestion) Reset() {
+	*x = FriendSuggestion{}
+	mi := &file_peer_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FriendSuggestion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FriendSuggestion) ProtoMessage() {}
+
+func (x *FriendSuggestion) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FriendSuggestion.ProtoReflect.Descriptor instead.
+func (*FriendSuggestion) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *FriendSuggestion) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *FriendSuggestion) GetPeople() []*SuggestedPeer {
+	if x != nil {
+		return x.People
+	}
+	return nil
+}
+
+func (x *FriendSuggestion) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+type SuggestedPeer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PublicKey     []byte                 `protobuf:"bytes,1,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`       // Ed25519, 32 bytes
+	DisplayName   string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"` // the name they chose
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SuggestedPeer) Reset() {
+	*x = SuggestedPeer{}
+	mi := &file_peer_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SuggestedPeer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SuggestedPeer) ProtoMessage() {}
+
+func (x *SuggestedPeer) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SuggestedPeer.ProtoReflect.Descriptor instead.
+func (*SuggestedPeer) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *SuggestedPeer) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
+}
+
+func (x *SuggestedPeer) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+// FriendSuggestionReply, from A to B. saved is false when A takes no friend
+// requests. It's true even if A left some people out (friends already, or
+// blocked), and doesn't say so: that isn't B's to know.
+type FriendSuggestionReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Nonce         uint64                 `protobuf:"varint,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Saved         bool                   `protobuf:"varint,2,opt,name=saved,proto3" json:"saved,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FriendSuggestionReply) Reset() {
+	*x = FriendSuggestionReply{}
+	mi := &file_peer_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FriendSuggestionReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FriendSuggestionReply) ProtoMessage() {}
+
+func (x *FriendSuggestionReply) ProtoReflect() protoreflect.Message {
+	mi := &file_peer_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FriendSuggestionReply.ProtoReflect.Descriptor instead.
+func (*FriendSuggestionReply) Descriptor() ([]byte, []int) {
+	return file_peer_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *FriendSuggestionReply) GetNonce() uint64 {
+	if x != nil {
+		return x.Nonce
+	}
+	return 0
+}
+
+func (x *FriendSuggestionReply) GetSaved() bool {
+	if x != nil {
+		return x.Saved
+	}
+	return false
+}
+
 var File_peer_proto protoreflect.FileDescriptor
 
 const file_peer_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xfb\x0f\n" +
+	"peer.proto\x12\trelvia.v1\x1a\x10friendcode.proto\"\xa3\x11\n" +
 	"\bEnvelope\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.relvia.v1.HelloH\x00R\x05hello\x12%\n" +
 	"\x04ping\x18\x02 \x01(\v2\x0f.relvia.v1.PingH\x00R\x04ping\x12%\n" +
@@ -2908,13 +3136,15 @@ const file_peer_proto_rawDesc = "" +
 	"\frelay_answer\x18: \x01(\v2\x16.relvia.v1.RelayAnswerH\x00R\vrelayAnswer\x12D\n" +
 	"\x0frequest_forward\x18; \x01(\v2\x19.relvia.v1.RequestForwardH\x00R\x0erequestForward\x12J\n" +
 	"\x11forwarded_request\x18< \x01(\v2\x1b.relvia.v1.ForwardedRequestH\x00R\x10forwardedRequest\x12T\n" +
-	"\x15request_forward_reply\x18= \x01(\v2\x1e.relvia.v1.RequestForwardReplyH\x00R\x13requestForwardReply\x12H\n" +
+	"\x15request_forward_reply\x18= \x01(\v2\x1e.relvia.v1.RequestForwardReplyH\x00R\x13requestForwardReply\x12J\n" +
+	"\x11friend_suggestion\x18> \x01(\v2\x1b.relvia.v1.FriendSuggestionH\x00R\x10friendSuggestion\x12Z\n" +
+	"\x17friend_suggestion_reply\x18? \x01(\v2 .relvia.v1.FriendSuggestionReplyH\x00R\x15friendSuggestionReply\x12H\n" +
 	"\x11hash_list_request\x18@ \x01(\v2\x1a.relvia.v1.HashListRequestH\x00R\x0fhashListRequest\x12B\n" +
 	"\x0fhash_list_reply\x18A \x01(\v2\x18.relvia.v1.HashListReplyH\x00R\rhashListReply\x12>\n" +
 	"\rchunk_request\x18B \x01(\v2\x17.relvia.v1.ChunkRequestH\x00R\fchunkRequest\x128\n" +
 	"\vchunk_reply\x18C \x01(\v2\x15.relvia.v1.ChunkReplyH\x00R\n" +
 	"chunkReplyB\x05\n" +
-	"\x03msgJ\x04\b\x16\x10 J\x04\b$\x100J\x04\b>\x10@\"\x89\x02\n" +
+	"\x03msgJ\x04\b\x16\x10 J\x04\b$\x100J\x04\bP\x10`\"\x89\x02\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x120\n" +
@@ -3029,7 +3259,7 @@ const file_peer_proto_rawDesc = "" +
 	"RelayOffer\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\fR\x04from\"\x1d\n" +
 	"\vRelayAnswer\x12\x0e\n" +
-	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xd6\x01\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\"\xf0\x01\n" +
 	"\x11SignedRequestBody\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x1d\n" +
 	"\n" +
@@ -3037,20 +3267,36 @@ const file_peer_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x120\n" +
 	"\taddresses\x18\x04 \x03(\v2\x12.relvia.v1.AddressR\taddresses\x12\x16\n" +
 	"\x06target\x18\x05 \x01(\fR\x06target\x12\x1b\n" +
-	"\tsigned_at\x18\x06 \x01(\x03R\bsignedAt\"A\n" +
+	"\tsigned_at\x18\x06 \x01(\x03R\bsignedAt\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage\"A\n" +
 	"\rSignedRequest\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignature\"r\n" +
 	"\x0eRequestForward\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\fR\x06target\x122\n" +
-	"\arequest\x18\x03 \x01(\v2\x18.relvia.v1.SignedRequestR\arequest\"\\\n" +
+	"\arequest\x18\x03 \x01(\v2\x18.relvia.v1.SignedRequestR\arequest\"\x90\x01\n" +
 	"\x10ForwardedRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x122\n" +
-	"\arequest\x18\x02 \x01(\v2\x18.relvia.v1.SignedRequestR\arequest\"I\n" +
+	"\arequest\x18\x02 \x01(\v2\x18.relvia.v1.SignedRequestR\arequest\x12\x1e\n" +
+	"\n" +
+	"introduced\x18\x03 \x01(\bR\n" +
+	"introduced\x12\x12\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note\"I\n" +
 	"\x13RequestForwardReply\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x1c\n" +
-	"\tdelivered\x18\x02 \x01(\bR\tdelivered*x\n" +
+	"\tdelivered\x18\x02 \x01(\bR\tdelivered\"n\n" +
+	"\x10FriendSuggestion\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x120\n" +
+	"\x06people\x18\x02 \x03(\v2\x18.relvia.v1.SuggestedPeerR\x06people\x12\x12\n" +
+	"\x04note\x18\x03 \x01(\tR\x04note\"Q\n" +
+	"\rSuggestedPeer\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\x01 \x01(\fR\tpublicKey\x12!\n" +
+	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\"C\n" +
+	"\x15FriendSuggestionReply\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\x04R\x05nonce\x12\x14\n" +
+	"\x05saved\x18\x02 \x01(\bR\x05saved*x\n" +
 	"\n" +
 	"ReachClass\x12\x11\n" +
 	"\rREACH_UNKNOWN\x10\x00\x12\x10\n" +
@@ -3085,49 +3331,52 @@ func file_peer_proto_rawDescGZIP() []byte {
 }
 
 var file_peer_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_peer_proto_goTypes = []any{
-	(ReachClass)(0),             // 0: relvia.v1.ReachClass
-	(PortStatus)(0),             // 1: relvia.v1.PortStatus
-	(TransferStatus)(0),         // 2: relvia.v1.TransferStatus
-	(*Envelope)(nil),            // 3: relvia.v1.Envelope
-	(*Hello)(nil),               // 4: relvia.v1.Hello
-	(*Ping)(nil),                // 5: relvia.v1.Ping
-	(*Pong)(nil),                // 6: relvia.v1.Pong
-	(*ProfileUpdate)(nil),       // 7: relvia.v1.ProfileUpdate
-	(*FileListUpdate)(nil),      // 8: relvia.v1.FileListUpdate
-	(*FileListRequest)(nil),     // 9: relvia.v1.FileListRequest
-	(*FileListHeader)(nil),      // 10: relvia.v1.FileListHeader
-	(*SharedFolder)(nil),        // 11: relvia.v1.SharedFolder
-	(*FileListDir)(nil),         // 12: relvia.v1.FileListDir
-	(*FileEntry)(nil),           // 13: relvia.v1.FileEntry
-	(*FileListEnd)(nil),         // 14: relvia.v1.FileListEnd
-	(*FileListBusy)(nil),        // 15: relvia.v1.FileListBusy
-	(*HashListRequest)(nil),     // 16: relvia.v1.HashListRequest
-	(*HashListReply)(nil),       // 17: relvia.v1.HashListReply
-	(*ChunkRequest)(nil),        // 18: relvia.v1.ChunkRequest
-	(*ChunkReply)(nil),          // 19: relvia.v1.ChunkReply
-	(*HaveQuery)(nil),           // 20: relvia.v1.HaveQuery
-	(*HaveMap)(nil),             // 21: relvia.v1.HaveMap
-	(*HaveUpdate)(nil),          // 22: relvia.v1.HaveUpdate
-	(*HaveCancel)(nil),          // 23: relvia.v1.HaveCancel
-	(*Reachability)(nil),        // 24: relvia.v1.Reachability
-	(*DialBackRequest)(nil),     // 25: relvia.v1.DialBackRequest
-	(*DialBackResult)(nil),      // 26: relvia.v1.DialBackResult
-	(*DialBackProbe)(nil),       // 27: relvia.v1.DialBackProbe
-	(*IntroRequest)(nil),        // 28: relvia.v1.IntroRequest
-	(*IntroOffer)(nil),          // 29: relvia.v1.IntroOffer
-	(*IntroAnswer)(nil),         // 30: relvia.v1.IntroAnswer
-	(*IntroReply)(nil),          // 31: relvia.v1.IntroReply
-	(*RelayRequest)(nil),        // 32: relvia.v1.RelayRequest
-	(*RelayOffer)(nil),          // 33: relvia.v1.RelayOffer
-	(*RelayAnswer)(nil),         // 34: relvia.v1.RelayAnswer
-	(*SignedRequestBody)(nil),   // 35: relvia.v1.SignedRequestBody
-	(*SignedRequest)(nil),       // 36: relvia.v1.SignedRequest
-	(*RequestForward)(nil),      // 37: relvia.v1.RequestForward
-	(*ForwardedRequest)(nil),    // 38: relvia.v1.ForwardedRequest
-	(*RequestForwardReply)(nil), // 39: relvia.v1.RequestForwardReply
-	(*Address)(nil),             // 40: relvia.v1.Address
+	(ReachClass)(0),               // 0: relvia.v1.ReachClass
+	(PortStatus)(0),               // 1: relvia.v1.PortStatus
+	(TransferStatus)(0),           // 2: relvia.v1.TransferStatus
+	(*Envelope)(nil),              // 3: relvia.v1.Envelope
+	(*Hello)(nil),                 // 4: relvia.v1.Hello
+	(*Ping)(nil),                  // 5: relvia.v1.Ping
+	(*Pong)(nil),                  // 6: relvia.v1.Pong
+	(*ProfileUpdate)(nil),         // 7: relvia.v1.ProfileUpdate
+	(*FileListUpdate)(nil),        // 8: relvia.v1.FileListUpdate
+	(*FileListRequest)(nil),       // 9: relvia.v1.FileListRequest
+	(*FileListHeader)(nil),        // 10: relvia.v1.FileListHeader
+	(*SharedFolder)(nil),          // 11: relvia.v1.SharedFolder
+	(*FileListDir)(nil),           // 12: relvia.v1.FileListDir
+	(*FileEntry)(nil),             // 13: relvia.v1.FileEntry
+	(*FileListEnd)(nil),           // 14: relvia.v1.FileListEnd
+	(*FileListBusy)(nil),          // 15: relvia.v1.FileListBusy
+	(*HashListRequest)(nil),       // 16: relvia.v1.HashListRequest
+	(*HashListReply)(nil),         // 17: relvia.v1.HashListReply
+	(*ChunkRequest)(nil),          // 18: relvia.v1.ChunkRequest
+	(*ChunkReply)(nil),            // 19: relvia.v1.ChunkReply
+	(*HaveQuery)(nil),             // 20: relvia.v1.HaveQuery
+	(*HaveMap)(nil),               // 21: relvia.v1.HaveMap
+	(*HaveUpdate)(nil),            // 22: relvia.v1.HaveUpdate
+	(*HaveCancel)(nil),            // 23: relvia.v1.HaveCancel
+	(*Reachability)(nil),          // 24: relvia.v1.Reachability
+	(*DialBackRequest)(nil),       // 25: relvia.v1.DialBackRequest
+	(*DialBackResult)(nil),        // 26: relvia.v1.DialBackResult
+	(*DialBackProbe)(nil),         // 27: relvia.v1.DialBackProbe
+	(*IntroRequest)(nil),          // 28: relvia.v1.IntroRequest
+	(*IntroOffer)(nil),            // 29: relvia.v1.IntroOffer
+	(*IntroAnswer)(nil),           // 30: relvia.v1.IntroAnswer
+	(*IntroReply)(nil),            // 31: relvia.v1.IntroReply
+	(*RelayRequest)(nil),          // 32: relvia.v1.RelayRequest
+	(*RelayOffer)(nil),            // 33: relvia.v1.RelayOffer
+	(*RelayAnswer)(nil),           // 34: relvia.v1.RelayAnswer
+	(*SignedRequestBody)(nil),     // 35: relvia.v1.SignedRequestBody
+	(*SignedRequest)(nil),         // 36: relvia.v1.SignedRequest
+	(*RequestForward)(nil),        // 37: relvia.v1.RequestForward
+	(*ForwardedRequest)(nil),      // 38: relvia.v1.ForwardedRequest
+	(*RequestForwardReply)(nil),   // 39: relvia.v1.RequestForwardReply
+	(*FriendSuggestion)(nil),      // 40: relvia.v1.FriendSuggestion
+	(*SuggestedPeer)(nil),         // 41: relvia.v1.SuggestedPeer
+	(*FriendSuggestionReply)(nil), // 42: relvia.v1.FriendSuggestionReply
+	(*Address)(nil),               // 43: relvia.v1.Address
 }
 var file_peer_proto_depIdxs = []int32{
 	4,  // 0: relvia.v1.Envelope.hello:type_name -> relvia.v1.Hello
@@ -3158,33 +3407,36 @@ var file_peer_proto_depIdxs = []int32{
 	37, // 25: relvia.v1.Envelope.request_forward:type_name -> relvia.v1.RequestForward
 	38, // 26: relvia.v1.Envelope.forwarded_request:type_name -> relvia.v1.ForwardedRequest
 	39, // 27: relvia.v1.Envelope.request_forward_reply:type_name -> relvia.v1.RequestForwardReply
-	16, // 28: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
-	17, // 29: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
-	18, // 30: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
-	19, // 31: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
-	40, // 32: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
-	40, // 33: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
-	40, // 34: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
-	11, // 35: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
-	13, // 36: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
-	2,  // 37: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
-	2,  // 38: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
-	0,  // 39: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
-	1,  // 40: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
-	40, // 41: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
-	40, // 42: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
-	40, // 43: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
-	40, // 44: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
-	40, // 45: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
-	40, // 46: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
-	40, // 47: relvia.v1.SignedRequestBody.addresses:type_name -> relvia.v1.Address
-	36, // 48: relvia.v1.RequestForward.request:type_name -> relvia.v1.SignedRequest
-	36, // 49: relvia.v1.ForwardedRequest.request:type_name -> relvia.v1.SignedRequest
-	50, // [50:50] is the sub-list for method output_type
-	50, // [50:50] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	40, // 28: relvia.v1.Envelope.friend_suggestion:type_name -> relvia.v1.FriendSuggestion
+	42, // 29: relvia.v1.Envelope.friend_suggestion_reply:type_name -> relvia.v1.FriendSuggestionReply
+	16, // 30: relvia.v1.Envelope.hash_list_request:type_name -> relvia.v1.HashListRequest
+	17, // 31: relvia.v1.Envelope.hash_list_reply:type_name -> relvia.v1.HashListReply
+	18, // 32: relvia.v1.Envelope.chunk_request:type_name -> relvia.v1.ChunkRequest
+	19, // 33: relvia.v1.Envelope.chunk_reply:type_name -> relvia.v1.ChunkReply
+	43, // 34: relvia.v1.Hello.addresses:type_name -> relvia.v1.Address
+	43, // 35: relvia.v1.Hello.observed_address:type_name -> relvia.v1.Address
+	43, // 36: relvia.v1.ProfileUpdate.addresses:type_name -> relvia.v1.Address
+	11, // 37: relvia.v1.FileListHeader.shares:type_name -> relvia.v1.SharedFolder
+	13, // 38: relvia.v1.FileListDir.files:type_name -> relvia.v1.FileEntry
+	2,  // 39: relvia.v1.HashListReply.status:type_name -> relvia.v1.TransferStatus
+	2,  // 40: relvia.v1.ChunkReply.status:type_name -> relvia.v1.TransferStatus
+	0,  // 41: relvia.v1.Reachability.class:type_name -> relvia.v1.ReachClass
+	1,  // 42: relvia.v1.Reachability.port:type_name -> relvia.v1.PortStatus
+	43, // 43: relvia.v1.DialBackRequest.addresses:type_name -> relvia.v1.Address
+	43, // 44: relvia.v1.DialBackResult.address:type_name -> relvia.v1.Address
+	43, // 45: relvia.v1.IntroRequest.addresses:type_name -> relvia.v1.Address
+	43, // 46: relvia.v1.IntroOffer.addresses:type_name -> relvia.v1.Address
+	43, // 47: relvia.v1.IntroAnswer.addresses:type_name -> relvia.v1.Address
+	43, // 48: relvia.v1.IntroReply.addresses:type_name -> relvia.v1.Address
+	43, // 49: relvia.v1.SignedRequestBody.addresses:type_name -> relvia.v1.Address
+	36, // 50: relvia.v1.RequestForward.request:type_name -> relvia.v1.SignedRequest
+	36, // 51: relvia.v1.ForwardedRequest.request:type_name -> relvia.v1.SignedRequest
+	41, // 52: relvia.v1.FriendSuggestion.people:type_name -> relvia.v1.SuggestedPeer
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_peer_proto_init() }
@@ -3222,6 +3474,8 @@ func file_peer_proto_init() {
 		(*Envelope_RequestForward)(nil),
 		(*Envelope_ForwardedRequest)(nil),
 		(*Envelope_RequestForwardReply)(nil),
+		(*Envelope_FriendSuggestion)(nil),
+		(*Envelope_FriendSuggestionReply)(nil),
 		(*Envelope_HashListRequest)(nil),
 		(*Envelope_HashListReply)(nil),
 		(*Envelope_ChunkRequest)(nil),
@@ -3233,7 +3487,7 @@ func file_peer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_peer_proto_rawDesc), len(file_peer_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   37,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -18,7 +18,7 @@ func TestSignedRequestRoundTrip(t *testing.T) {
 	c, _ := Generate()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	addrs := []string{"192.0.2.1:47530", "host.example:5"}
-	sr, err := a.SignRequest("  Alice\n", addrs, c.ID, now)
+	sr, err := a.SignRequest("  Alice\n", addrs, c.ID, " Hi,\n it's\u202e Alice ", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestSignedRequestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.ID != a.ID || !got.PublicKey.Equal(a.Public) || got.Target != c.ID || !got.SignedAt.Equal(now) ||
-		got.DisplayName != "Alice" || !slices.Equal(got.Addresses, addrs) {
+		got.DisplayName != "Alice" || got.Message != "Hi, it's Alice" || !slices.Equal(got.Addresses, addrs) {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -36,7 +36,7 @@ func TestSignedRequestRejected(t *testing.T) {
 	a, _ := Generate()
 	m, _ := Generate()
 	c, _ := Generate()
-	sr, err := a.SignRequest("Alice", nil, c.ID, time.Now())
+	sr, err := a.SignRequest("Alice", nil, c.ID, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func mustMarshal(t *testing.T, m proto.Message) []byte {
 
 func FuzzParseSignedRequest(f *testing.F) {
 	a, _ := Generate()
-	sr, _ := a.SignRequest("Fuzz", []string{"192.0.2.1:47530", "h.example:1"}, a.ID, time.Now())
+	sr, _ := a.SignRequest("Fuzz", []string{"192.0.2.1:47530", "h.example:1"}, a.ID, "Hello", time.Now())
 	f.Add(sr.Body, sr.Signature)
 	f.Add([]byte{}, []byte{})
 	f.Fuzz(func(t *testing.T, body, sig []byte) {
@@ -101,6 +101,9 @@ func FuzzParseSignedRequest(f *testing.F) {
 			if _, err := ParseAddress(addr); err != nil {
 				t.Fatalf("accepted address %q that doesn't parse: %v", addr, err)
 			}
+		}
+		if CleanText(r.Message) != r.Message {
+			t.Fatalf("message not clean: %q", r.Message)
 		}
 		if CleanName(r.DisplayName) != r.DisplayName {
 			t.Fatalf("name not clean: %q", r.DisplayName)

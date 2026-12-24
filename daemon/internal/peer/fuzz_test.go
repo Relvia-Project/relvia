@@ -11,6 +11,7 @@ import (
 	"github.com/quic-go/quic-go"
 	"google.golang.org/protobuf/proto"
 
+	"git.drakia.xyz/Relvia/relvia/daemon/internal/identity"
 	pb "git.drakia.xyz/Relvia/relvia/daemon/proto"
 )
 
@@ -47,6 +48,33 @@ func FuzzReadFrame(f *testing.F) {
 			if err != nil || !proto.Equal(env, again) {
 				t.Fatalf("round trip changed the message: %v", err)
 			}
+		}
+	})
+}
+
+// FuzzParseSuggestion feeds a friend's suggestions to parseSuggestion.
+func FuzzParseSuggestion(f *testing.F) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	seed, _ := proto.Marshal(&pb.FriendSuggestion{Nonce: 1, Note: "Hi\n", People: []*pb.SuggestedPeer{
+		{PublicKey: pub, DisplayName: "Carol"}, {PublicKey: pub}, {PublicKey: []byte{1}}, {},
+	}})
+	f.Add(seed)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var msg pb.FriendSuggestion
+		if proto.Unmarshal(data, &msg) != nil {
+			return
+		}
+		list := parseSuggestion(&msg, identity.PeerID{}, time.Now())
+		if len(list) > maxSuggested {
+			t.Fatalf("%d people", len(list))
+		}
+		seen := map[identity.PeerID]bool{}
+		for _, g := range list {
+			if len(g.PublicKey) != ed25519.PublicKeySize || g.ID != identity.IDFromKey(g.PublicKey) || seen[g.ID] ||
+				identity.CleanName(g.Name) != g.Name || identity.CleanText(g.Note) != g.Note {
+				t.Fatalf("accepted %+v", g)
+			}
+			seen[g.ID] = true
 		}
 	})
 }

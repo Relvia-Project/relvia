@@ -5,6 +5,7 @@ package peer
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -132,7 +133,7 @@ func (m *Manager) expireRequests(ctx context.Context, now time.Time) (int, error
 	return n, err
 }
 
-// sweepRequests expires requests now and then, so they leave the list
+// sweepRequests expires requests and suggestions now and then, so they leave the list
 // even when no new ones arrive.
 func (m *Manager) sweepRequests() {
 	defer m.wg.Done()
@@ -142,6 +143,7 @@ func (m *Manager) sweepRequests() {
 		m.reqMu.Lock()
 		_, err := m.expireRequests(m.ctx, time.Now())
 		m.reqMu.Unlock()
+		err = errors.Join(err, m.expireSuggestions(time.Now()))
 		if err != nil && m.ctx.Err() == nil {
 			m.log.Warn("expire friend requests", "err", err)
 		}

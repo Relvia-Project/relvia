@@ -16,7 +16,8 @@ const (
 	requestVersion  = 1
 	requestSigLabel = "relvia-request-v1\x00"
 	// maxRequestLen bounds a serialized SignedRequest: a key, a name, up to
-	// MaxAddresses addresses (a DNS name each, at worst) and a signature.
+	// MaxAddresses addresses (a DNS name each, at worst), a message and a
+	// signature.
 	maxRequestLen = 8192
 )
 
@@ -31,10 +32,12 @@ type SignedRequest struct {
 	Addresses   []string // host:port
 	Target      PeerID
 	SignedAt    time.Time
+	Message     string // from the requester, "" if none
 }
 
-// SignRequest builds our signed request to befriend target.
-func (id *Identity) SignRequest(name string, addrs []string, target PeerID, now time.Time) (*pb.SignedRequest, error) {
+// SignRequest builds our signed request to befriend target, with an
+// optional message to them.
+func (id *Identity) SignRequest(name string, addrs []string, target PeerID, message string, now time.Time) (*pb.SignedRequest, error) {
 	body := &pb.SignedRequestBody{
 		Version:     requestVersion,
 		PublicKey:   id.Public,
@@ -42,6 +45,7 @@ func (id *Identity) SignRequest(name string, addrs []string, target PeerID, now 
 		Addresses:   AddressesToProto(addrs),
 		Target:      target[:],
 		SignedAt:    now.Unix(),
+		Message:     CleanText(message),
 	}
 	raw, err := proto.Marshal(body)
 	if err != nil {
@@ -86,5 +90,6 @@ func ParseSignedRequest(r *pb.SignedRequest) (*SignedRequest, error) {
 		Addresses:   AddressesFromProto(body.Addresses),
 		Target:      target,
 		SignedAt:    time.Unix(body.SignedAt, 0).UTC(),
+		Message:     CleanText(body.Message),
 	}, nil
 }

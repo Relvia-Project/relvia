@@ -53,6 +53,8 @@ type session struct {
 	relays atomic.Bool
 	// lastDialBack rate-limits their dial-back requests (reader only).
 	lastDialBack time.Time
+	// suggestLimit limits their friend suggestions.
+	suggestLimit *bucket
 	// askedDialBack is when we last asked them for one (guarded by m.mu).
 	askedDialBack time.Time
 
@@ -83,6 +85,8 @@ func newSession(m *Manager, peer identity.PeerID, conn *quic.Conn, ctrl *quic.St
 		remoteAddr:  addrString(conn.RemoteAddr()),
 		done:        make(chan struct{}),
 		ready:       make(chan struct{}),
+
+		suggestLimit: newBucket(suggestBurst, suggestInterval),
 	}
 	if outgoing {
 		close(s.ready) // they've sent their Hello, and wait for nothing more
@@ -198,6 +202,10 @@ func (s *session) run() {
 			s.m.forwardedRequestReceived(s, msg.ForwardedRequest)
 		case *pb.Envelope_RequestForwardReply:
 			s.m.forwardReplied(s, msg.RequestForwardReply)
+		case *pb.Envelope_FriendSuggestion:
+			s.m.suggestionReceived(s, msg.FriendSuggestion)
+		case *pb.Envelope_FriendSuggestionReply:
+			s.m.suggestionReplied(s, msg.FriendSuggestionReply)
 		default:
 			// Messages for other components (file lists, ...); unknown
 			// ones from a newer version are ignored there.

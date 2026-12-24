@@ -105,7 +105,7 @@ func TestForwardable(t *testing.T) {
 	c, _ := identity.Generate()
 	m, _ := identity.Generate()
 	sign := func(by *identity.Identity, target identity.PeerID) *pb.SignedRequest {
-		sr, err := by.SignRequest("x", nil, target, time.Now())
+		sr, err := by.SignRequest("x", nil, target, "", time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +133,7 @@ func TestForwardedRefusal(t *testing.T) {
 	b, _ := identity.Generate()
 	now := time.Now()
 	req := func(by *identity.Identity, target identity.PeerID, at time.Time) *identity.SignedRequest {
-		raw, err := by.SignRequest("Alice", nil, target, at)
+		raw, err := by.SignRequest("Alice", nil, target, "", at)
 		if err != nil {
 			t.Fatal(err)
 		}

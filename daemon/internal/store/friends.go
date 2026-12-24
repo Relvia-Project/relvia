@@ -35,6 +35,10 @@ type Friend struct {
 	// ReachFails counts connection attempts in a row that failed every
 	// method (direct, LAN, introductions).
 	ReachFails int
+	// SuggestedBy is the friend who introduced them to us (zero if none),
+	// and RequestMessage what we say to them in our friend request.
+	SuggestedBy    identity.PeerID
+	RequestMessage string
 }
 
 // FriendRequest is an unknown peer that connected and asked to be added.
@@ -49,6 +53,12 @@ type FriendRequest struct {
 	// Via is the friend who passed the request on, when it came through
 	// one rather than directly (zero for a direct request).
 	Via identity.PeerID
+	// Introduced: Via suggested us to them, rather than just passing on
+	// the request. Note is what Via wrote about it.
+	Introduced bool
+	Note       string
+	// Message is what the requester wrote.
+	Message string
 }
 
 // BlockedPeer is a key whose friend requests are silently dropped.
@@ -81,8 +91,8 @@ func peerID(b []byte) identity.PeerID {
 	return id
 }
 
-// AddFriend stores a new friend, removing any pending request or block for
-// the same key. It returns ErrExists if they're already a friend.
+// AddFriend stores a new friend, removing any pending request, suggestion
+// or block for the same key. It returns ErrExists if they're already a friend.
 func (s *Store) AddFriend(ctx context.Context, f Friend) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var one int
@@ -94,13 +104,18 @@ func (s *Store) AddFriend(ctx context.Context, f Friend) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO friends (peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO friends (peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr,
+			   suggested_by, request_message)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			f.ID[:], f.PublicKey, f.Name, f.Nickname, encodeAddrs(f.Addresses),
-			unix(f.AddedAt), unix(f.LastSeenAt), f.LastAddr); err != nil {
+			unix(f.AddedAt), unix(f.LastSeenAt), f.LastAddr,
+			idBytes(f.SuggestedBy), f.RequestMessage); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, f.ID[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM suggestions WHERE peer_id = ?`, f.ID[:]); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM blocked WHERE peer_id = ?`, f.ID[:])
@@ -109,18 +124,22 @@ func (s *Store) AddFriend(ctx context.Context, f Friend) error {
 }
 
 const friendCols = `peer_id, public_key, name, nickname, addresses, added_at, last_seen_at, last_addr,
-	upload_limit, download_limit, reach_class, reach_port, reach_fails`
+	upload_limit, download_limit, reach_class, reach_port, reach_fails, suggested_by, request_message`
 
 func scanFriend(sc interface{ Scan(...any) error }) (Friend, error) {
 	var f Friend
-	var id []byte
+	var id, by []byte
 	var addrs string
 	var added, seen int64
 	if err := sc.Scan(&id, &f.PublicKey, &f.Name, &f.Nickname, &addrs, &added, &seen, &f.LastAddr,
-		&f.UploadLimit, &f.DownloadLimit, &f.ReachClass, &f.ReachPort, &f.ReachFails); err != nil {
+		&f.UploadLimit, &f.DownloadLimit, &f.ReachClass, &f.ReachPort, &f.ReachFails,
+		&by, &f.RequestMessage); err != nil {
 		return f, err
 	}
 	f.ID = peerID(id)
+	if len(by) > 0 {
+		f.SuggestedBy = peerID(by)
+	}
 	f.Addresses = decodeAddrs(addrs)
 	f.AddedAt, f.LastSeenAt = fromUnix(added), fromUnix(seen)
 	return f, nil
@@ -153,9 +172,24 @@ func (s *Store) Friends(ctx context.Context) ([]Friend, error) {
 	return out, rows.Err()
 }
 
-// DeleteFriend removes a friend.
+// DeleteFriend removes a friend, the people they suggested to us and our
+// introductions of them or to them.
 func (s *Store) DeleteFriend(ctx context.Context, id identity.PeerID) error {
-	return s.expectOne(s.db.ExecContext(ctx, `DELETE FROM friends WHERE peer_id = ?`, id[:]))
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.expectOne(tx.ExecContext(ctx, `DELETE FROM friends WHERE peer_id = ?`, id[:])); err != nil {
+			return err
+		}
+		return forgetIntroducer(ctx, tx, id)
+	})
+}
+
+// forgetIntroducer drops what only makes sense while id is a friend.
+func forgetIntroducer(ctx context.Context, tx *sql.Tx, id identity.PeerID) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM suggestions WHERE by_friend = ?`, id[:]); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM introductions WHERE friend = ? OR target = ?`, id[:], id[:])
+	return err
 }
 
 // SetFriendNickname sets our local name for a friend ("" clears it).
@@ -193,28 +227,34 @@ func (s *Store) TouchFriend(ctx context.Context, id identity.PeerID, addr string
 		`UPDATE friends SET last_seen_at = ?, last_addr = ? WHERE peer_id = ?`, unix(at), addr, id[:]))
 }
 
-// PutFriendRequest records (or refreshes) a pending request.
+// PutFriendRequest records (or refreshes) a pending request. An introduced
+// request stays one, with its texts, when it's refreshed another way.
 func (s *Store) PutFriendRequest(ctx context.Context, r FriendRequest) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO friend_requests (peer_id, public_key, name, addresses, received_at, last_addr, via_friend)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO friend_requests (peer_id, public_key, name, addresses, received_at, last_addr, via_friend,
+		   introduced, note, message)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(peer_id) DO UPDATE SET name = excluded.name, addresses = excluded.addresses,
 		   received_at = excluded.received_at,
 		   last_addr = CASE WHEN excluded.last_addr = '' THEN last_addr ELSE excluded.last_addr END,
-		   via_friend = excluded.via_friend`,
-		r.ID[:], r.PublicKey, r.Name, encodeAddrs(r.Addresses), unix(r.ReceivedAt), r.LastAddr, viaBytes(r.Via))
+		   via_friend = CASE WHEN introduced AND NOT excluded.introduced THEN via_friend ELSE excluded.via_friend END,
+		   note = CASE WHEN introduced AND NOT excluded.introduced THEN note ELSE excluded.note END,
+		   introduced = introduced OR excluded.introduced,
+		   message = CASE WHEN excluded.message = '' THEN message ELSE excluded.message END`,
+		r.ID[:], r.PublicKey, r.Name, encodeAddrs(r.Addresses), unix(r.ReceivedAt), r.LastAddr, idBytes(r.Via),
+		r.Introduced, r.Note, r.Message)
 	return err
 }
 
-// viaBytes stores a zero Via as an empty blob.
-func viaBytes(id identity.PeerID) []byte {
+// idBytes stores a zero ID (nobody) as an empty blob.
+func idBytes(id identity.PeerID) []byte {
 	if id == (identity.PeerID{}) {
 		return []byte{}
 	}
 	return id[:]
 }
 
-const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr, via_friend`
+const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr, via_friend, introduced, note, message`
 
 func scanRequest(sc interface{ Scan(...any) error }) (FriendRequest, error) {
 	var r FriendRequest
@@ -222,7 +262,8 @@ func scanRequest(sc interface{ Scan(...any) error }) (FriendRequest, error) {
 	var addrs string
 	var at int64
 	var via []byte
-	if err := sc.Scan(&id, &r.PublicKey, &r.Name, &addrs, &at, &r.LastAddr, &via); err != nil {
+	if err := sc.Scan(&id, &r.PublicKey, &r.Name, &addrs, &at, &r.LastAddr, &via,
+		&r.Introduced, &r.Note, &r.Message); err != nil {
 		return r, err
 	}
 	r.ID, r.Addresses, r.ReceivedAt = peerID(id), decodeAddrs(addrs), fromUnix(at)
@@ -291,8 +332,8 @@ func (s *Store) deleted(res sql.Result, err error) (int, error) {
 	return int(n), err
 }
 
-// Block adds a key to the deny list and removes it as a friend and as a
-// pending request.
+// Block adds a key to the deny list and removes it as a friend, as a
+// pending request and as a suggestion.
 func (s *Store) Block(ctx context.Context, b BlockedPeer) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
@@ -304,8 +345,13 @@ func (s *Store) Block(ctx context.Context, b BlockedPeer) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM friends WHERE peer_id = ?`, b.ID[:]); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, b.ID[:])
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, b.ID[:]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM suggestions WHERE peer_id = ?`, b.ID[:]); err != nil {
+			return err
+		}
+		return forgetIntroducer(ctx, tx, b.ID)
 	})
 }
 

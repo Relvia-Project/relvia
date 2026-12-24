@@ -113,6 +113,7 @@ const (
 	SessionStarted                       // a friend connected (sent after FriendChanged)
 	SessionEnded                         // a friend's connection ended
 	ReachabilityChanged                  // our reachability, addresses or network settings
+	SuggestionsChanged                   // friends suggested people, or that was handled
 )
 
 // Event reports a change to the daemon (which forwards it to the GUI).
@@ -341,6 +342,8 @@ type Manager struct {
 	forwardWaits map[uint64]forwardWaiter
 	forwardPairs map[[2]identity.PeerID]time.Time
 	forwardLimit *bucket
+	// Friend suggestions waiting for an answer (see suggest.go), under mu.
+	suggestWaits map[uint64]forwardWaiter
 	requestFloor map[identity.PeerID]time.Time
 }
 
@@ -356,7 +359,7 @@ func New(opts Options) *Manager {
 		opts.localAddrs = interfaceAddrs
 	}
 	features := slices.Clone(opts.Features)
-	features = append(features, FeatureReach, FeatureIntro, FeatureRelay, FeatureRequest)
+	features = append(features, FeatureReach, FeatureIntro, FeatureRelay, FeatureRequest, FeatureSuggest)
 	features = slices.DeleteFunc(features, func(f string) bool { return slices.Contains(opts.withoutFeatures, f) })
 	return &Manager{
 		opts:       opts,
@@ -397,6 +400,7 @@ func New(opts Options) *Manager {
 		circuits:        make(map[*circuit]struct{}),
 		forwards:        make(map[uint64]*pendingForward),
 		forwardWaits:    make(map[uint64]forwardWaiter),
+		suggestWaits:    make(map[uint64]forwardWaiter),
 		forwardPairs:    make(map[[2]identity.PeerID]time.Time),
 		forwardLimit:    newBucket(introBurst, introInterval),
 		requestFloor:    make(map[identity.PeerID]time.Time),
@@ -917,6 +921,10 @@ func (m *Manager) AcceptRequest(ctx context.Context, id identity.PeerID) (Friend
 	if err != nil {
 		return FriendStatus{}, err
 	}
+	var suggestedBy identity.PeerID
+	if r.Introduced {
+		suggestedBy = r.Via
+	}
 	return m.add(ctx, store.Friend{
 		ID:        r.ID,
 		PublicKey: r.PublicKey,
@@ -924,6 +932,8 @@ func (m *Manager) AcceptRequest(ctx context.Context, id identity.PeerID) (Friend
 		Addresses: r.Addresses,
 		AddedAt:   time.Now().UTC(),
 		LastAddr:  r.LastAddr,
+		// Only an introduction is a friend's doing.
+		SuggestedBy: suggestedBy,
 	})
 }
 
@@ -963,6 +973,7 @@ func (m *Manager) add(ctx context.Context, rec store.Friend) (FriendStatus, erro
 	m.log.Info("friend added", "peer", rec.ID.Fingerprint(), "name", rec.Name)
 	m.emit(Event{Kind: FriendsChanged, ID: rec.ID})
 	m.emit(Event{Kind: RequestsChanged, ID: rec.ID}) // a request for this key is gone
+	m.emit(Event{Kind: SuggestionsChanged, ID: rec.ID})
 	if wasBlocked {
 		m.emit(Event{Kind: BlockedChanged, ID: rec.ID})
 	}
@@ -978,6 +989,10 @@ func (m *Manager) RemoveFriend(ctx context.Context, id identity.PeerID) error {
 		if !m.IsFriend(id) {
 			return ErrNotFound
 		}
+		// Under reqMu, so nothing they suggest in between is saved after
+		// DeleteFriend dropped their suggestions.
+		m.reqMu.Lock()
+		defer m.reqMu.Unlock()
 		if err := m.opts.Store.DeleteFriend(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
@@ -993,6 +1008,7 @@ func (m *Manager) RemoveFriend(ctx context.Context, id identity.PeerID) error {
 	closeSession(s, codeNotFriends)
 	m.log.Info("friend removed", "peer", id.Fingerprint())
 	m.emit(Event{Kind: FriendsChanged, ID: id})
+	m.emit(Event{Kind: SuggestionsChanged, ID: id})
 	return nil
 }
 
@@ -1106,6 +1122,7 @@ func (m *Manager) Block(ctx context.Context, id identity.PeerID) error {
 		m.emit(Event{Kind: RequestsChanged, ID: id})
 	}
 	m.emit(Event{Kind: BlockedChanged, ID: id})
+	m.emit(Event{Kind: SuggestionsChanged, ID: id})
 	return nil
 }
 
@@ -1487,6 +1504,7 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	}
 	f.rec.LastSeenAt = s.connectedAt.UTC()
 	rec := f.rec
+	m.wakeSuggestedLocked(id)
 	if link == nil {
 		// Their loop may be sleeping between attempts. A relayed session
 		// doesn't wake it: it would only try a direct connection at once.
@@ -1525,11 +1543,15 @@ func (m *Manager) register(id identity.PeerID, conn *quic.Conn, st *quic.Stream,
 	if fails != 0 {
 		_ = m.opts.Store.SetFriendFails(m.ctx, id, 0)
 	}
-	m.wg.Add(1)
+	m.wg.Add(2)
 	go func() {
 		defer m.wg.Done()
 		s.run()
 		m.sessionEnded(s)
+	}()
+	go func() {
+		defer m.wg.Done()
+		m.sendIntroductions(s)
 	}()
 	m.emit(Event{Kind: FriendChanged, ID: id})
 	m.emit(Event{Kind: SessionStarted, ID: id})
@@ -1665,6 +1687,14 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 
 		m.setDialing(f, true, nil)
 		err := m.dialFriend(ctx, f)
+		if err != nil && introducible(err) && f.rec.SuggestedBy != (identity.PeerID{}) {
+			// They probably haven't added us yet: rather than ask all our
+			// friends about them, have whoever suggested them pass on our
+			// request. (SuggestedBy never changes.)
+			if ferr := m.tryForwardRequest(ctx, f); ferr != nil {
+				err = ferr
+			}
+		}
 		if err != nil && introducible(err) {
 			failed := false
 			if ierr, tried := m.tryIntroduction(ctx, f); tried {

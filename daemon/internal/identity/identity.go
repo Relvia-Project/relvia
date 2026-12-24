@@ -230,7 +230,16 @@ const MaxNameLen = 64
 
 // CleanName trims a display name, drops control and formatting characters
 // (which could disguise one name as another) and limits its length.
-func CleanName(s string) string {
+func CleanName(s string) string { return cleanText(s, MaxNameLen) }
+
+// MaxTextLen is the longest note or message sent along with a friend
+// request or suggestion, in characters.
+const MaxTextLen = 300
+
+// CleanText is CleanName for such a text. It becomes a single line.
+func CleanText(s string) string { return cleanText(s, MaxTextLen) }
+
+func cleanText(s string, maxLen int) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")
 	}
@@ -250,7 +259,7 @@ func CleanName(s string) string {
 		} else {
 			space = false
 		}
-		if n == MaxNameLen {
+		if n == maxLen {
 			break
 		}
 		b.WriteRune(r)

@@ -46,6 +46,8 @@ message Envelope {
     RequestForward request_forward = 59;
     ForwardedRequest forwarded_request = 60;
     RequestForwardReply request_forward_reply = 61;
+    FriendSuggestion friend_suggestion = 62;
+    FriendSuggestionReply friend_suggestion_reply = 63;
 
     // 64-79: transfers.
     HashListRequest hash_list_request = 64;
@@ -54,8 +56,8 @@ message Envelope {
     ChunkReply chunk_reply = 67;
   }
   // 22-31: more file-list messages. 36-47: more availability messages.
-  // 62-63: more reachability and relay messages.
-  reserved 22 to 31, 36 to 47, 62 to 63;
+  // 80-95: more reachability, relay and friend messages.
+  reserved 22 to 31, 36 to 47, 80 to 95;
 }
 
 // Hello is the first message each side sends on the control stream.
@@ -384,6 +386,9 @@ message SignedRequestBody {
   repeated Address addresses = 4;
   bytes target = 5;      // the peer ID the request is for
   int64 signed_at = 6;   // Unix seconds
+  // What the requester wants to say to the target (optional). Whoever
+  // passes the request on can read it.
+  string message = 7;
 }
 
 // SignedRequest is a friend request that can travel through someone else:
@@ -406,6 +411,10 @@ message RequestForward {
 message ForwardedRequest {
   uint64 nonce = 1; // chosen by B
   SignedRequest request = 2;
+  // B suggested C to A (see FriendSuggestion), rather than just passing on
+  // a request A made by itself. note is what B wrote about it.
+  bool introduced = 3;
+  string note = 4;
 }
 
 // RequestForwardReply, from C to B and from B to A: whether C saved the
@@ -413,6 +422,36 @@ message ForwardedRequest {
 message RequestForwardReply {
   uint64 nonce = 1;
   bool delivered = 2;
+}
+
+// --- Friend suggestions ------------------------------------------------------
+//
+// B can introduce its friend A to other friends of its own (C, D, ...).
+// (Not to be confused with IntroRequest and so on, which connect people who
+// are friends already.) B sends A a FriendSuggestion naming them. If A's
+// user agrees to someone, A adds them and asks B to pass its request on,
+// with RequestForward as above, and they accept it or not. The people
+// suggested don't hear of A before that, and their addresses are never
+// sent. The feature "suggest/1" says the sender takes suggestions.
+
+// FriendSuggestion, from B to A: you may want to add these friends of mine.
+message FriendSuggestion {
+  uint64 nonce = 1;
+  repeated SuggestedPeer people = 2; // at most 200
+  string note = 3;                   // from B's user, optional
+}
+
+message SuggestedPeer {
+  bytes public_key = 1; // Ed25519, 32 bytes
+  string display_name = 2; // the name they chose
+}
+
+// FriendSuggestionReply, from A to B. saved is false when A takes no friend
+// requests. It's true even if A left some people out (friends already, or
+// blocked), and doesn't say so: that isn't B's to know.
+message FriendSuggestionReply {
+  uint64 nonce = 1;
+  bool saved = 2;
 }
 
 enum TransferStatus {
