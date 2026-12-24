@@ -29,11 +29,16 @@ class FakeService : public QDBusVirtualObject
 {
 public:
     QList<QVariantList> shown; // the arguments of each Notify; its id is the count
+    QStringList capabilities;
 
     QString introspect(const QString &) const override { return {}; }
 
     bool handleMessage(const QDBusMessage &m, const QDBusConnection &bus) override
     {
+        if (m.member() == u"GetCapabilities") {
+            bus.send(m.createReply(capabilities));
+            return true;
+        }
         if (m.member() != u"Notify")
             return false;
         shown.append(m.arguments());
@@ -99,6 +104,7 @@ private Q_SLOTS:
     {
 #ifdef RELVIA_HAVE_DBUS
         m_fake.shown.clear();
+        m_fake.capabilities = {u"actions"_s, u"body"_s};
         QVERIFY(QDBusConnection(u"fake"_s).registerService(Service));
 #endif
     }
@@ -152,6 +158,23 @@ private Q_SLOTS:
         m_fake.click(1, u"token-1"_s);
         QTRY_COMPARE(token, u"token-1"_s);
         QVERIFY(!qEnvironmentVariableIsSet("XDG_ACTIVATION_TOKEN"));
+#endif
+    }
+
+    // A name can't add formatting or links, and shows as it is.
+    void markup()
+    {
+#ifdef RELVIA_HAVE_DBUS
+        DesktopNotifications n;
+        const QString name = u"<b>Tom</b> & Jerry"_s;
+        n.show(name, name, {}, [] {}, [] {});
+        QTRY_COMPARE(m_fake.shown.size(), 1);
+        QCOMPARE(m_fake.shown.at(0).at(4).toString(), name); // no markup here
+        m_fake.capabilities.append(u"body-markup"_s);
+        n.show(name, name, {}, [] {}, [] {});
+        QTRY_COMPARE(m_fake.shown.size(), 2);
+        QCOMPARE(m_fake.shown.at(1).at(3).toString(), name); // titles never have any
+        QCOMPARE(m_fake.shown.at(1).at(4).toString(), u"&lt;b&gt;Tom&lt;/b&gt; &amp; Jerry"_s);
 #endif
     }
 

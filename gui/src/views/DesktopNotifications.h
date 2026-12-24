@@ -22,9 +22,10 @@ public:
 
     explicit DesktopNotifications(QObject *parent = nullptr);
 
-    // Calls failed if the notification can't be shown this way (no D-Bus, no
-    // notification service), possibly before returning. While clicked runs,
-    // a window it shows or activates may take the focus on Wayland.
+    // Both texts are plain, not markup. Calls failed if the notification
+    // can't be shown this way (no D-Bus, no notification service), possibly
+    // before returning. While clicked runs, a window it shows or activates
+    // may take the focus on Wayland.
     void show(const QString &title, const QString &text, const QIcon &icon, Handler clicked,
               Handler failed);
 
@@ -34,6 +35,9 @@ private Q_SLOTS:
     void onClosed(uint id, uint reason);
 
 private:
+    void send(const QString &title, const QString &body, const QIcon &icon, Handler clicked,
+              Handler failed);
+
     struct Shown
     {
         Handler clicked;

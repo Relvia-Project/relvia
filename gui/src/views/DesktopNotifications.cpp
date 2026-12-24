@@ -77,6 +77,34 @@ void DesktopNotifications::show(const QString &title, const QString &text, const
         failed();
         return;
     }
+    // Some services read the body as markup, and it has names friends chose.
+    // The others would show the escapes. Asked each time, as the service can
+    // be replaced while we run.
+    const QDBusMessage call = QDBusMessage::createMethodCall(Service, Path, Service, u"GetCapabilities"_s);
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, watcher, title, text, icon, clicked = std::move(clicked), failed = std::move(failed)] {
+                watcher->deleteLater();
+                const QDBusPendingReply<QStringList> reply = *watcher;
+                if (reply.isError())
+                    failed();
+                else
+                    send(title, reply.value().contains(u"body-markup"_s) ? text.toHtmlEscaped() : text,
+                         icon, clicked, failed);
+            });
+#else
+    Q_UNUSED(title);
+    Q_UNUSED(text);
+    Q_UNUSED(icon);
+    Q_UNUSED(clicked);
+    failed();
+#endif
+}
+
+void DesktopNotifications::send(const QString &title, const QString &body, const QIcon &icon,
+                                Handler clicked, Handler failed)
+{
+#ifdef RELVIA_HAVE_DBUS
     const QString app = QGuiApplication::desktopFileName();
     QVariantMap hints{{u"desktop-entry"_s, app}, {u"urgency"_s, QVariant::fromValue(uchar(1))}};
     // The AppImage's icon isn't in the desktop's icon theme: send the picture.
@@ -88,9 +116,9 @@ void DesktopNotifications::show(const QString &title, const QString &text, const
                                           image.convertToFormat(QImage::Format_RGBA8888)}));
     }
     QDBusMessage call = QDBusMessage::createMethodCall(Service, Path, Service, u"Notify"_s);
-    call << QGuiApplication::applicationName() << uint(0) << iconName << title << text
+    call << QGuiApplication::applicationName() << uint(0) << iconName << title << body
          << QStringList{DefaultAction, tr("Open")} << hints << TimeoutMs;
-    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
             [this, watcher, clicked = std::move(clicked), failed = std::move(failed)] {
                 watcher->deleteLater();
@@ -102,10 +130,10 @@ void DesktopNotifications::show(const QString &title, const QString &text, const
             });
 #else
     Q_UNUSED(title);
-    Q_UNUSED(text);
+    Q_UNUSED(body);
     Q_UNUSED(icon);
     Q_UNUSED(clicked);
-    failed();
+    Q_UNUSED(failed);
 #endif
 }
 
