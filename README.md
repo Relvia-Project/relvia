@@ -238,6 +238,10 @@ On a server without a window, use `relvia friends introduce` and `relvia friends
   Ctrl+click to pick several first. To narrow a long folder down, click the funnel in the
   **Name** column's header (or press Ctrl+Shift+F) and type part of a name; right-click the
   funnel to clear it. The filter clears when you open another folder.
+  Tick **Only copies** to see just the files that exist once, as far as Relvia can see: in **My
+  Shares** the ones no friend shares a copy of with you, and for a friend the ones neither you nor
+  another friend has. **Help ▸ Statistics** shows how much of yours that is. It isn't a backup
+  check: friends may have copies they don't share, and a changed file counts as a different one.
 - **Transfers** lists your downloads and what friends are downloading from you, with speed,
   time left and how many friends a file is coming from. Double-click a finished download to open
   it.

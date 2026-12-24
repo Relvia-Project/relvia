@@ -19,3 +19,8 @@ NetworkSize NetworkSize::fromJson(const QJsonObject &o)
 {
     return {o.value("files"_L1).toInteger(), o.value("bytes"_L1).toInteger()};
 }
+
+OnlyCopies OnlyCopies::fromJson(const QJsonObject &o)
+{
+    return {o.value("files"_L1).toInteger(), o.value("bytes"_L1).toInteger()};
+}

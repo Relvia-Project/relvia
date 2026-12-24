@@ -718,6 +718,11 @@ void MainWindow::showStatistics()
     if (!m_statistics) {
         m_statistics = new StatisticsDialog(m_client, this);
         m_statistics->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_statistics, &StatisticsDialog::showOnlyCopies, this, [this] {
+            showPage(m_browsePage);
+            m_browsePage->showOnlyCopies();
+            activateWindow();
+        });
     }
     m_statistics->show();
     m_statistics->raise();

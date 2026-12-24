@@ -48,9 +48,10 @@ public:
     QString chooseFolder(QWidget *parent, QWidget *anchor = nullptr) const;
     // dir: daemon-side folder to save in; empty for the download folder.
     void downloadFiles(const QList<File> &files, QWidget *parent, const QString &dir = {});
-    // path: folder within the share; empty for the whole share.
+    // path: folder within the share; empty for the whole share. onlyCopies:
+    // just the files nobody else has, as Browse shows them.
     void downloadFolder(const QString &friendId, qint64 shareId, const QString &path,
-                        QWidget *parent, const QString &dir = {});
+                        QWidget *parent, const QString &dir = {}, bool onlyCopies = false);
     // Double-click on a file: show its download, offer our copy, or
     // download it.
     void activateFile(const File &file, QWidget *parent);

@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QTimer>
 
 using namespace Qt::StringLiterals;
 
@@ -195,6 +196,7 @@ struct FileListService::BrowseLoad
 {
     QString friendId; // own: the friend asked as
     bool own = false; // shares.browse
+    bool onlyCopies = false;
     qint64 shareId = 0;
     QString path;
     QObject *context = nullptr;
@@ -208,10 +210,11 @@ struct FileListService::BrowseLoad
 
 void FileListService::browse(const QString &friendId, qint64 shareId, const QString &path,
                              QObject *context, std::function<void(const BrowseListing &)> onResult,
-                             std::function<void(const RpcError &)> onError)
+                             std::function<void(const RpcError &)> onError, bool onlyCopies)
 {
     auto load = std::make_shared<BrowseLoad>();
     load->friendId = friendId;
+    load->onlyCopies = onlyCopies;
     load->shareId = shareId;
     load->path = path;
     startBrowse(load, context, std::move(onResult), std::move(onError));
@@ -219,14 +222,20 @@ void FileListService::browse(const QString &friendId, qint64 shareId, const QStr
 
 void FileListService::browseOwn(const QString &asFriend, qint64 shareId, const QString &path,
                                 QObject *context, std::function<void(const BrowseListing &)> onResult,
-                                std::function<void(const RpcError &)> onError)
+                                std::function<void(const RpcError &)> onError, bool onlyCopies)
 {
     auto load = std::make_shared<BrowseLoad>();
     load->friendId = asFriend;
+    load->onlyCopies = onlyCopies;
     load->own = true;
     load->shareId = shareId;
     load->path = path;
     startBrowse(load, context, std::move(onResult), std::move(onError));
+}
+
+bool FileListService::hasOnlyCopies() const
+{
+    return m_connected && m_client->status().has("onlyCopies"_L1);
 }
 
 bool FileListService::canBrowseOwn() const
@@ -272,6 +281,8 @@ void FileListService::browsePage(const std::shared_ptr<BrowseLoad> &load)
         p.insert(u"shareId"_s, load->shareId);
         p.insert(u"path"_s, load->path);
     }
+    if (load->onlyCopies)
+        p.insert(u"onlyCopies"_s, true);
     const qsizetype have = load->listing.folders.size() + load->listing.files.size();
     if (have > 0)
         p.insert(u"offset"_s, have);
@@ -301,7 +312,13 @@ void FileListService::browsePage(const std::shared_ptr<BrowseLoad> &load)
             if (load->onResult)
                 load->onResult(l);
         },
-        [load, finish](const RpcError &e) {
+        [this, load, finish](const RpcError &e) {
+            if (e.code == RpcError::NotReady) {
+                // The daemon goes on calculating, and waits a while itself
+                // before it says so.
+                QTimer::singleShot(250, load->context ? load->context : this, [this, load] { browsePage(load); });
+                return;
+            }
             finish();
             if (load->onError)
                 load->onError(e);

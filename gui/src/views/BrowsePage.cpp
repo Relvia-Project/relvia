@@ -15,6 +15,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QEvent>
@@ -112,7 +113,9 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     , m_friendCombo(new QComboBox(this))
     , m_viewerLabel(new QLabel(tr("S&how:"), this))
     , m_viewerCombo(new QComboBox(this))
-    , m_ownRefresh(new QTimer(this))
+    , m_only(new QCheckBox(tr("Only &copies"), this))
+    , m_softRefresh(new QTimer(this))
+    , m_lateRefresh(new QTimer(this))
     , m_status(new QLabel(this))
     , m_up(new QToolButton(this))
     , m_breadcrumb(new QLabel(this))
@@ -143,6 +146,11 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     m_viewerCombo->hide();
     m_viewer = QSettings().value(AppSettings::instance()->layoutKey(u"browseViewer"_s)).toString();
     connect(m_viewerCombo, &QComboBox::activated, this, &BrowsePage::onViewerChosen);
+    m_only->setToolTip(tr("Show just the files with only one copy, as far as Relvia can see.\n"
+                          "In My Shares: files no friend shares a copy of with you.\n"
+                          "For a friend: files that neither you nor another friend shares."));
+    m_only->hide();
+    connect(m_only, &QCheckBox::toggled, this, &BrowsePage::onOnlyToggled);
     Ui::makeSecondary(m_status);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
@@ -152,6 +160,8 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     top->addSpacing(8);
     top->addWidget(m_viewerLabel);
     top->addWidget(m_viewerCombo);
+    top->addSpacing(8);
+    top->addWidget(m_only);
     top->addSpacing(8);
     top->addWidget(m_status, 1);
 
@@ -295,10 +305,17 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
                     }
                 }
                 if (!isOwn()) { // nothing to download from ourselves
-                    const qsizetype count = m_view->selectionModel()->selectedRows(NameColumn).size();
+                    const QModelIndexList picked = m_view->selectionModel()->selectedRows(NameColumn);
+                    const qsizetype count = picked.size();
+                    // A folder then means just what's shown of it.
+                    const bool onlyPart = isOnly() && std::ranges::any_of(picked, [](const QModelIndex &i) {
+                        return i.data(IsFolderRole).toBool();
+                    });
                     QAction *download = menu.addAction(
                         Ui::themeIcon(QIcon::ThemeIcon::GoDown),
-                        folder && count == 1 ? tr("&Download Folder") : tr("&Download"), this,
+                        onlyPart ? tr("&Download Only Copies")
+                                 : folder && count == 1 ? tr("&Download Folder") : tr("&Download"),
+                        this,
                         [this] { downloadSelected(false); });
                     if (!folder)
                         menu.setDefaultAction(download);
@@ -364,26 +381,32 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     });
 
     // My Shares follows the index and the shares' settings, at most about
-    // once a second while indexing.
-    m_ownRefresh->setSingleShot(true);
-    m_ownRefresh->setInterval(1000);
-    connect(m_ownRefresh, &QTimer::timeout, this, [this] {
-        if (isOwn())
+    // once a second while indexing. So do only copies, a friend's too: a
+    // file we have isn't one.
+    m_softRefresh->setSingleShot(true);
+    m_softRefresh->setInterval(1000);
+    connect(m_softRefresh, &QTimer::timeout, this, [this] {
+        if (isOwn() || isOnly())
+            refresh();
+    });
+    m_lateRefresh->setSingleShot(true);
+    m_lateRefresh->setInterval(61000);
+    connect(m_lateRefresh, &QTimer::timeout, this, [this] {
+        if (isOnly())
             refresh();
     });
     connect(m_shares, &SharesService::sharesReset, this, [this] {
-        if (isOwn())
-            m_ownRefresh->start();
+        if (isOwn() || isOnly())
+            scheduleRefresh();
     });
     connect(m_shares, &SharesService::indexStatusChanged, this, [this] {
-        if (!isOwn())
+        if (!isOwn() && !isOnly())
             return;
         updateStatus();
         const qint64 revision = m_shares->indexStatus().revision;
         if (revision != m_ownRevision) {
             m_ownRevision = revision;
-            if (!m_ownRefresh->isActive())
-                m_ownRefresh->start();
+            scheduleRefresh();
         }
     });
     rebuildFriends();
@@ -400,6 +423,7 @@ void BrowsePage::rebuildFriends()
         return QString::localeAwareCompare(a->displayName(), b->displayName()) < 0;
     });
     const bool own = m_lists->canBrowseOwn();
+    m_only->setVisible(m_lists->hasOnlyCopies());
     const QSignalBlocker block(m_friendCombo);
     m_friendCombo->clear();
     if (own) {
@@ -501,17 +525,67 @@ void BrowsePage::showLocation(const QString &friendId, qint64 shareId, const QSt
         return;
     m_friendCombo->setCurrentIndex(row);
     QSettings().setValue(AppSettings::instance()->layoutKey(u"browseFriend"_s), friendId);
-    if (friendId != m_friendId)
+    // What's asked for may have other copies.
+    const bool wasOnly = isOnly();
+    if (wasOnly) {
+        const QSignalBlocker block(m_only);
+        m_only->setChecked(false);
+    }
+    if (friendId != m_friendId || wasOnly)
         setFriend(friendId);
     navigate({shareId, path}, select);
+}
+
+void BrowsePage::showOnlyCopies()
+{
+    const int row = m_friendCombo->findData(OwnId);
+    if (row < 0 || !m_lists->hasOnlyCopies())
+        return;
+    {
+        const QSignalBlocker block(m_only);
+        m_only->setChecked(true);
+    }
+    m_friendCombo->setCurrentIndex(row);
+    m_viewerCombo->setCurrentIndex(0);
+    m_viewer.clear();
+    setFriend(OwnId);
+}
+
+bool BrowsePage::isOnly() const
+{
+    return m_only->isChecked() && m_lists->hasOnlyCopies();
+}
+
+void BrowsePage::onOnlyToggled()
+{
+    if (m_friendId.isEmpty())
+        return;
+    // Other folders, but the same place and name filter.
+    ++m_generation;
+    m_totalFiles = -1;
+    m_treeModel->clear();
+    m_haveListing = false;
+    updateStatus();
+    if (m_place.shareId != 0)
+        loadRoots();
+    load(m_place, {});
+}
+
+void BrowsePage::scheduleRefresh()
+{
+    if (!m_softRefresh->isActive())
+        m_softRefresh->start();
+    if (isOnly() && !m_lateRefresh->isActive())
+        m_lateRefresh->start();
 }
 
 void BrowsePage::setFriend(const QString &friendId)
 {
     m_friendId = friendId;
     ++m_generation;
-    m_ownFiles = -1;
-    m_ownRefresh->stop();
+    m_totalFiles = -1;
+    m_softRefresh->stop();
+    m_lateRefresh->stop();
     m_viewerLabel->setVisible(isOwn());
     m_viewerCombo->setVisible(isOwn());
     m_treeModel->clear();
@@ -536,10 +610,10 @@ void BrowsePage::fetch(const Place &place, std::function<void(const BrowseListin
 {
     if (isOwn())
         m_lists->browseOwn(m_viewer, place.shareId, place.path, this, std::move(onResult),
-                           std::move(onError));
+                           std::move(onError), isOnly());
     else
         m_lists->browse(m_friendId, place.shareId, place.path, this, std::move(onResult),
-                        std::move(onError));
+                        std::move(onError), isOnly());
 }
 
 void BrowsePage::loadRoots()
@@ -550,18 +624,18 @@ void BrowsePage::loadRoots()
             return;
         fillTreeChildren(m_treeModel->invisibleRootItem(), l.folders);
         selectInTree(m_place);
-        updateOwnTotals(l);
+        updateTotals(l);
     });
 }
 
-void BrowsePage::updateOwnTotals(const BrowseListing &top)
+void BrowsePage::updateTotals(const BrowseListing &top)
 {
-    if (!isOwn() || top.shareId != 0)
+    if ((!isOwn() && !isOnly()) || top.shareId != 0)
         return;
-    m_ownFiles = m_ownBytes = 0;
+    m_totalFiles = m_totalBytes = 0;
     for (const BrowseFolder &f : top.folders) {
-        m_ownFiles += f.files;
-        m_ownBytes += f.bytes;
+        m_totalFiles += f.files;
+        m_totalBytes += f.bytes;
     }
     updateStatus();
 }
@@ -571,10 +645,14 @@ void BrowsePage::updateStatus()
     if (isOwn()) {
         QStringList parts;
         const Friend *viewer = m_friends->findFriend(m_viewer);
-        parts << (viewer ? tr("What %1 gets in your file list").arg(viewer->displayName())
-                         : tr("Everything you share, whoever can see it"));
-        if (m_ownFiles >= 0)
-            parts << tr("%1, %2").arg(filesText(m_ownFiles), sizeText(m_ownBytes));
+        if (isOnly())
+            parts << (viewer ? tr("What %1 gets, and no friend shares a copy of with you").arg(viewer->displayName())
+                             : tr("Files no friend shares a copy of with you"));
+        else
+            parts << (viewer ? tr("What %1 gets in your file list").arg(viewer->displayName())
+                             : tr("Everything you share, whoever can see it"));
+        if (m_totalFiles >= 0)
+            parts << tr("%1, %2").arg(filesText(m_totalFiles), sizeText(m_totalBytes));
         if (!m_shares->indexStatus().isIdle())
             parts << (m_shares->indexStatus().isPaused() ? tr("indexing paused") : tr("indexing…"));
         m_status->setText(parts.join(u"  ·  "_s));
@@ -595,7 +673,13 @@ void BrowsePage::updateStatus()
         parts << (f->isOnline() ? tr("Receiving their file list…")
                                 : tr("Their file list arrives the next time they're online"));
     } else {
-        parts << tr("%1, %2").arg(filesText(f->sharedFiles), sizeText(f->sharedBytes));
+        if (isOnly()) {
+            parts << tr("Files neither you nor another friend shares");
+            if (m_totalFiles >= 0)
+                parts << tr("%1, %2").arg(filesText(m_totalFiles), sizeText(m_totalBytes));
+        } else {
+            parts << tr("%1, %2").arg(filesText(f->sharedFiles), sizeText(f->sharedBytes));
+        }
         if (f->listState == "syncing"_L1)
             parts << tr("updating…");
         else if (!f->isOnline() && f->listSyncedAt.isValid())
@@ -621,15 +705,26 @@ void BrowsePage::navigate(const Place &place, const QString &select)
 void BrowsePage::load(const Place &place, const QString &select)
 {
     const int request = ++m_request;
+    if (isOnly() && !(m_haveListing && place == Place{m_listing.shareId, m_listing.path})) {
+        // Finding them can take the daemon a while.
+        QTimer::singleShot(500, this, [this, request] {
+            if (request == m_request && m_answered != request)
+                showMessage(tr("Calculating…"),
+                            tr("Looking for files with only one copy. With many files, this can take a while."));
+        });
+    }
     fetch(
         place,
         [this, request, select](const BrowseListing &l) {
-            if (request == m_request)
-                showListing(l, select);
+            if (request != m_request)
+                return;
+            m_answered = request;
+            showListing(l, select);
         },
         [this, request, place](const RpcError &e) {
             if (request != m_request)
                 return;
+            m_answered = request;
             if (e.code == NotFoundCode && place.shareId != 0) {
                 // Gone since: show the nearest folder that still exists.
                 const qsizetype slash = place.path.lastIndexOf(u'/');
@@ -763,7 +858,7 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         m_view->setFocus();
     }
 
-    updateOwnTotals(l);
+    updateTotals(l);
 
     // Keep the tree in step with what this listing says.
     QStandardItem *item = l.shareId == 0 ? m_treeModel->invisibleRootItem()
@@ -779,6 +874,9 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         const Friend *viewer = m_friends->findFriend(m_viewer);
         if (!m_shares->indexStatus().isIdle() && !m_shares->indexStatus().isPaused())
             showMessage(tr("Nothing here yet"), tr("Relvia is still indexing your shares."));
+        else if (isOnly() && (l.shareId != 0 || !m_shares->shares().isEmpty()))
+            showMessage(tr("No files with only one copy"),
+                        tr("As far as Relvia can see, a friend shares a copy of every file here."));
         else if (l.shareId != 0)
             showMessage(tr("This folder is empty"));
         else if (viewer)
@@ -791,7 +889,10 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
     }
     const Friend *f = m_friends->findFriend(m_friendId);
     const QString name = f ? f->displayName() : QString();
-    if (l.shareId != 0) {
+    if (isOnly() && (l.shareId != 0 || (f && f->sharedFiles > 0))) {
+        showMessage(tr("No files with only one copy"),
+                    tr("As far as Relvia can see, you or another friend have a copy of every file here."));
+    } else if (l.shareId != 0) {
         showMessage(tr("This folder is empty"));
     } else if (!f || f->listState == "none"_L1 || f->listState.isEmpty()
                || (f->listState == "syncing"_L1 && f->sharedFiles == 0)) {
@@ -949,10 +1050,12 @@ void BrowsePage::downloadSelected(bool chooseFolder)
     for (const QModelIndex &i : rows) {
         if (i.data(IsFolderRole).toBool()) {
             if (m_place.shareId == 0)
-                m_downloads->downloadFolder(m_friendId, i.data(FolderShareRole).toLongLong(), {}, this, dir);
+                m_downloads->downloadFolder(m_friendId, i.data(FolderShareRole).toLongLong(), {}, this, dir,
+                                            isOnly());
             else
                 m_downloads->downloadFolder(m_friendId, m_place.shareId,
-                                            joinPath(m_place.path, i.data(NameRole).toString()), this, dir);
+                                            joinPath(m_place.path, i.data(NameRole).toString()), this, dir,
+                                            isOnly());
             continue;
         }
         const int n = i.data(FileIndexRole).toInt();
@@ -966,10 +1069,17 @@ void BrowsePage::downloadSelected(bool chooseFolder)
 
 void BrowsePage::onListChanged(const QString &friendId)
 {
+    // Only copies depend on everyone's lists.
+    if (isOnly() && !m_friendId.isEmpty() && (isOwn() || (!friendId.isEmpty() && friendId != m_friendId))) {
+        scheduleRefresh();
+        return;
+    }
     if (m_friendId.isEmpty() || isOwn() || (!friendId.isEmpty() && friendId != m_friendId))
         return;
     updateStatus();
     refresh();
+    if (isOnly() && !m_lateRefresh->isActive())
+        m_lateRefresh->start();
 }
 
 void BrowsePage::refresh()
@@ -1186,7 +1296,9 @@ void BrowsePage::showTreeMenu(const QPoint &pos)
     menu.setDefaultAction(open);
     if (!isOwn()) { // nothing to download from ourselves
         menu.addAction(Ui::themeIcon(QIcon::ThemeIcon::GoDown),
-                       places.size() == 1 ? tr("&Download Folder") : tr("&Download"), this,
+                       isOnly() ? tr("&Download Only Copies")
+                                : places.size() == 1 ? tr("&Download Folder") : tr("&Download"),
+                       this,
                        [this, places] { downloadFolders(places, false); });
         menu.addAction(tr("Download &To…"), this, [this, places] { downloadFolders(places, true); });
     }
@@ -1213,7 +1325,7 @@ void BrowsePage::downloadFolders(const QList<Place> &places, bool chooseFolder)
             return;
     }
     for (const Place &p : places)
-        m_downloads->downloadFolder(m_friendId, p.shareId, p.path, this, dir);
+        m_downloads->downloadFolder(m_friendId, p.shareId, p.path, this, dir, isOnly());
 }
 
 void BrowsePage::updateNoMatches()

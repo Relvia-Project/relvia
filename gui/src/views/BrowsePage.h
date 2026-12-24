@@ -15,6 +15,7 @@ class FriendsService;
 struct Friend;
 class SharesService;
 class SteadySortProxy;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QStackedWidget;
@@ -44,6 +45,8 @@ public:
     // Opens a folder and selects an entry in it.
     void showLocation(const QString &friendId, qint64 shareId, const QString &path,
                       const QString &select = {});
+    // Shows My Shares with Only copies ticked.
+    void showOnlyCopies();
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -64,6 +67,12 @@ private:
     void onViewerChosen();
     void setFriend(const QString &friendId);
     bool isOwn() const { return m_friendId == OwnId; }
+    // Showing just the files with only one copy.
+    bool isOnly() const;
+    void onOnlyToggled();
+    // Reloads soon, and once more after the daemon may have kept what it
+    // knew about only copies (they depend on everyone's lists).
+    void scheduleRefresh();
     // Gets a listing of the friend's shares, or of ours.
     void fetch(const Place &place, std::function<void(const BrowseListing &)> onResult,
                std::function<void(const RpcError &)> onError = {});
@@ -74,8 +83,9 @@ private:
     void showListing(const BrowseListing &listing, const QString &select);
     void showMessage(const QString &title, const QString &text = {});
     void updateStatus();
-    // My Shares: the totals in the status, from a top-level listing.
-    void updateOwnTotals(const BrowseListing &top);
+    // My Shares and only copies: the totals in the status, from a top-level
+    // listing.
+    void updateTotals(const BrowseListing &top);
     void updateBreadcrumb();
     void goUp();
     void openIndex(const QModelIndex &proxyIndex);
@@ -117,7 +127,9 @@ private:
     QComboBox *m_friendCombo;
     QLabel *m_viewerLabel;
     QComboBox *m_viewerCombo; // My Shares: all, or as a friend sees them
-    QTimer *m_ownRefresh;
+    QCheckBox *m_only;
+    QTimer *m_softRefresh;
+    QTimer *m_lateRefresh;
     QLabel *m_status;
     QToolButton *m_up;
     QLabel *m_breadcrumb;
@@ -136,12 +148,13 @@ private:
     QString m_friendId; // or OwnId
     QString m_viewer;   // My Shares as this friend sees them (empty: all)
     int m_generation = 0; // changes with what's browsed; ignores stale replies
-    qint64 m_ownFiles = -1; // My Shares totals, once the top is listed
-    qint64 m_ownBytes = 0;
+    qint64 m_totalFiles = -1; // see updateTotals; -1 until the top is listed
+    qint64 m_totalBytes = 0;
     qint64 m_ownRevision = -1;
     Place m_place;
     BrowseListing m_listing;
     bool m_haveListing = false;
     int m_request = 0; // ignores stale replies
+    int m_answered = 0; // the last request with a reply
     bool m_syncingTree = false;
 };

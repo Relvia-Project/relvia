@@ -392,13 +392,15 @@ void TransfersService::addFile(const QString &friendId, const QString &hash, qin
 
 void TransfersService::addFolder(
     const QString &friendId, qint64 shareId, const QString &path, const QString &dir,
-    QObject *context, std::function<void(const DownloadFolderAdded *, const RpcError *)> done)
+    QObject *context, std::function<void(const DownloadFolderAdded *, const RpcError *)> done, bool onlyCopies)
 {
     QJsonObject p{{u"friend"_s, friendId}, {u"shareId"_s, shareId}};
     if (!path.isEmpty())
         p.insert(u"path"_s, path);
     if (!dir.isEmpty())
         p.insert(u"dir"_s, dir);
+    if (onlyCopies)
+        p.insert(u"onlyCopies"_s, true);
     call(u"downloads.addFolder"_s, p, context, [done](const QJsonValue &v, const RpcError *e) {
         if (!done)
             return;

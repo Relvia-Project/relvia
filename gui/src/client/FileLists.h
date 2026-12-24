@@ -204,17 +204,22 @@ public:
     bool isConnected() const { return m_connected; }
 
     // The whole folder: big ones are fetched page by page, and fetched
-    // again if the friend's list changes meanwhile.
+    // again if the friend's list changes meanwhile. onlyCopies leaves just
+    // the files with only one copy as far as we can see, and needs
+    // hasOnlyCopies(). The daemon may have to look for them first: this
+    // waits until it has.
     void browse(const QString &friendId, qint64 shareId, const QString &path, QObject *context,
                 std::function<void(const BrowseListing &)> onResult,
-                std::function<void(const RpcError &)> onError = {});
+                std::function<void(const RpcError &)> onError = {}, bool onlyCopies = false);
     // Our own shares as friends get them: all of them (empty asFriend) or
     // the ones that friend can see. Needs canBrowseOwn().
     void browseOwn(const QString &asFriend, qint64 shareId, const QString &path, QObject *context,
                    std::function<void(const BrowseListing &)> onResult,
-                   std::function<void(const RpcError &)> onError = {});
+                   std::function<void(const RpcError &)> onError = {}, bool onlyCopies = false);
     // Whether the daemon has shares.browse.
     bool canBrowseOwn() const;
+    // Whether the daemon can find files with only one copy.
+    bool hasOnlyCopies() const;
     void search(const SearchParams &params, QObject *context,
                 std::function<void(const SearchResults &)> onResult,
                 std::function<void(const RpcError &)> onError = {});

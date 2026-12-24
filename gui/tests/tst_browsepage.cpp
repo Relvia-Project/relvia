@@ -13,6 +13,7 @@
 #include "views/UiHelpers.h"
 
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QIconEngine>
 #include <QJsonArray>
@@ -25,6 +26,7 @@
 #include <QSortFilterProxyModel>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QTreeView>
 
 #include <memory>
@@ -65,6 +67,28 @@ QJsonValue browseReply(const QJsonValue &params)
                                         file(u"notes.txt"_s, u"document"_s)});
     } else {
         l.insert(u"files"_s, QJsonArray{file(u"Live.flac"_s, u"audio"_s)});
+    }
+    return l;
+}
+
+// The same with onlyCopies: the folder, and one of the files.
+QJsonValue onlyReply(const QJsonValue &params)
+{
+    const QJsonObject p = params.toObject();
+    if (p.value(u"shareId"_s).toInteger() != 0 && p.value(u"path"_s).toString().isEmpty())
+        return QJsonObject{{u"shareId"_s, 1},
+                           {u"shareName"_s, u"Music"_s},
+                           {u"folders"_s, QJsonArray{QJsonObject{{u"shareId"_s, 1},
+                                                                 {u"name"_s, u"Albums"_s},
+                                                                 {u"files"_s, 1},
+                                                                 {u"bytes"_s, 1000}}}},
+                           {u"files"_s, QJsonArray{file(u"Track 02.mp3"_s, u"audio"_s)}}};
+    QJsonObject l = browseReply(params).toObject();
+    if (p.value(u"shareId"_s).toInteger() == 0) {
+        QJsonObject music = l.value(u"folders"_s).toArray().first().toObject();
+        music.insert(u"files"_s, 2);
+        music.insert(u"bytes"_s, 2048);
+        l.insert(u"folders"_s, QJsonArray{music});
     }
     return l;
 }
@@ -118,6 +142,19 @@ class TestBrowsePage : public QObject
     std::unique_ptr<BrowsePage> m_page;
     QTreeView *m_view = nullptr;
     FilterHeader *m_header = nullptr;
+    QCheckBox *m_only = nullptr;
+    QJsonArray m_features;
+
+    const QStringList m_all{u"Albums"_s, u"notes.txt"_s, u"Track 01.mp3"_s, u"Track 02.mp3"_s};
+
+    // Whether a label of the page (not in the list) shows this text.
+    bool shows(const QString &text) const
+    {
+        for (const QLabel *l : m_page->findChildren<QLabel *>())
+            if (l->isVisible() && l->text().contains(text))
+                return true;
+        return false;
+    }
 
     QLabel *noMatchesLabel() const
     {
@@ -166,13 +203,14 @@ private Q_SLOTS:
 
     void init()
     {
+        m_features = {"shares.browse", "onlyCopies"};
         m_daemon = std::make_unique<FakeDaemon>();
-        m_daemon->on("daemon.status", [](const QJsonValue &, bool &) {
+        m_daemon->on("daemon.status", [this](const QJsonValue &, bool &) {
             return QJsonObject{{"version", "9.9.9"},   {"apiVersion", 1},          {"pid", 1},
                                {"hostname", "nas"},    {"os", "linux"},            {"arch", "amd64"},
                                {"startedAt", "2026-12-17T10:00:00Z"},              {"uptimeSeconds", 5},
                                {"dataDir", "/config"}, {"pathSeparator", "/"},
-                               {"features", QJsonArray{"shares.browse"}}};
+                               {"features", m_features}};
         });
         m_daemon->on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
         m_daemon->on("identity.get", [](const QJsonValue &, bool &) { return QJsonObject{{"name", "Me"}}; });
@@ -180,7 +218,9 @@ private Q_SLOTS:
         m_daemon->on("friends.requests", [](const QJsonValue &, bool &) { return QJsonArray(); });
         m_daemon->on("friends.getSettings", [](const QJsonValue &, bool &) { return QJsonObject(); });
         m_daemon->on("shares.list", [](const QJsonValue &, bool &) { return QJsonArray(); });
-        m_daemon->on("shares.browse", [](const QJsonValue &params, bool &) { return browseReply(params); });
+        m_daemon->on("shares.browse", [](const QJsonValue &params, bool &) {
+            return params.toObject().value(u"onlyCopies"_s).toBool() ? onlyReply(params) : browseReply(params);
+        });
         QVERIFY(m_daemon->listen());
 
         m_client = std::make_unique<DaemonClient>();
@@ -197,6 +237,8 @@ private Q_SLOTS:
         QVERIFY(m_view);
         m_header = qobject_cast<FilterHeader *>(m_view->header());
         QVERIFY(m_header);
+        m_only = m_page->findChild<QCheckBox *>();
+        QVERIFY(m_only);
         m_page->resize(900, 500);
         m_page->show();
         QVERIFY(QTest::qWaitForWindowExposed(m_page.get()));
@@ -386,6 +428,121 @@ private Q_SLOTS:
         Q_EMIT m_view->activated(m_view->model()->index(0, 0));
         QTRY_COMPARE(names(m_view), QStringList({u"Live.flac"_s}));
         QCOMPARE(m_header->filterText(), QString());
+    }
+
+    // Only copies shows less of the same folder, with what that means, and
+    // works together with the name filter.
+    void onlyCopies()
+    {
+        QVERIFY(m_only->isVisible());
+        QVERIFY(!m_only->isChecked());
+        m_header->setFilterText(u"track"_s);
+        m_only->click();
+        QTRY_COMPARE(names(m_view), QStringList({u"Track 02.mp3"_s}));
+        QCOMPARE(m_header->filterText(), u"track"_s);
+        m_header->setFilterText({});
+        QCOMPARE(names(m_view), QStringList({u"Albums"_s, u"Track 02.mp3"_s}));
+        QVERIFY(shows(u"Files no friend shares a copy of with you"_s));
+        QTRY_VERIFY(shows(u"2 files, 2.0 KiB"_s)); 
+
+        Q_EMIT m_view->activated(m_view->model()->index(0, 0));
+        QTRY_COMPARE(names(m_view), QStringList({u"Live.flac"_s}));
+        m_page->findChild<QToolButton *>()->click();
+        QTRY_COMPARE(names(m_view), QStringList({u"Albums"_s, u"Track 02.mp3"_s}));
+
+        m_only->click();
+        QTRY_COMPARE(names(m_view), m_all);
+        QVERIFY(shows(u"Everything you share"_s));
+    }
+
+    // The daemon may need a while to find them: it's asked again until it's
+    // done, and the page says what it's doing.
+    void onlyCopiesTakeTime()
+    {
+        bool ready = false;
+        m_daemon->on("shares.browse", [&](const QJsonValue &params, bool &) -> QJsonValue {
+            if (!params.toObject().value(u"onlyCopies"_s).toBool())
+                return browseReply(params);
+            if (ready)
+                return onlyReply(params);
+            return QJsonObject{{"__error", QJsonObject{{"code", -32012}, {"message", "not yet"}}}};
+        });
+        m_only->click();
+        QTRY_VERIFY(shows(u"Calculating…"_s));
+        ready = true;
+        QTRY_COMPARE(names(m_view), QStringList({u"Albums"_s, u"Track 02.mp3"_s}));
+        QTRY_VERIFY(m_view->isVisible());
+        QTest::qWait(600); // nothing late replaces the list
+        QVERIFY(m_view->isVisible());
+    }
+
+    void noOnlyCopies()
+    {
+        m_daemon->on("shares.browse", [](const QJsonValue &params, bool &) -> QJsonValue {
+            if (params.toObject().value(u"onlyCopies"_s).toBool())
+                return QJsonObject{{"shareId", params.toObject().value(u"shareId"_s)}, {"shareName", "Music"}};
+            return browseReply(params);
+        });
+        m_only->click();
+        QTRY_VERIFY(shows(u"No files with only one copy"_s));
+        QVERIFY(shows(u"a friend shares a copy of every file here"_s));
+    }
+
+    // Going to a file shows it, whoever has copies; the link in Statistics
+    // turns the filter on.
+    void onlyCopiesFromElsewhere()
+    {
+        m_page->showOnlyCopies();
+        QVERIFY(m_only->isChecked());
+        QTRY_VERIFY(shows(u"2 files, 2.0 KiB"_s));
+        QTRY_COMPARE(names(m_view), QStringList({u"Music"_s}));
+        m_page->showLocation(BrowsePage::OwnId, 1, {}, u"notes.txt"_s);
+        QVERIFY(!m_only->isChecked());
+        QTRY_COMPARE(names(m_view), m_all);
+        QTRY_COMPARE(m_view->currentIndex().siblingAtColumn(0).data().toString(), u"notes.txt"_s);
+    }
+
+    // A file's copies are everyone's business: any friend's list counts.
+    void onlyCopiesFollowEveryList()
+    {
+        m_only->click();
+        QTRY_COMPARE(names(m_view), QStringList({u"Albums"_s, u"Track 02.mp3"_s}));
+        m_daemon->on("shares.browse", [](const QJsonValue &params, bool &) -> QJsonValue {
+            QJsonObject l = onlyReply(params).toObject();
+            l.remove(u"files"_s);
+            return l;
+        });
+        Q_EMIT m_lists->listChanged(u"someone"_s);
+        QTRY_COMPARE(names(m_view), QStringList({u"Albums"_s}));
+    }
+
+    // Downloading a folder then means what's shown of it.
+    void onlyCopiesDownload()
+    {
+        QList<QJsonObject> asked;
+        m_daemon->on("downloads.addFolder", [&](const QJsonValue &params, bool &reply) {
+            asked << params.toObject();
+            reply = false;
+            return QJsonValue();
+        });
+        m_downloads->downloadFolder(u"bob"_s, 1, u"Albums"_s, m_page.get());
+        m_downloads->downloadFolder(u"bob"_s, 1, u"Albums"_s, m_page.get(), {}, true);
+        QTRY_COMPARE(asked.size(), 2);
+        QVERIFY(!asked.at(0).contains(u"onlyCopies"_s));
+        QCOMPARE(asked.at(1).value(u"onlyCopies"_s), QJsonValue(true));
+    }
+
+    // An older daemon would ignore the filter and list everything.
+    void olderDaemonHasNoOnlyCopies()
+    {
+        m_only->click();
+        QTRY_COMPARE(names(m_view), QStringList({u"Albums"_s, u"Track 02.mp3"_s}));
+        m_client->disconnectFromDaemon();
+        m_features = {"shares.browse"};
+        m_client->reconnectNow();
+        QTRY_VERIFY(!m_only->isVisible());
+        QTRY_COMPARE(names(m_view), QStringList({u"Music"_s}));
+        QTRY_VERIFY(shows(u"4 files"_s));
     }
 };
 

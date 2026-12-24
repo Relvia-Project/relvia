@@ -15,6 +15,8 @@ struct RpcError
         InvalidParams = -32602,
         InternalError = -32603,
 
+        NotReady = -32012, // still being calculated: ask again
+
         // Client-side codes.
         ConnectionLost = -32000,
         Timeout = -32001,

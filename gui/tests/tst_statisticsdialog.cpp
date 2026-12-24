@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QLocale>
+#include <QSignalSpy>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -19,6 +20,7 @@ private Q_SLOTS:
     void showsTotals();
     void networkSizeOncePerOpening();
     void networkSizeFails();
+    void onlyCopies();
     void olderDaemon();
 };
 
@@ -60,6 +62,8 @@ void TestStatisticsDialog::showsTotals()
     QVERIFY(dlg.findChild<QLabel *>("network"_L1)->isHidden());
     QVERIFY(dlg.findChild<QLabel *>("files"_L1)->isHidden());
     QCOMPARE(daemon.callCount(u"stats.network"_s), 0);
+    QVERIFY(dlg.findChild<QLabel *>("onlyCopies"_L1)->isHidden());
+    QVERIFY(dlg.findChild<QLabel *>("showOnlyCopies"_L1)->isHidden());
     QCOMPARE(text(dlg, "relayed"), u"0 bytes"_s);
     QCOMPARE(text(dlg, "peakSent"), u"5.0 MiB/s"_s);
     QCOMPARE(text(dlg, "peakReceived"), u"–"_s); // nothing measured yet
@@ -119,6 +123,36 @@ void TestStatisticsDialog::networkSizeFails()
         return;
     StatisticsDialog dlg(&client);
     QTRY_COMPARE(text(dlg, "network"), u"Not available"_s);
+}
+
+// The daemon can take a while, and is asked until it's done.
+void TestStatisticsDialog::onlyCopies()
+{
+    FakeDaemon daemon;
+    bool ready = false;
+    daemon.on(u"stats.get"_s, [](const QJsonValue &, bool &) { return QJsonObject{}; });
+    daemon.on(u"stats.onlyCopies"_s, [&ready](const QJsonValue &, bool &) {
+        if (!ready)
+            return QJsonObject{{"__error", QJsonObject{{"code", -32012}, {"message", "not yet"}}}};
+        return QJsonObject{{"files", 212000}, {"bytes", 3LL << 40}};
+    });
+    DaemonClient client;
+    connectTo(daemon, client, {u"stats"_s, u"onlyCopies"_s});
+    if (QTest::currentTestFailed())
+        return;
+    StatisticsDialog dlg(&client);
+    dlg.show();
+    QTRY_VERIFY(daemon.callCount(u"stats.onlyCopies"_s) >= 2);
+    QCOMPARE(text(dlg, "onlyCopies"), u"Calculating…"_s);
+    ready = true;
+    QTRY_COMPARE(text(dlg, "onlyCopies"), u"3.00 TiB in 212000 files"_s);
+    const auto *value = dlg.findChild<QLabel *>("onlyCopies"_L1);
+    QVERIFY(value->width() >= value->sizeHint().width());
+    QSignalSpy show(&dlg, &StatisticsDialog::showOnlyCopies);
+    auto *link = dlg.findChild<QLabel *>("showOnlyCopies"_L1);
+    QVERIFY(link && link->isVisible());
+    Q_EMIT link->linkActivated(u"show"_s);
+    QCOMPARE(show.size(), 1);
 }
 
 void TestStatisticsDialog::olderDaemon()

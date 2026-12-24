@@ -61,10 +61,12 @@ public:
     void addFile(const QString &friendId, const QString &hash, qint64 size, const QString &name,
                  const QString &dir, QObject *context,
                  std::function<void(const Download *added, const RpcError *error)> done);
-    // path: folder within the share ('/'-separated); empty for the whole share.
+    // path: folder within the share ('/'-separated); empty for the whole
+    // share. onlyCopies: just the files FileListService::browse shows with it.
     void addFolder(const QString &friendId, qint64 shareId, const QString &path,
                    const QString &dir, QObject *context,
-                   std::function<void(const DownloadFolderAdded *added, const RpcError *error)> done);
+                   std::function<void(const DownloadFolderAdded *added, const RpcError *error)> done,
+                   bool onlyCopies = false);
 
     void pause(const QList<qint64> &ids, const QList<qint64> &groups, QObject *context, Done done);
     void resume(const QList<qint64> &ids, const QList<qint64> &groups, QObject *context, Done done);

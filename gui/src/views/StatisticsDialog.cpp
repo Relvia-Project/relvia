@@ -35,6 +35,8 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
     , m_client(client)
     , m_network(new QLabel(this))
     , m_files(new QLabel(this))
+    , m_onlyCopies(new QLabel(this))
+    , m_showOnlyCopies(new QLabel(u"<a href=\"show\">%1</a>"_s.arg(tr("Show")), this))
     , m_sent(new QLabel(this))
     , m_received(new QLabel(this))
     , m_relayed(new QLabel(this))
@@ -45,6 +47,8 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
     setWindowTitle(tr("Statistics"));
     m_network->setObjectName("network"_L1);
     m_files->setObjectName("files"_L1);
+    m_onlyCopies->setObjectName("onlyCopies"_L1);
+    m_showOnlyCopies->setObjectName("showOnlyCopies"_L1);
     m_sent->setObjectName("sent"_L1);
     m_received->setObjectName("received"_L1);
     m_relayed->setObjectName("relayed"_L1);
@@ -72,6 +76,24 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
         form->labelForField(l)->setToolTip(networkHelp);
         form->setRowVisible(l, hasNetwork);
     }
+    // With a link to them.
+    const bool hasOnlyCopies = m_client->state() == DaemonClient::State::Connected
+        && m_client->status().has("onlyCopies"_L1);
+    addRow(tr("Not shared by any friend:"), m_onlyCopies);
+    // Room for what comes later: the dialog doesn't grow for it.
+    m_onlyCopies->setMinimumWidth(m_onlyCopies->fontMetrics().horizontalAdvance(
+        tr("%1 in %2 files").arg(u"0,000.00 GiB"_s, u"00,000,000"_s)));
+    form->addRow(QString(), m_showOnlyCopies);
+    m_showOnlyCopies->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_showOnlyCopies->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    m_showOnlyCopies->setAccessibleName(tr("Show the files no friend shares"));
+    connect(m_showOnlyCopies, &QLabel::linkActivated, this, &StatisticsDialog::showOnlyCopies);
+    const QString onlyHelp = tr("Files in your shares that no friend shares a copy of with you. Friends may have "
+                                "copies in folders they don't share, and changed files count as different ones.");
+    m_onlyCopies->setToolTip(onlyHelp);
+    form->labelForField(m_onlyCopies)->setToolTip(onlyHelp);
+    form->setRowVisible(m_onlyCopies, hasOnlyCopies);
+    form->setRowVisible(m_showOnlyCopies, hasOnlyCopies);
     addRow(tr("Sent to friends:"), m_sent);
     addRow(tr("Received from friends:"), m_received);
     addRow(tr("Relayed between friends:"), m_relayed);
@@ -103,6 +125,10 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
     clear({});
     refresh();
     fetchNetworkSize();
+    if (hasOnlyCopies) {
+        m_onlyCopies->setText(tr("Calculating…"));
+        fetchOnlyCopies();
+    }
 }
 
 bool StatisticsDialog::isSupported(const DaemonClient *client)
@@ -112,7 +138,7 @@ bool StatisticsDialog::isSupported(const DaemonClient *client)
 
 void StatisticsDialog::clear(const QString &note)
 {
-    for (QLabel *l : {m_network, m_files, m_sent, m_received, m_relayed, m_peakSent, m_peakReceived})
+    for (QLabel *l : {m_network, m_files, m_onlyCopies, m_sent, m_received, m_relayed, m_peakSent, m_peakReceived})
         l->setText(u"–"_s);
     m_note->setText(note);
 }
@@ -155,4 +181,25 @@ void StatisticsDialog::fetchNetworkSize()
             m_files->setText(QLocale().toString(n.files));
         },
         [this](const RpcError &) { m_network->setText(tr("Not available")); });
+}
+
+// Called once too, but again while the daemon says it isn't done.
+void StatisticsDialog::fetchOnlyCopies()
+{
+    if (m_client->state() != DaemonClient::State::Connected)
+        return;
+    m_client->rpc()->call(
+        u"stats.onlyCopies"_s, QJsonValue(), this,
+        [this](const QJsonValue &v) {
+            const OnlyCopies n = OnlyCopies::fromJson(v.toObject());
+            m_onlyCopies->setText(n.files == 1
+                                      ? tr("%1 in 1 file").arg(total(n.bytes))
+                                      : tr("%1 in %2 files").arg(total(n.bytes), QLocale().toString(n.files)));
+        },
+        [this](const RpcError &e) {
+            if (e.code == RpcError::NotReady)
+                QTimer::singleShot(250, this, &StatisticsDialog::fetchOnlyCopies);
+            else
+                m_onlyCopies->setText(tr("Not available"));
+        });
 }

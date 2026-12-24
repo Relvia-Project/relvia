@@ -152,7 +152,7 @@ void DownloadActions::downloadFiles(const QList<File> &files, QWidget *parent, c
 }
 
 void DownloadActions::downloadFolder(const QString &friendId, qint64 shareId, const QString &path,
-                                     QWidget *parent, const QString &dir)
+                                     QWidget *parent, const QString &dir, bool onlyCopies)
 {
     if (!connected(parent))
         return;
@@ -169,7 +169,8 @@ void DownloadActions::downloadFolder(const QString &friendId, qint64 shareId, co
                                                   .arg(r->group.name,
                                                        QLocale().formattedDataSize(
                                                            r->bytes, 1, QLocale::DataSizeIecFormat)));
-                           });
+                           },
+                           onlyCopies);
 }
 
 void DownloadActions::activateFile(const File &file, QWidget *parent)

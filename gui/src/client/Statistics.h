@@ -28,3 +28,14 @@ struct NetworkSize
 
     static NetworkSize fromJson(const QJsonObject &o);
 };
+
+// Result of stats.onlyCopies (daemon/internal/api.OnlyCopies): the daemon's
+// own files that no friend shares a copy of with it, the same content
+// counted once. Needs the "onlyCopies" API feature.
+struct OnlyCopies
+{
+    qint64 files = 0;
+    qint64 bytes = 0;
+
+    static OnlyCopies fromJson(const QJsonObject &o);
+};
