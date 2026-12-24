@@ -117,6 +117,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/AppStyle.h
     src/views/BrowsePage.cpp
     src/views/BrowsePage.h
+    src/views/ChoiceButton.cpp
+    src/views/ChoiceButton.h
     src/views/ConnectionsDialog.cpp
     src/views/ConnectionsDialog.h
     src/views/DockEvents.cpp

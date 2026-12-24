@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "views/WelcomeDialog.h"
 
+#include "views/ChoiceButton.h"
 #include "views/UiHelpers.h"
 
 #include <QCommandLinkButton>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QVBoxLayout>
+
+#ifdef Q_OS_MACOS
+using LinkButton = ChoiceButton;
+#else
+using LinkButton = QCommandLinkButton; // looks native on Windows
+#endif
 
 WelcomeDialog::WelcomeDialog(bool localDaemonAvailable, QWidget *parent)
     : QDialog(parent)
@@ -23,15 +30,15 @@ WelcomeDialog::WelcomeDialog(bool localDaemonAvailable, QWidget *parent)
         this);
     intro->setWordWrap(true);
 
-    auto *local = new QCommandLinkButton(tr("Run Relvia on this computer"),
-                                         tr("Share and download files on this computer."), this);
+    auto *local = new LinkButton(tr("Run Relvia on this computer"),
+                                 tr("Share and download files on this computer."), this);
     connect(local, &QCommandLinkButton::clicked, this, [this] {
         m_choice = Choice::ThisComputer;
         accept();
     });
     local->setVisible(localDaemonAvailable);
 
-    auto *remote = new QCommandLinkButton(
+    auto *remote = new LinkButton(
         tr("Connect to a daemon on another computer"),
         tr("Control Relvia running on a NAS or server. You'll need a pairing code from it."), this);
     connect(remote, &QCommandLinkButton::clicked, this, [this] {

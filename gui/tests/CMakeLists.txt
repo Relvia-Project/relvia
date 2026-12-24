@@ -25,6 +25,7 @@ set_tests_properties(setupwizard PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING
 
 qt_add_executable(tst_firstrun
     tst_firstrun.cpp
+    ../src/views/ChoiceButton.cpp
     ../src/views/FirstRun.cpp
     ../src/views/PairDialog.cpp
     ../src/views/UiHelpers.cpp

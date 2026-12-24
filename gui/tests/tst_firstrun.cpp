@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/ConnectionProfile.h"
+#include "views/ChoiceButton.h"
 #include "views/FirstRun.h"
 #include "views/WelcomeDialog.h"
 
@@ -99,6 +100,32 @@ private Q_SLOTS:
         QVERIFY(m_seen);
         QVERIFY(localHidden);
         QVERIFY(store.isEmpty());
+    }
+
+    // Qt's own command link button draws its text at 9 points whatever its
+    // font is: tiny on macOS. This one follows its font, and has room for it.
+    void choiceButtonFollowsItsFont()
+    {
+        ChoiceButton b(QStringLiteral("Title"), QStringLiteral("A description of some length"));
+        QFont font = b.font();
+        font.setPointSizeF(13);
+        b.setFont(font);
+        const QSize small = b.sizeHint();
+        QVERIFY(b.heightForWidth(100) > b.heightForWidth(1000)); // it wraps
+        font.setPointSizeF(39);
+        b.setFont(font);
+        QVERIFY(b.sizeHint().height() > small.height() * 3 / 2);
+        QVERIFY(b.heightForWidth(1000) >= QFontMetrics(font).height());
+    }
+
+    void welcomeUsesChoiceButtonsOnMac()
+    {
+#ifndef Q_OS_MACOS
+        QSKIP("macOS only");
+#else
+        WelcomeDialog dlg(true);
+        QCOMPARE(dlg.findChildren<ChoiceButton *>().size(), 2);
+#endif
     }
 
     void skippedWithAConnection()
