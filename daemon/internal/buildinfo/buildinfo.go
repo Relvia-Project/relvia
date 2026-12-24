@@ -31,4 +31,7 @@ var APIFeatures = []string{
 	"daemon.restart",    // daemon.restart
 	"stats",             // stats.get
 	"stats.network",     // stats.network
+	// friends.introduce, friends.suggestions, friends.acceptSuggestions,
+	// friends.dismissSuggestions, friend.suggestionsChanged
+	"friends.introduce",
 }

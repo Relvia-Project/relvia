@@ -86,6 +86,10 @@ func (f *friends) register(srv *control.Server) {
 	srv.Register("friends.acceptRequest", f.acceptRequest)
 	srv.Register("friends.rejectRequest", f.rejectRequest)
 	srv.Register("friends.rejectAll", f.rejectAll)
+	srv.Register("friends.introduce", f.introduce)
+	srv.Register("friends.suggestions", f.suggestions)
+	srv.Register("friends.acceptSuggestions", f.acceptSuggestions)
+	srv.Register("friends.dismissSuggestions", f.dismissSuggestions)
 	srv.Register("friends.getSettings", f.getSettings)
 	srv.Register("friends.setSettings", f.setSettings)
 }
@@ -106,6 +110,8 @@ func (f *friends) onEvent(ev peer.Event) {
 		}
 	case peer.BlockedChanged:
 		f.srv.Broadcast("friend.blockedChanged", struct{}{})
+	case peer.SuggestionsChanged:
+		f.srv.Broadcast("friend.suggestionsChanged", struct{}{})
 	}
 }
 
@@ -163,6 +169,9 @@ func toAPIFriend(st peer.FriendStatus) api.Friend {
 	}
 	if st.RequestVia != (identity.PeerID{}) {
 		out.RequestVia = st.RequestVia.String()
+	}
+	if st.SuggestedBy != (identity.PeerID{}) {
+		out.SuggestedBy = st.SuggestedBy.String()
 	}
 	if out.Addresses == nil {
 		out.Addresses = []string{}
@@ -292,7 +301,10 @@ func peerError(err error) error {
 	switch {
 	case errors.Is(err, peer.ErrNotFound):
 		return &control.Error{Code: control.CodeNotFound, Message: err.Error()}
-	case errors.Is(err, peer.ErrSelf), errors.Is(err, peer.ErrExists):
+	case errors.Is(err, peer.ErrSelf), errors.Is(err, peer.ErrExists),
+		errors.Is(err, peer.ErrIntroductionsOff), errors.Is(err, peer.ErrNeverConnected),
+		errors.Is(err, peer.ErrSuggestVersion), errors.Is(err, peer.ErrNoRequests),
+		errors.Is(err, peer.ErrBadIntroduction):
 		return control.InvalidParams("%v", err)
 	}
 	return err
@@ -433,6 +445,7 @@ func toAPIRequest(r store.FriendRequest) api.FriendRequest {
 	out := api.FriendRequest{
 		ID: r.ID.String(), Fingerprint: r.ID.Fingerprint(), Name: r.Name,
 		Addresses: r.Addresses, Address: r.LastAddr, ReceivedAt: r.ReceivedAt,
+		Introduced: r.Introduced, Note: r.Note, Message: r.Message,
 	}
 	if r.Via != (identity.PeerID{}) {
 		out.Via = r.Via.String()
@@ -466,6 +479,105 @@ func (f *friends) rejectAll(ctx context.Context, _ *control.Session, _ json.RawM
 		return nil, err
 	}
 	return api.RejectAllResult{Rejected: n}, nil
+}
+
+// resolveAll resolves each of list among candidates.
+func resolveAll(list []string, candidates []identity.PeerID) ([]identity.PeerID, error) {
+	var out []identity.PeerID
+	for _, s := range list {
+		id, err := resolve(s, candidates)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func (f *friends) introduce(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	var req api.IntroduceParams
+	if err := control.DecodeParams(p, &req); err != nil {
+		return nil, err
+	}
+	all := f.friendIDs()
+	id, err := resolve(req.ID, all)
+	if err != nil {
+		return nil, err
+	}
+	to, err := resolveAll(req.To, all)
+	if err != nil {
+		return nil, err
+	}
+	delivered, err := f.pm.Introduce(ctx, id, to, req.Note)
+	if err != nil {
+		return nil, peerError(err)
+	}
+	if delivered {
+		return api.IntroduceResult{State: api.IntroductionDelivered}, nil
+	}
+	return api.IntroduceResult{State: api.IntroductionQueued}, nil
+}
+
+func (f *friends) suggestions(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+	list, err := f.db.Suggestions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []api.Suggestion{}
+	at := map[identity.PeerID]int{} // where each person is in out
+	for _, g := range list {
+		i, ok := at[g.ID]
+		if !ok {
+			i = len(out)
+			at[g.ID] = i
+			out = append(out, api.Suggestion{ID: g.ID.String(), Fingerprint: g.ID.Fingerprint(), Name: g.Name})
+		}
+		out[i].From = append(out[i].From, api.SuggestionFrom{By: g.By.String(), Note: g.Note, ReceivedAt: g.ReceivedAt})
+	}
+	return out, nil
+}
+
+// resolveSuggested resolves IDs among the people suggested to us.
+func (f *friends) resolveSuggested(ctx context.Context, ids []string) ([]identity.PeerID, error) {
+	list, err := f.db.Suggestions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var all []identity.PeerID
+	for _, g := range list {
+		if !slices.Contains(all, g.ID) {
+			all = append(all, g.ID)
+		}
+	}
+	return resolveAll(ids, all)
+}
+
+func (f *friends) acceptSuggestions(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	var req api.AcceptSuggestionsParams
+	if err := control.DecodeParams(p, &req); err != nil {
+		return nil, err
+	}
+	ids, err := f.resolveSuggested(ctx, req.IDs)
+	if err != nil {
+		return nil, err
+	}
+	n, err := f.pm.AcceptSuggestions(ctx, ids, req.Message)
+	if err != nil {
+		return nil, peerError(err)
+	}
+	return api.AcceptSuggestionsResult{Added: n}, nil
+}
+
+func (f *friends) dismissSuggestions(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
+	var req api.DismissSuggestionsParams
+	if err := control.DecodeParams(p, &req); err != nil {
+		return nil, err
+	}
+	ids, err := f.resolveSuggested(ctx, req.IDs)
+	if err != nil {
+		return nil, err
+	}
+	return true, f.pm.DismissSuggestions(ctx, ids)
 }
 
 func (f *friends) getSettings(context.Context, *control.Session, json.RawMessage) (any, error) {

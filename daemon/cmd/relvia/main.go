@@ -53,6 +53,12 @@ Commands:
   friends reject --all          reject every pending friend request
   friends limit ID [--up RATE] [--down RATE]  set speed limits for one friend
                                 (e.g. 1M or 500K per second; 0 for none)
+  friends introduce ID --to ID,...|all [--note TEXT]
+                                introduce a friend to other friends of yours
+  friends suggestions           list people your friends introduced you to
+  friends suggestions accept [--message TEXT] ID...|all
+                                add them and send them a friend request
+  friends suggestions dismiss ID...|all  drop them from the list
   friends block|unblock ID      block a friend or requester / lift a block
   friends blocked               list blocked people
   friends settings [--requests on|off]  allow friend requests

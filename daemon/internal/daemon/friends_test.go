@@ -289,3 +289,66 @@ func TestRequestViaToAPI(t *testing.T) {
 		t.Fatalf("via sent for a direct request: %s", raw)
 	}
 }
+
+// TestIntroduceFriends goes through an introduction over the control API:
+// Bob introduces Alice to Carol, Alice agrees and Carol accepts.
+func TestIntroduceFriends(t *testing.T) {
+	alice, bob, carol := startDaemon(t, ""), startDaemon(t, ""), startDaemon(t, "")
+	ids := map[*control.Client]api.Identity{}
+	for c, name := range map[*control.Client]string{alice: "Alice", bob: "Bob", carol: "Carol"} {
+		ids[c] = call[api.Identity](t, c, "identity.setName", api.SetNameParams{Name: name})
+	}
+	aID, bID, cID := ids[alice], ids[bob], ids[carol]
+	for _, c := range []*control.Client{alice, carol} {
+		call[api.Friend](t, c, "friends.add", api.FriendCodeParams{Code: bID.FriendCode})
+		call[api.Friend](t, bob, "friends.add", api.FriendCodeParams{Code: ids[c].FriendCode})
+	}
+	eventually(t, "Bob connected to both", func() bool {
+		a, _ := friendState(t, bob, aID.ID)
+		c, _ := friendState(t, bob, cID.ID)
+		return a.State == api.FriendOnline && c.State == api.FriendOnline
+	})
+	var events notifications
+	events.attach(alice)
+	call[api.SubscribeResult](t, alice, "daemon.subscribe", api.SubscribeParams{Topics: []string{"friend"}})
+
+	if err := bob.Call(ctxT(t), "friends.introduce", api.IntroduceParams{ID: aID.ID}, nil); rpcCode(err) != control.CodeInvalidParams {
+		t.Fatalf("nobody to introduce to: %v", err)
+	}
+	r := call[api.IntroduceResult](t, bob, "friends.introduce",
+		api.IntroduceParams{ID: aID.Fingerprint, To: []string{cID.ID}, Note: "You both climb"})
+	if r.State != api.IntroductionDelivered {
+		t.Fatalf("introduce %+v", r)
+	}
+	eventually(t, "event at Alice", func() bool {
+		return events.has(func(m string, _ json.RawMessage) bool { return m == "friend.suggestionsChanged" })
+	})
+	list := call[[]api.Suggestion](t, alice, "friends.suggestions", nil)
+	if len(list) != 1 || list[0].ID != cID.ID || list[0].Name != "Carol" || len(list[0].From) != 1 ||
+		list[0].From[0].By != bID.ID || list[0].From[0].Note != "You both climb" {
+		t.Fatalf("suggestions %+v", list)
+	}
+	if err := alice.Call(ctxT(t), "friends.acceptSuggestions", api.AcceptSuggestionsParams{IDs: []string{bID.ID}}, nil); rpcCode(err) != control.CodeNotFound {
+		t.Fatalf("accepting someone not suggested: %v", err)
+	}
+	if n := call[api.AcceptSuggestionsResult](t, alice, "friends.acceptSuggestions",
+		api.AcceptSuggestionsParams{IDs: []string{cID.Fingerprint}, Message: "Hi!"}); n.Added != 1 {
+		t.Fatalf("added %+v", n)
+	}
+	if f, _ := friendState(t, alice, cID.ID); f.SuggestedBy != bID.ID {
+		t.Fatalf("Carol at Alice: %+v", f)
+	}
+	var reqs []api.FriendRequest
+	eventually(t, "Carol's friend request", func() bool {
+		reqs = call[[]api.FriendRequest](t, carol, "friends.requests", nil)
+		return len(reqs) == 1
+	})
+	if q := reqs[0]; q.ID != aID.ID || q.Via != bID.ID || !q.Introduced || q.Note != "You both climb" || q.Message != "Hi!" {
+		t.Fatalf("request %+v", q)
+	}
+	call[api.Friend](t, carol, "friends.acceptRequest", api.FriendIDParams{ID: aID.ID})
+	eventually(t, "Alice and Carol online", func() bool {
+		f, _ := friendState(t, alice, cID.ID)
+		return f.State == api.FriendOnline
+	})
+}

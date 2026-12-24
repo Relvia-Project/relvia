@@ -292,6 +292,9 @@ type Friend struct {
 	// reach them itself ("" otherwise; absent from older daemons).
 	RequestSent bool   `json:"requestSent"`
 	RequestVia  string `json:"requestVia,omitempty"`
+	// SuggestedBy is the friend (an ID) who introduced them to us ("" if
+	// none did). IntroducedBy, below, is about the connection instead.
+	SuggestedBy string `json:"suggestedBy,omitempty"`
 	// LastError is why the last connection attempt failed.
 	LastError string `json:"lastError,omitempty"`
 	// Version is their Relvia version, while they're online ("" if their
@@ -380,6 +383,65 @@ type FriendRequest struct {
 	// through one rather than directly ("" otherwise; absent from older
 	// daemons).
 	Via string `json:"via,omitempty"`
+	// Introduced: Via suggested us to them, rather than just passing on
+	// their request. Note is what Via wrote about it, and Message what the
+	// requester wrote. All are absent from older daemons.
+	Introduced bool   `json:"introduced,omitempty"`
+	Note       string `json:"note,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+// IntroduceParams is the request of friends.introduce: suggest the friends
+// To to the friend ID, who may then send them a friend request. IDs may be
+// shortened as in FriendIDParams. Both the friend and To see the note.
+type IntroduceParams struct {
+	ID   string   `json:"id"`
+	To   []string `json:"to"`
+	Note string   `json:"note,omitempty"`
+}
+
+// States of an introduction.
+const (
+	IntroductionDelivered = "delivered" // the friend has it
+	IntroductionQueued    = "queued"    // sent when they next connect
+)
+
+// IntroduceResult is the result of friends.introduce.
+type IntroduceResult struct {
+	State string `json:"state"`
+}
+
+// Suggestion is an entry of friends.suggestions: someone our friends think
+// we may want to add.
+type Suggestion struct {
+	ID          string           `json:"id"`
+	Fingerprint string           `json:"fingerprint"`
+	Name        string           `json:"name"`
+	From        []SuggestionFrom `json:"from"` // newest first
+}
+
+// SuggestionFrom is one friend's suggestion of a person.
+type SuggestionFrom struct {
+	By         string    `json:"by"` // the friend's ID
+	Note       string    `json:"note"`
+	ReceivedAt time.Time `json:"receivedAt"`
+}
+
+// AcceptSuggestionsParams is the request of friends.acceptSuggestions: add
+// these people and send them a friend request with the message.
+type AcceptSuggestionsParams struct {
+	IDs     []string `json:"ids"`
+	Message string   `json:"message,omitempty"`
+}
+
+// AcceptSuggestionsResult is the result of friends.acceptSuggestions.
+type AcceptSuggestionsResult struct {
+	Added int `json:"added"`
+}
+
+// DismissSuggestionsParams is the request of friends.dismissSuggestions.
+type DismissSuggestionsParams struct {
+	IDs []string `json:"ids"`
 }
 
 // BlockedPeer is an entry of friends.blocked.

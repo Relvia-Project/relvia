@@ -328,11 +328,22 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 			from := r.Address
 			if r.Via != "" {
 				from = "via " + nameOr(names, r.Via, "a friend")
+				if r.Introduced {
+					from = "introduced by " + nameOr(names, r.Via, "a friend")
+				}
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Fingerprint, r.Name, from, r.ReceivedAt.Local().Format(time.DateTime))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
+		}
+		for _, r := range reqs {
+			if r.Message != "" {
+				fmt.Fprintf(out, "\n%s writes: %s\n", r.Name, r.Message)
+			}
+			if r.Note != "" {
+				fmt.Fprintf(out, "\n%s writes about %s: %s\n", nameOr(names, r.Via, "A friend"), r.Name, r.Note)
+			}
 		}
 		fmt.Fprintln(out, "\nAccept with: relvia friends accept ID   (reject, or block, likewise)")
 		return nil
@@ -361,6 +372,12 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 			return err
 		}
 		return call(g, "friends.rejectRequest", api.FriendIDParams{ID: args[1]}, nil)
+
+	case "introduce":
+		return friendsIntroduce(g, args[1:], out)
+
+	case "suggestions":
+		return friendsSuggestions(g, args[1:], out)
 
 	case "settings":
 		fs := flag.NewFlagSet("friends settings", flag.ContinueOnError)
@@ -393,6 +410,145 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 		return nil
 	}
 	return fmt.Errorf("unknown friends command %q (see relvia help)", args[0])
+}
+
+// friendsIntroduce suggests friends to another friend.
+func friendsIntroduce(g globals, args []string, out io.Writer) error {
+	usage := errors.New("usage: relvia friends introduce ID --to ID,...|all [--note TEXT]")
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return usage
+	}
+	fs := flag.NewFlagSet("friends introduce", flag.ContinueOnError)
+	to := fs.String("to", "", "the friends to introduce them to: IDs separated by commas, or all")
+	note := fs.String("note", "", "a note for everyone involved")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *to == "" || fs.NArg() != 0 {
+		return usage
+	}
+	p := api.IntroduceParams{ID: args[0], Note: *note}
+	if *to != "all" {
+		p.To = strings.Split(*to, ",")
+	} else {
+		var list []api.Friend
+		if err := call(g, "friends.list", nil, &list); err != nil {
+			return err
+		}
+		self, err := matchFriend(list, args[0])
+		if err != nil {
+			return err
+		}
+		p.ID = self.ID
+		for _, f := range list {
+			// Only people who have added us too can be introduced.
+			if f.ID != self.ID && f.LastSeenAt != nil {
+				p.To = append(p.To, f.ID)
+			}
+		}
+	}
+	var r api.IntroduceResult
+	if err := callNeeding(g, "friends.introduce", "friends.introduce", p, &r); err != nil {
+		return err
+	}
+	if r.State == api.IntroductionQueued {
+		fmt.Fprintln(out, "They're offline, and get the introduction when they next connect.")
+	} else {
+		fmt.Fprintln(out, "Sent. Those they agree to get a friend request from them.")
+	}
+	return nil
+}
+
+// matchFriend finds a friend by ID, fingerprint or the start of one.
+func matchFriend(list []api.Friend, s string) (api.Friend, error) {
+	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "-", "")) }
+	var found []api.Friend
+	for _, f := range list {
+		if len(plain(s)) >= 4 && (strings.HasPrefix(plain(f.ID), plain(s)) || strings.HasPrefix(plain(f.Fingerprint), plain(s))) {
+			found = append(found, f)
+		}
+	}
+	if len(found) != 1 {
+		return api.Friend{}, fmt.Errorf("%d friends match %q; give their ID or fingerprint", len(found), s)
+	}
+	return found[0], nil
+}
+
+// friendsSuggestions lists or answers the people friends suggested.
+func friendsSuggestions(g globals, args []string, out io.Writer) error {
+	const need = "friends.introduce"
+	var list []api.Suggestion
+	if err := callNeeding(g, need, "friends.suggestions", nil, &list); err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		if len(list) == 0 {
+			fmt.Fprintln(out, "Nobody has been suggested to you.")
+			return nil
+		}
+		names, err := friendNames(g)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "FINGERPRINT\tNAME\tSUGGESTED BY\tRECEIVED")
+		var notes []string
+		for _, s := range list {
+			var by []string
+			for _, from := range s.From {
+				name := nameOr(names, from.By, "a friend")
+				by = append(by, name)
+				if n := name + " writes: " + from.Note; from.Note != "" && !slices.Contains(notes, n) {
+					notes = append(notes, n)
+				}
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Fingerprint, s.Name, strings.Join(by, ", "),
+				s.From[0].ReceivedAt.Local().Format(time.DateTime))
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		for _, n := range notes {
+			fmt.Fprintf(out, "\n%s\n", n)
+		}
+		fmt.Fprintln(out, "\nSend them a friend request with: relvia friends suggestions accept ID...|all   (or dismiss)")
+		return nil
+	}
+	usage := errors.New("usage: relvia friends suggestions [accept [--message TEXT] ID...|all | dismiss ID...|all]")
+	if args[0] != "accept" && args[0] != "dismiss" {
+		return usage
+	}
+	fs := flag.NewFlagSet("friends suggestions", flag.ContinueOnError)
+	message := ""
+	if args[0] == "accept" {
+		fs.StringVar(&message, "message", "", "a message to go with your friend requests")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	ids := fs.Args()
+	if len(ids) == 0 {
+		return usage
+	}
+	if len(ids) == 1 && ids[0] == "all" {
+		ids = nil
+		for _, s := range list {
+			ids = append(ids, s.ID)
+		}
+	}
+	if args[0] == "dismiss" {
+		return callNeeding(g, need, "friends.dismissSuggestions", api.DismissSuggestionsParams{IDs: ids}, nil)
+	}
+	var r api.AcceptSuggestionsResult
+	if err := callNeeding(g, need, "friends.acceptSuggestions", api.AcceptSuggestionsParams{IDs: ids, Message: message}, &r); err != nil {
+		return err
+	}
+	if r.Added == 1 {
+		fmt.Fprintln(out, "Added 1 person. Your friend request is passed on to them.")
+	} else {
+		fmt.Fprintf(out, "Added %d people. Your friend requests are passed on to them.\n", r.Added)
+	}
+	return nil
 }
 
 // sharedText summarizes what a friend shares with us.
