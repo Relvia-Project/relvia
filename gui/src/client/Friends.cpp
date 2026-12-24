@@ -79,6 +79,7 @@ Friend Friend::fromJson(const QJsonObject &o)
     f.addedAt = time(o, "addedAt"_L1);
     f.requestSent = o.value("requestSent"_L1).toBool();
     f.requestVia = o.value("requestVia"_L1).toString();
+    f.suggestedBy = o.value("suggestedBy"_L1).toString();
     f.lastError = o.value("lastError"_L1).toString();
     f.version = o.value("version"_L1).toString();
     f.sharedFiles = o.value("sharedFiles"_L1).toInteger();
@@ -108,7 +109,24 @@ FriendRequest FriendRequest::fromJson(const QJsonObject &o)
     r.address = o.value("address"_L1).toString();
     r.receivedAt = time(o, "receivedAt"_L1);
     r.via = o.value("via"_L1).toString();
+    r.introduced = o.value("introduced"_L1).toBool();
+    r.note = o.value("note"_L1).toString();
+    r.message = o.value("message"_L1).toString();
     return r;
+}
+
+Suggestion Suggestion::fromJson(const QJsonObject &o)
+{
+    Suggestion s;
+    s.id = o.value("id"_L1).toString();
+    s.fingerprint = o.value("fingerprint"_L1).toString();
+    s.name = o.value("name"_L1).toString();
+    const QJsonArray from = o.value("from"_L1).toArray();
+    for (const QJsonValue &v : from) {
+        const QJsonObject f = v.toObject();
+        s.from.append({f.value("by"_L1).toString(), f.value("note"_L1).toString(), time(f, "receivedAt"_L1)});
+    }
+    return s;
 }
 
 BlockedPeer BlockedPeer::fromJson(const QJsonObject &o)

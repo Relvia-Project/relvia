@@ -4,8 +4,10 @@
 #include "client/FriendsService.h"
 #include "models/FriendsModel.h"
 #include "views/AddFriendDialog.h"
+#include "views/IntroduceDialog.h"
 #include "views/LeftEdgeResize.h"
 #include "views/MyCodeDialog.h"
+#include "views/SuggestionsDialog.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -37,9 +39,12 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     , m_service(service)
     , m_model(new FriendsModel(service, this))
     , m_proxy(new QSortFilterProxyModel(this))
+    , m_suggestionsBox(new QGroupBox(tr("Introductions"), this))
+    , m_suggestionsLabel(new QLabel(this))
     , m_requestsBox(new QGroupBox(tr("Friend requests"), this))
     , m_requestsLabel(new QLabel(this))
     , m_requests(new QTreeWidget(this))
+    , m_requestTexts(new QLabel(this))
     , m_accept(new QPushButton(tr("&Accept"), this))
     , m_reject(new QPushButton(tr("Re&ject"), this))
     , m_blockRequest(new QPushButton(tr("B&lock"), this))
@@ -63,6 +68,22 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     top->addWidget(add);
     top->addWidget(myCode);
 
+    // --- Introductions --------------------------------------------------
+    m_suggestionsLabel->setObjectName(QStringLiteral("suggestionsText"));
+    m_suggestionsLabel->setTextFormat(Qt::PlainText);
+    m_suggestionsLabel->setWordWrap(true);
+    auto *review = new QPushButton(tr("Re&view…"), this);
+    review->setToolTip(tr("See who they are, and choose whom to send a friend request"));
+    auto *dismiss = new QPushButton(tr("Dis&miss"), this);
+    dismiss->setToolTip(tr("Drop these introductions. Nobody is told."));
+    connect(review, &QPushButton::clicked, this, &FriendsPage::reviewSuggestions);
+    connect(dismiss, &QPushButton::clicked, this, &FriendsPage::dismissSuggestions);
+    auto *suggestionsLayout = new QHBoxLayout(m_suggestionsBox);
+    suggestionsLayout->addWidget(m_suggestionsLabel, 1);
+    suggestionsLayout->addWidget(review);
+    suggestionsLayout->addWidget(dismiss);
+    m_suggestionsBox->hide();
+
     // --- Requests -------------------------------------------------------
     m_requestsLabel->setWordWrap(true);
     m_requests->setHeaderLabels({tr("Name"), tr("Fingerprint"), tr("From"), tr("Received")});
@@ -78,6 +99,11 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_requests->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_requests->setAccessibleName(tr("Friend requests"));
     connect(m_requests, &QTreeWidget::itemSelectionChanged, this, &FriendsPage::updateActions);
+    connect(m_requests, &QTreeWidget::itemSelectionChanged, this, &FriendsPage::updateRequestTexts);
+    m_requestTexts->setObjectName(QStringLiteral("requestTexts"));
+    m_requestTexts->setTextFormat(Qt::PlainText);
+    m_requestTexts->setWordWrap(true);
+    m_requestTexts->setTextInteractionFlags(Qt::TextSelectableByMouse);
     connect(m_accept, &QPushButton::clicked, this, &FriendsPage::acceptRequest);
     connect(m_reject, &QPushButton::clicked, this, &FriendsPage::rejectRequest);
     connect(m_blockRequest, &QPushButton::clicked, this, &FriendsPage::blockRequest);
@@ -98,6 +124,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     auto *requestsLayout = new QVBoxLayout(m_requestsBox);
     requestsLayout->addWidget(m_requestsLabel);
     requestsLayout->addLayout(requestsRow);
+    requestsLayout->addWidget(m_requestTexts);
     m_requestsBox->hide();
 
     // --- Friend list ----------------------------------------------------
@@ -147,6 +174,8 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_view->addAction(m_removeAction);
     connect(m_renameAction, &QAction::triggered, this, &FriendsPage::renameSelected);
     m_limitsAction = new QAction(tr("Speed &Limits…"), this);
+    m_introduceAction = new QAction(tr("&Introduce To…"), this);
+    connect(m_introduceAction, &QAction::triggered, this, &FriendsPage::introduceSelected);
     connect(m_limitsAction, &QAction::triggered, this, &FriendsPage::limitsSelected);
     connect(m_removeAction, &QAction::triggered, this, &FriendsPage::removeSelected);
     connect(m_blockAction, &QAction::triggered, this, &FriendsPage::blockSelected);
@@ -158,8 +187,10 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
         if (!m_view->indexAt(pos).isValid())
             return;
         QMenu menu(this);
+        menu.setToolTipsVisible(true);
         menu.addAction(m_browseAction);
         menu.setDefaultAction(m_browseAction);
+        menu.addAction(m_introduceAction);
         menu.addSeparator();
         menu.addAction(m_renameAction);
         menu.addAction(m_limitsAction);
@@ -198,15 +229,20 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(top);
+    layout->addWidget(m_suggestionsBox);
     layout->addWidget(m_requestsBox);
     layout->addWidget(m_listStack, 1);
     layout->addLayout(listButtons);
 
     connect(m_service, &FriendsService::requestsChanged, this, &FriendsPage::updateRequests);
+    connect(m_service, &FriendsService::suggestionsChanged, this, &FriendsPage::updateSuggestions);
+    // The friends' names.
+    connect(m_service, &FriendsService::friendsReset, this, &FriendsPage::updateSuggestions);
     connect(m_service, &FriendsService::friendsReset, this, &FriendsPage::updateEmptyState);
     connect(m_service, &FriendsService::loadedChanged, this, &FriendsPage::updateEmptyState);
     connect(m_model, &QAbstractItemModel::dataChanged, this, &FriendsPage::updateActions);
     updateRequests();
+    updateSuggestions();
     updateEmptyState();
     updateActions();
 }
@@ -269,8 +305,9 @@ void FriendsPage::updateRequests()
     if (!m_requests->currentItem() && m_requests->topLevelItemCount() > 0)
         m_requests->setCurrentItem(m_requests->topLevelItem(0));
     m_requestsLabel->setText(
-        tr("These people added you and want to connect. Only accept people you know: if a name "
-           "looks familiar but you're not sure, ask them for their fingerprint."));
+        tr("These people added you and want to connect. Only accept people you know, or "
+           "whom a friend you trust introduced. If a name looks familiar but you're not sure, ask "
+           "them for their fingerprint."));
     m_requestsBox->setTitle(tr("Friend requests (%1)").arg(reqs.size()));
     // Show up to four rows without wasting space on one.
     const int rowH = m_requests->sizeHintForRow(0) > 0 ? m_requests->sizeHintForRow(0)
@@ -279,7 +316,59 @@ void FriendsPage::updateRequests()
     m_requests->setFixedHeight(m_requests->header()->sizeHint().height() + rows * rowH
                                + 2 * m_requests->frameWidth() + 2);
     m_requestsBox->setVisible(!reqs.isEmpty());
+    updateRequestTexts();
     updateActions();
+}
+
+void FriendsPage::updateRequestTexts()
+{
+    QStringList lines;
+    const QString id = selectedRequestId();
+    for (const FriendRequest &r : m_service->requests()) {
+        if (r.id != id)
+            continue;
+        if (!r.message.isEmpty())
+            lines.append(tr("%1 writes: %2").arg(r.displayName(), r.message));
+        if (!r.note.isEmpty())
+            lines.append(tr("%1 writes: %2").arg(m_service->nameOf(r.via), r.note));
+    }
+    m_requestTexts->setText(lines.join(u'\n'));
+    m_requestTexts->setVisible(!lines.isEmpty());
+}
+
+void FriendsPage::updateSuggestions()
+{
+    m_suggestionsLabel->setText(m_service->suggestionsText());
+    m_suggestionsBox->setVisible(!m_service->suggestions().isEmpty());
+}
+
+void FriendsPage::reviewSuggestions()
+{
+    SuggestionsDialog(m_service, this).exec();
+}
+
+void FriendsPage::dismissSuggestions()
+{
+    QStringList ids;
+    for (const Suggestion &s : m_service->suggestions())
+        ids.append(s.id);
+    m_service->dismissSuggestions(ids, this, [this](const RpcError *e) {
+        if (e)
+            showError(tr("Couldn't dismiss the introductions."), e->message);
+    });
+}
+
+void FriendsPage::introduceSelected()
+{
+    const QString name = currentName();
+    IntroduceDialog dlg(m_service, currentId(), this);
+    if (dlg.exec() != QDialog::Accepted || !dlg.isQueued())
+        return;
+    QMessageBox box(QMessageBox::Information, tr("Introduce Friends"),
+                    tr("%1 is offline.").arg(name), QMessageBox::Ok, this);
+    box.setTextFormat(Qt::PlainText);
+    box.setInformativeText(tr("They get your introduction when they next connect to you."));
+    box.exec();
 }
 
 void FriendsPage::updateActions()
@@ -288,6 +377,13 @@ void FriendsPage::updateActions()
     for (QAction *a : {m_browseAction, m_renameAction, m_limitsAction, m_removeAction, m_blockAction,
                        m_copyFingerprintAction})
         a->setEnabled(hasFriend);
+    const bool canIntroduce = m_service->canIntroduce();
+    const bool hasOthers = canIntroduce && !m_service->introducible(currentId()).isEmpty();
+    m_introduceAction->setEnabled(hasOthers);
+    m_introduceAction->setToolTip(
+        !canIntroduce ? tr("Needs a newer version of the Relvia daemon")
+        : !hasOthers  ? tr("You can introduce friends to each other once you've been connected to both")
+                      : tr("Suggest other friends of yours to them"));
     m_rename->setEnabled(hasFriend);
     m_remove->setEnabled(hasFriend);
     m_block->setEnabled(hasFriend);

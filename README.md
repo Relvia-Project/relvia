@@ -206,6 +206,21 @@ old address), a friend you both have can pass the request on. It then shows "Via
 friend's name, and they only do this for people who are their friends too. They can't send
 requests in anyone else's name. On their side, the request reads "sent through" that friend.
 
+#### Introduce friends to each other
+
+If two of your friends don't know each other yet, you can introduce them, and nobody has to send
+a friend code. Right-click a friend on the **Friends** tab, choose **Introduce To…**, tick the
+people you want them to meet, and add a note if you like.
+
+That friend sees who you want them to meet and chooses whom to send a friend request, with a
+message of their own. The people you picked hear of it only then, as a normal friend request marked
+"Introduced by" and your name, and accept it or not. Until they do, nobody learns their address.
+Your Relvia passes the requests on, so all of you need to be online for them to arrive; if someone
+isn't, it's tried again later. You can only introduce friends you've been connected to before, and
+the friend you introduce needs a version of Relvia that has this feature.
+
+On a server without a window, use `relvia friends introduce` and `relvia friends suggestions`.
+
 ### 4. Find and download files
 
 - **Search** looks through the files of all your friends, including those who are offline right
@@ -261,8 +276,8 @@ can't. Relvia keeps totals only, not who downloaded what. It also shows the tota
 you and your friends share, with identical files counted once. That is calculated from the file
 lists on your computer each time you open the window.
 
-**Notifications** tell you when a download finishes, a friend comes online or someone sends a
-friend request. Click one to open what it's about.
+**Notifications** tell you when a download finishes, a friend comes online, someone sends a
+friend request or a friend introduces you to someone. Click one to open what it's about.
 
 ## Connecting to friends
 
@@ -288,7 +303,7 @@ a third friend. Relaying is on by default, capped at 1 MiB/s, and can be turned 
 
 Introductions also pass on friend requests: when a friend of yours adds someone else you know,
 and can't reach them, your Relvia passes their request on. Turning off introductions in
-**Settings ▸ Network** turns this off too.
+**Settings ▸ Network** turns this off too, and you can't introduce friends to each other then.
 
 ## Back up your identity
 

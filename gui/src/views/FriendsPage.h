@@ -31,6 +31,8 @@ Q_SIGNALS:
 
 private:
     void updateRequests();
+    void updateSuggestions();
+    void updateRequestTexts();
     void updateEmptyState();
     void updateActions();
     void selectPending();
@@ -41,6 +43,9 @@ private:
     void removeSelected();
     void blockSelected();
     void copyFingerprint();
+    void introduceSelected();
+    void reviewSuggestions();
+    void dismissSuggestions();
     QString selectedRequestId() const;
     void acceptRequest();
     void rejectRequest();
@@ -52,9 +57,13 @@ private:
     FriendsModel *m_model;
     QSortFilterProxyModel *m_proxy;
 
+    QGroupBox *m_suggestionsBox;
+    QLabel *m_suggestionsLabel;
+
     QGroupBox *m_requestsBox;
     QLabel *m_requestsLabel;
     QTreeWidget *m_requests;
+    QLabel *m_requestTexts; // what came with the selected request
     QPushButton *m_accept;
     QPushButton *m_reject;
     QPushButton *m_blockRequest;
@@ -70,6 +79,7 @@ private:
     QAction *m_copyFingerprintAction;
     QAction *m_browseAction;
     QAction *m_limitsAction;
+    QAction *m_introduceAction;
     QPushButton *m_rename;
     QPushButton *m_remove;
     QPushButton *m_block;

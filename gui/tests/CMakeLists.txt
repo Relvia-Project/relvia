@@ -50,6 +50,20 @@ target_link_libraries(tst_browsepage PRIVATE relvia_client relvia_models Qt6::Wi
 add_test(NAME browsepage COMMAND tst_browsepage)
 set_tests_properties(browsepage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
+qt_add_executable(tst_friendspage
+    tst_friendspage.cpp
+    ../src/views/AddFriendDialog.cpp
+    ../src/views/FriendsPage.cpp
+    ../src/views/IntroduceDialog.cpp
+    ../src/views/LeftEdgeResize.cpp
+    ../src/views/MyCodeDialog.cpp
+    ../src/views/SuggestionsDialog.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_friendspage PRIVATE ../src)
+target_link_libraries(tst_friendspage PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME friendspage COMMAND tst_friendspage)
+set_tests_properties(friendspage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
 qt_add_executable(tst_leftedgeresize
     tst_leftedgeresize.cpp
     ../src/views/LeftEdgeResize.cpp)

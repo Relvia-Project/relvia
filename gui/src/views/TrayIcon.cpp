@@ -66,6 +66,8 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
             m_online.clear();
             m_requests.clear();
             m_requestsKnown = false;
+            m_suggestions.clear();
+            m_suggestionsKnown = false;
         }
         updateState();
     });
@@ -75,6 +77,7 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
     connect(m_friends, &FriendsService::friendsReset, this, &TrayIcon::onFriendsReset);
     connect(m_friends, &FriendsService::friendUpdated, this, &TrayIcon::onFriendUpdated);
     connect(m_friends, &FriendsService::requestsChanged, this, &TrayIcon::onRequestsChanged);
+    connect(m_friends, &FriendsService::suggestionsChanged, this, &TrayIcon::onSuggestionsChanged);
     connect(AppSettings::instance(), &AppSettings::changed, this, &TrayIcon::updateVisibility);
 
     if (m_client->state() == DaemonClient::State::Connected)
@@ -244,6 +247,24 @@ void TrayIcon::onRequestsChanged()
     notify({Clicked::Request}, tr("Friend request"),
            fresh.size() == 1 ? tr("%1 wants to be your friend.").arg(fresh.first())
                              : tr("%n people want to be your friend.", nullptr, int(fresh.size())));
+}
+
+void TrayIcon::onSuggestionsChanged()
+{
+    QSet<QString> now;
+    bool fresh = false;
+    for (const Suggestion &s : m_friends->suggestions()) {
+        for (const Suggestion::From &from : s.from) {
+            const QString key = s.id + u'/' + from.by;
+            now.insert(key);
+            fresh = fresh || !m_suggestions.contains(key);
+        }
+    }
+    fresh = fresh && m_suggestionsKnown;
+    m_suggestions = now;
+    m_suggestionsKnown = true;
+    if (fresh && AppSettings::instance()->notifyRequests())
+        notify({Clicked::Request}, tr("Introduction"), m_friends->suggestionsText());
 }
 
 void TrayIcon::open(const Target &target)

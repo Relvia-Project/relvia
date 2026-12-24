@@ -22,6 +22,9 @@ public:
     // Called with nullptr on success, or the error.
     using Done = std::function<void(const RpcError *error)>;
 
+    // The longest note or message the daemon takes.
+    static constexpr int MaxTextLength = 300;
+
     explicit FriendsService(DaemonClient *client, QObject *parent = nullptr);
 
     // True once the first full load after connecting has finished.
@@ -29,9 +32,18 @@ public:
     const Identity &identity() const { return m_identity; }
     const QList<Friend> &friends() const { return m_friends; }
     const QList<FriendRequest> &requests() const { return m_requests; }
+    // The people our friends want to introduce us to.
+    const QList<Suggestion> &suggestions() const { return m_suggestions; }
+    bool isSuggested(const QString &id) const;
+    // Who wants to introduce us to whom, as a sentence ("" if nobody does).
+    QString suggestionsText() const;
+    // Requests and suggestions waiting for an answer.
+    qsizetype pendingCount() const { return m_requests.size() + m_suggestions.size(); }
     bool acceptRequests() const { return m_acceptRequests; }
     int onlineCount() const;
     const Friend *findFriend(const QString &id) const;
+    // A friend's name, or "a friend" if they aren't one any more.
+    QString nameOf(const QString &id) const;
     // The connected daemon's Relvia version, to compare friends' with.
     QString daemonVersion() const;
     // Whether a friend runs a newer Relvia release than our daemon (as they
@@ -53,6 +65,17 @@ public:
     // Whether the daemon has friends.rejectAll (added after API version 1).
     bool canRejectAll() const;
     void rejectAllRequests(QObject *context, Done done);
+    // Whether the daemon can introduce friends to each other (added after
+    // API version 1).
+    bool canIntroduce() const;
+    // The friends that friend can be introduced to: the others who have
+    // added us too. Empty if they themselves haven't.
+    QList<Friend> introducible(const QString &id) const;
+    // done's queued says the friend is offline and gets it later.
+    void introduce(const QString &id, const QStringList &to, const QString &note, QObject *context,
+                   std::function<void(bool queued, const RpcError *error)> done);
+    void acceptSuggestions(const QStringList &ids, const QString &message, QObject *context, Done done);
+    void dismissSuggestions(const QStringList &ids, QObject *context, Done done);
     void setName(const QString &name, QObject *context, Done done);
     void setAcceptRequests(bool on, QObject *context, Done done);
     void fetchBlocked(QObject *context, std::function<void(const QList<BlockedPeer> &)> onResult);
@@ -78,6 +101,7 @@ Q_SIGNALS:
     // friends()[index] changed in place (state, latency, name).
     void friendUpdated(int index);
     void requestsChanged();
+    void suggestionsChanged();
     void settingsChanged();
     void blockedChanged();
     // Online count or friend count may have changed.
@@ -88,6 +112,7 @@ private:
     void onNotification(const QString &method, const QJsonValue &params);
     void refreshFriends();
     void refreshRequests();
+    void refreshSuggestions();
     void refreshIdentity();
     void simpleCall(const QString &method, const QJsonObject &params, QObject *context, Done done);
     void markPartLoaded();
@@ -103,5 +128,6 @@ private:
     Identity m_identity;
     QList<Friend> m_friends;
     QList<FriendRequest> m_requests;
+    QList<Suggestion> m_suggestions;
     bool m_acceptRequests = true;
 };

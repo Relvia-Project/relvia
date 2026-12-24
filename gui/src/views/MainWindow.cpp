@@ -144,6 +144,7 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
             });
     connect(m_friends, &FriendsService::loadedChanged, this, &MainWindow::updateFriendsSummary);
     connect(m_friends, &FriendsService::requestsChanged, this, &MainWindow::updateFriendsSummary);
+    connect(m_friends, &FriendsService::suggestionsChanged, this, &MainWindow::updateFriendsSummary);
 
     m_tray = new TrayIcon(m_client, m_friends, m_transfers, m_files, this);
     connect(m_tray, &TrayIcon::showWindowRequested, this, &MainWindow::bringToFront);
@@ -415,9 +416,9 @@ void MainWindow::updateFriendsSummary()
                                           : total == 1 ? tr("%1/1 friend online").arg(online)
                                                        : tr("%1/%2 friends online").arg(online).arg(total));
     }
-    // Show pending requests on the tab.
+    // Show pending requests and introductions on the tab.
     if (m_friendsRow >= 0) {
-        const qsizetype pending = show ? m_friends->requests().size() : 0;
+        const qsizetype pending = show ? m_friends->pendingCount() : 0;
         m_tabs->setTabText(m_friendsRow, pending > 0 ? tr("Friends (%1)").arg(pending) : tr("Friends"));
     }
 }

@@ -35,6 +35,42 @@ const Friend *FriendsService::findFriend(const QString &id) const
     return nullptr;
 }
 
+QString FriendsService::nameOf(const QString &id) const
+{
+    const Friend *f = findFriend(id);
+    return f ? f->displayName() : tr("a friend");
+}
+
+bool FriendsService::isSuggested(const QString &id) const
+{
+    return std::any_of(m_suggestions.begin(), m_suggestions.end(),
+                       [&](const Suggestion &s) { return s.id == id; });
+}
+
+QString FriendsService::suggestionsText() const
+{
+    if (m_suggestions.isEmpty())
+        return {};
+    QStringList by;
+    for (const Suggestion &s : m_suggestions) {
+        for (const Suggestion::From &from : s.from) {
+            if (!by.contains(from.by))
+                by.append(from.by);
+        }
+    }
+    const int n = int(m_suggestions.size());
+    if (by.size() == 1) {
+        const Friend *f = findFriend(by.first());
+        const QString name = f ? f->displayName() : tr("A friend");
+        // One arg() call each, as a name may contain "%2" itself.
+        return n == 1 ? tr("%1 wants to introduce you to %2.").arg(name, m_suggestions.first().displayName())
+                      : tr("%1 wants to introduce you to %n people.", nullptr, n).arg(name);
+    }
+    return n == 1 ? tr("%1 friends want to introduce you to %2.")
+                        .arg(QString::number(by.size()), m_suggestions.first().displayName())
+                  : tr("%1 friends want to introduce you to %n people.", nullptr, n).arg(by.size());
+}
+
 QString FriendsService::daemonVersion() const
 {
     return m_client->state() == DaemonClient::State::Connected ? m_client->status().version : QString();
@@ -58,8 +94,10 @@ void FriendsService::onClientState()
         m_identity = {};
         m_friends.clear();
         m_requests.clear();
+        m_suggestions.clear();
         Q_EMIT friendsReset();
         Q_EMIT requestsChanged();
+        Q_EMIT suggestionsChanged();
         Q_EMIT identityChanged();
         Q_EMIT summaryChanged();
         if (wasLoaded)
@@ -81,6 +119,10 @@ void FriendsService::refresh()
     refreshIdentity();
     refreshFriends();
     refreshRequests();
+    if (canIntroduce()) {
+        ++m_pendingLoads;
+        refreshSuggestions();
+    }
     const quint64 gen = m_generation;
     m_client->rpc()->call(u"friends.getSettings"_s, QJsonValue(), this,
                           [this, gen](const QJsonValue &v) {
@@ -145,6 +187,21 @@ void FriendsService::refreshRequests()
     });
 }
 
+void FriendsService::refreshSuggestions()
+{
+    const quint64 gen = m_generation;
+    m_client->rpc()->call(u"friends.suggestions"_s, QJsonValue(), this, [this, gen](const QJsonValue &v) {
+        if (gen != m_generation)
+            return;
+        m_suggestions.clear();
+        const QJsonArray a = v.toArray();
+        for (const QJsonValue &s : a)
+            m_suggestions.append(Suggestion::fromJson(s.toObject()));
+        Q_EMIT suggestionsChanged();
+        markPartLoaded();
+    });
+}
+
 void FriendsService::onNotification(const QString &method, const QJsonValue &params)
 {
     if (!m_connected)
@@ -167,6 +224,8 @@ void FriendsService::onNotification(const QString &method, const QJsonValue &par
         refreshFriends();
     } else if (method == "friend.requestsChanged"_L1) {
         refreshRequests();
+    } else if (method == "friend.suggestionsChanged"_L1) {
+        refreshSuggestions();
     } else if (method == "friend.blockedChanged"_L1) {
         Q_EMIT blockedChanged();
     } else if (method == "friend.settingsChanged"_L1) {
@@ -275,6 +334,56 @@ bool FriendsService::canRejectAll() const
 void FriendsService::rejectAllRequests(QObject *context, Done done)
 {
     simpleCall(u"friends.rejectAll"_s, QJsonObject(), context, std::move(done));
+}
+
+bool FriendsService::canIntroduce() const
+{
+    return m_client->status().has("friends.introduce"_L1);
+}
+
+QList<Friend> FriendsService::introducible(const QString &id) const
+{
+    // Someone we were never connected to may not have added us.
+    const auto known = [](const Friend &f) { return f.isOnline() || f.lastSeenAt.isValid(); };
+    const Friend *who = findFriend(id);
+    QList<Friend> out;
+    if (!who || !known(*who))
+        return out;
+    for (const Friend &f : m_friends) {
+        if (f.id != id && known(f))
+            out.append(f);
+    }
+    return out;
+}
+
+void FriendsService::introduce(const QString &id, const QStringList &to, const QString &note,
+                               QObject *context,
+                               std::function<void(bool queued, const RpcError *error)> done)
+{
+    if (!m_connected) {
+        const RpcError e{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}};
+        done(false, &e);
+        return;
+    }
+    m_client->rpc()->call(
+        u"friends.introduce"_s,
+        QJsonObject{{u"id"_s, id}, {u"to"_s, QJsonArray::fromStringList(to)}, {u"note"_s, note}}, context,
+        [done](const QJsonValue &v) { done(v.toObject().value("state"_L1).toString() == "queued"_L1, nullptr); },
+        [done](const RpcError &e) { done(false, &e); });
+}
+
+void FriendsService::acceptSuggestions(const QStringList &ids, const QString &message, QObject *context,
+                                       Done done)
+{
+    simpleCall(u"friends.acceptSuggestions"_s,
+               QJsonObject{{u"ids"_s, QJsonArray::fromStringList(ids)}, {u"message"_s, message}}, context,
+               std::move(done));
+}
+
+void FriendsService::dismissSuggestions(const QStringList &ids, QObject *context, Done done)
+{
+    simpleCall(u"friends.dismissSuggestions"_s, QJsonObject{{u"ids"_s, QJsonArray::fromStringList(ids)}},
+               context, std::move(done));
 }
 
 void FriendsService::setName(const QString &name, QObject *context, Done done)

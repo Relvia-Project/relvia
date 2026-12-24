@@ -3,6 +3,7 @@
 
 #include <QDateTime>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -64,6 +65,9 @@ struct Friend
     // The friend who passed our request on, when our own connection didn't
     // reach them ("" otherwise, and from older daemons).
     QString requestVia;
+    // The friend who introduced them to us ("" if none). introducedBy, below,
+    // is about the connection instead.
+    QString suggestedBy;
     QString lastError;
     QString version; // their Relvia version, while online ("" if unknown)
     // Our copy of their file list.
@@ -112,10 +116,35 @@ struct FriendRequest
     // The friend who passed the request on, when it came through one ("" if
     // it came directly, and from older daemons).
     QString via;
+    // Whether that friend introduced us to them, rather than just passing on
+    // their request, and what they wrote about it; and what the requester
+    // wrote.
+    bool introduced = false;
+    QString note;
+    QString message;
 
     // Their name, or who they are if they gave none.
     QString displayName() const { return name.isEmpty() ? fingerprint : name; }
     static FriendRequest fromJson(const QJsonObject &o);
+};
+
+// friends.suggestions entry: someone our friends want to introduce us to
+struct Suggestion
+{
+    struct From
+    {
+        QString by; // the friend's ID
+        QString note;
+        QDateTime receivedAt;
+    };
+
+    QString id;
+    QString fingerprint;
+    QString name;
+    QList<From> from; // newest first
+
+    QString displayName() const { return name.isEmpty() ? fingerprint : name; }
+    static Suggestion fromJson(const QJsonObject &o);
 };
 
 // friends.blocked entry

@@ -127,6 +127,9 @@ private Q_SLOTS:
         QCOMPARE(FriendsModel::requestFromText(passed, &f), u"Via Bob"_s);
         QCOMPARE(FriendsModel::requestFromText(passed, nullptr), u"Via a friend"_s);
         QVERIFY(FriendsModel::requestFromToolTip(passed, &f).startsWith(u"Bob passed this request on"_s));
+        FriendRequest introduced = passed;
+        introduced.introduced = true;
+        QCOMPARE(FriendsModel::requestFromText(introduced, &f), u"Introduced by Bob"_s);
 
         // Reachability, and how the connection was made.
         QCOMPARE(f.reach, u"unknown"_s);
@@ -280,6 +283,46 @@ private Q_SLOTS:
         QVERIFY(QTest::qWaitFor([&] { return a.requests().size() == 2; }, 10000));
         QVERIFY(wait([&](auto done) { a.rejectAllRequests(nullptr, done); }));
         QVERIFY(QTest::qWaitFor([&] { return a.requests().isEmpty(); }, 5000));
+    }
+
+    // Bob introduces Alice to Carol, through three real daemons.
+    void introduce()
+    {
+        if (DaemonProcess::executable().isEmpty())
+            QSKIP("set RELVIA_DAEMON to a relviad binary to run end-to-end tests");
+        DaemonProcess alice, bob, carol;
+        QVERIFY(alice.start());
+        QVERIFY(bob.start());
+        QVERIFY(carol.start());
+        FriendsService a(alice.local.get()), b(bob.local.get()), c(carol.local.get());
+        QVERIFY(QTest::qWaitFor([&] { return a.isLoaded() && b.isLoaded() && c.isLoaded(); }, 10000));
+        QVERIFY(b.canIntroduce());
+        QVERIFY(wait([&](auto done) { c.setName(u"Carol"_s, nullptr, done); }));
+        const QString aId = a.identity().id, bId = b.identity().id, cId = c.identity().id;
+        QVERIFY(wait([&](auto done) { a.addFriend(b.identity().friendCode, u"Bob"_s, nullptr, done); }));
+        QVERIFY(wait([&](auto done) { c.addFriend(b.identity().friendCode, u"Bob"_s, nullptr, done); }));
+        QVERIFY(wait([&](auto done) { b.addFriend(a.identity().friendCode, u"Alice"_s, nullptr, done); }));
+        QVERIFY(b.introducible(aId).isEmpty());
+        QVERIFY(wait([&](auto done) { b.addFriend(c.identity().friendCode, u"Carrie"_s, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return b.onlineCount() == 2 && b.introducible(aId).size() == 1; }, 20000));
+
+        QVERIFY(wait([&](auto done) {
+            b.introduce(aId, {cId}, u"You both climb"_s, nullptr, [done](bool queued, const RpcError *e) {
+                QVERIFY(!queued);
+                done(e);
+            });
+        }));
+        QVERIFY(QTest::qWaitFor([&] { return a.suggestions().size() == 1; }, 10000));
+        // The name Carol chose, not Bob's for her.
+        QCOMPARE(a.suggestionsText(), u"Bob wants to introduce you to Carol."_s);
+        QVERIFY(wait([&](auto done) { a.acceptSuggestions({cId}, u"Hi!"_s, nullptr, done); }));
+        QVERIFY(QTest::qWaitFor([&] { return a.suggestions().isEmpty() && c.requests().size() == 1; }, 20000));
+        const FriendRequest r = c.requests().first();
+        QCOMPARE(r.id, aId);
+        QCOMPARE(r.via, bId);
+        QVERIFY(r.introduced);
+        QCOMPARE(r.note, u"You both climb"_s);
+        QCOMPARE(r.message, u"Hi!"_s);
     }
 
     // Alice's identity moves to Bob's daemon, which restarts with it; the

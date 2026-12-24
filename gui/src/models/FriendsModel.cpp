@@ -115,6 +115,8 @@ QString FriendsModel::requestFromText(const FriendRequest &r, const Friend *via)
 {
     if (r.via.isEmpty())
         return r.address;
+    if (r.introduced)
+        return via ? tr("Introduced by %1").arg(via->displayName()) : tr("Introduced by a friend");
     return via ? tr("Via %1").arg(via->displayName()) : tr("Via a friend");
 }
 
@@ -123,6 +125,10 @@ QString FriendsModel::requestFromToolTip(const FriendRequest &r, const Friend *v
     if (r.via.isEmpty())
         return {};
     const QString name = via ? via->displayName() : tr("A friend");
+    if (r.introduced)
+        return tr("%1, a friend of both of you, suggested you to this person, who then sent you a "
+                  "friend request.")
+            .arg(name);
     return tr("%1 passed this request on, because they're friends with both of you and the "
               "request couldn't reach you directly. Only accept it if you know this person.")
         .arg(name);

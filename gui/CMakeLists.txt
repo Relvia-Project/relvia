@@ -140,6 +140,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/FriendsPage.cpp
     src/views/FriendsPage.h
     src/views/GeneralSettingsPage.cpp
+    src/views/IntroduceDialog.cpp
+    src/views/IntroduceDialog.h
     src/views/LeftEdgeResize.cpp
     src/views/LeftEdgeResize.h
     src/views/MainWindow.cpp
@@ -159,6 +161,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/SearchPage.h
     src/views/ShareDialog.cpp
     src/views/ShareDialog.h
+    src/views/SuggestionsDialog.cpp
+    src/views/SuggestionsDialog.h
     src/views/SetupWizard.cpp
     src/views/SetupWizard.h
     src/views/SharingSettingsPage.cpp

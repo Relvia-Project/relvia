@@ -60,6 +60,7 @@ private:
     void onFriendsReset();
     void onFriendUpdated(int index);
     void onRequestsChanged();
+    void onSuggestionsChanged();
     void open(const Target &target);
     void notify(const Target &target, const QString &title, const QString &text);
     void pauseAll(bool pause);
@@ -81,6 +82,8 @@ private:
     QSet<QString> m_online;
     QSet<QString> m_requests;
     bool m_requestsKnown = false;
+    QSet<QString> m_suggestions; // who by whom
+    bool m_suggestionsKnown = false;
     QElapsedTimer m_connectedFor; // friends coming online right after connecting aren't news
 
     // The last notification shown by m_tray, which doesn't say which one was

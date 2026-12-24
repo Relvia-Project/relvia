@@ -432,7 +432,8 @@ PrivacyPage::PrivacyPage(FriendsService *friends, QWidget *parent)
     auto *requestsHelp = new QLabel(
         tr("When someone adds your friend code and can reach you, you get a request you can "
            "accept with one click, even if you haven't added theirs. When this is off, you only "
-           "connect if both of you add the other's code."),
+           "connect if both of you add the other's code, and your friends can't introduce you to "
+           "others."),
         this);
     requestsHelp->setWordWrap(true);
     Ui::makeSecondary(requestsHelp);
