@@ -116,6 +116,7 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     // Results. Without a sort column the proxy keeps the daemon's order,
     // which is by relevance; clicking a header a third time returns to it.
     m_model->setFileIconProvider([](const QString &name) { return Ui::fileIcon(name); });
+    m_model->setFolderIcon(Ui::folderIcon());
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(SearchModel::SortRole);
     m_proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
@@ -137,7 +138,8 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     hdr->resizeSection(SearchModel::SourcesColumn, 150);
     hdr->resizeSection(SearchModel::FolderColumn, 220);
     LeftEdgeResize::install(hdr);
-    // Double-click downloads; the arrow expands a result's copies.
+    // Double-click downloads a file and opens a folder in Browse; the arrow
+    // expands a result's copies.
     m_view->setExpandsOnDoubleClick(false);
     connect(m_view, &QTreeView::activated, this, &SearchPage::activate);
     m_model->setMarkProvider([this](const SearchResult &r) {
@@ -163,19 +165,23 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     connect(copyHash, &QAction::triggered, this, &SearchPage::copyHashes);
     connect(m_view, &QTreeView::customContextMenuRequested, this,
             [this, showAction, copyName, copyHash](const QPoint &pos) {
-                if (!m_view->indexAt(pos).isValid())
+                const QModelIndex index = m_view->indexAt(pos);
+                if (!index.isValid())
                     return;
+                const SearchResult *r = m_model->resultAt(m_proxy->mapToSource(index));
+                const bool folder = r && r->folder;
                 QMenu menu(this);
                 QAction *download = menu.addAction(Ui::themeIcon(QIcon::ThemeIcon::GoDown),
                                                    tr("&Download"), this,
                                                    [this] { downloadSelected(false); });
-                menu.setDefaultAction(download);
+                menu.setDefaultAction(folder ? showAction : download);
                 menu.addAction(tr("Download &To…"), this, [this] { downloadSelected(true); });
                 menu.addSeparator();
                 menu.addAction(showAction);
                 menu.addSeparator();
                 menu.addAction(copyName);
-                menu.addAction(copyHash);
+                if (!folder)
+                    menu.addAction(copyHash);
                 menu.exec(m_view->viewport()->mapToGlobal(pos));
             });
 
@@ -380,8 +386,8 @@ void SearchPage::showHint()
                     tr("Add friends on the Friends page, and their shared files show up here."));
         return;
     }
-    QString text = tr("Type part of a name. Small typos are fine, and files several friends "
-                      "have are shown once.");
+    QString text = tr("Type part of a name. Small typos are fine, folders are found too, and "
+                      "files several friends have are shown once.");
     if (m_lists->hasNews())
         text += u"\n\n"_s + tr("Files your friends add from now on are listed here while you aren't searching.");
     else if (m_lists->isConnected())
@@ -419,7 +425,7 @@ void SearchPage::showResults(const SearchResults &results, const SearchParams &p
         });
         if (!anyList)
             text = tr("None of your friends' file lists have arrived yet.");
-        showMessage(tr("No files match “%1”").arg(params.text), text);
+        showMessage(tr("Nothing matches “%1”").arg(params.text), text);
         return;
     }
     m_stack->setCurrentWidget(m_view);
@@ -439,29 +445,29 @@ void SearchPage::fillResults(const SearchResults &results, bool refresh)
     if (refresh) {
         for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
             if (i.data(SearchModel::IsResultRole).toBool())
-                selected << i.data(SearchModel::HashRole).toString();
-        current = m_view->currentIndex().data(SearchModel::HashRole).toString();
+                selected << i.data(SearchModel::KeyRole).toString();
+        current = m_view->currentIndex().data(SearchModel::KeyRole).toString();
         scroll = m_view->verticalScrollBar()->value();
     }
     QStringList expanded;
     for (int row = 0; refresh && row < m_proxy->rowCount(); ++row) {
         const QModelIndex i = m_proxy->index(row, 0);
         if (m_view->isExpanded(i))
-            expanded << i.data(SearchModel::HashRole).toString();
+            expanded << i.data(SearchModel::KeyRole).toString();
     }
 
     m_model->setResults(results);
 
-    for (const QString &hash : std::as_const(expanded))
-        m_view->expand(m_proxy->mapFromSource(m_model->indexOfHash(hash)));
+    for (const QString &key : std::as_const(expanded))
+        m_view->expand(m_proxy->mapFromSource(m_model->indexOfKey(key)));
     QItemSelection sel;
-    for (const QString &hash : std::as_const(selected)) {
-        const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(hash));
+    for (const QString &key : std::as_const(selected)) {
+        const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfKey(key));
         if (i.isValid())
             sel.select(i, i.siblingAtColumn(SearchModel::ColumnCount - 1));
     }
     if (!current.isEmpty())
-        if (const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(current)); i.isValid())
+        if (const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfKey(current)); i.isValid())
             m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
     m_view->selectionModel()->select(sel, QItemSelectionModel::ClearAndSelect);
     if (refresh)
@@ -490,9 +496,11 @@ void SearchPage::onListChanged()
 
 void SearchPage::showSelectedInBrowse()
 {
-    const QModelIndex index = m_view->currentIndex();
-    const SearchLocation *l = m_model->locationAt(m_proxy->mapToSource(index));
-    if (l)
+    const QModelIndex index = m_proxy->mapToSource(m_view->currentIndex());
+    const SearchResult *r = m_model->resultAt(index);
+    if (r && r->folder)
+        Q_EMIT showInBrowse(r->folder->friendId, r->folder->shareId, r->folder->path, {});
+    else if (const SearchLocation *l = m_model->locationAt(index))
         Q_EMIT showInBrowse(l->friendId, l->shareId, l->path, l->name);
 }
 
@@ -519,24 +527,48 @@ void SearchPage::activate(const QModelIndex &index)
     const QModelIndex source = m_proxy->mapToSource(index);
     const SearchResult *r = m_model->resultAt(source);
     const SearchLocation *l = sourceFor(m_model, source);
-    if (r && l)
+    if (r && r->folder)
+        Q_EMIT showInBrowse(r->folder->friendId, r->folder->shareId, r->folder->path, {});
+    else if (r && l)
         m_downloads->activateFile({l->friendId, r->hash, r->size, l->name, r->have}, this);
 }
 
 void SearchPage::downloadSelected(bool chooseFolder)
 {
+    const QModelIndexList rows = m_view->selectionModel()->selectedRows();
+    QList<SearchFolder> selected;
+    for (const QModelIndex &i : rows) {
+        if (const SearchResult *r = m_model->resultAt(m_proxy->mapToSource(i)); r && r->folder)
+            selected.append(*r->folder);
+    }
+    // What's in a selected folder comes with it.
+    const auto isIn = [](const SearchFolder &f, const SearchFolder &in) {
+        return f.path != in.path && in.contains(f.friendId, f.shareId, f.path);
+    };
+    QList<SearchFolder> folders;
+    for (const SearchFolder &f : std::as_const(selected)) {
+        if (std::ranges::none_of(selected, [&](const SearchFolder &in) { return isIn(f, in); }))
+            folders.append(f);
+    }
+    const auto comesAlong = [&folders](const SearchResult &r) {
+        return std::ranges::any_of(r.locations, [&](const SearchLocation &l) {
+            return std::ranges::any_of(folders, [&](const SearchFolder &f) {
+                return f.contains(l.friendId, l.shareId, l.path);
+            });
+        });
+    };
     QList<DownloadActions::File> files;
     QStringList seen;
-    for (const QModelIndex &i : m_view->selectionModel()->selectedRows()) {
+    for (const QModelIndex &i : rows) {
         const QModelIndex source = m_proxy->mapToSource(i);
         const SearchResult *r = m_model->resultAt(source);
         const SearchLocation *l = sourceFor(m_model, source);
-        if (!r || !l || seen.contains(r->hash))
+        if (!r || !l || r->folder || seen.contains(r->hash) || comesAlong(*r))
             continue;
         seen.append(r->hash);
         files.append({l->friendId, r->hash, r->size, l->name, r->have});
     }
-    if (files.isEmpty())
+    if (files.isEmpty() && folders.isEmpty())
         return;
     QString dir;
     if (chooseFolder) {
@@ -544,7 +576,10 @@ void SearchPage::downloadSelected(bool chooseFolder)
         if (dir.isEmpty())
             return;
     }
-    m_downloads->downloadFiles(files, this, dir);
+    for (const SearchFolder &f : std::as_const(folders))
+        m_downloads->downloadFolder(f.friendId, f.shareId, f.path, this, dir);
+    if (!files.isEmpty())
+        m_downloads->downloadFiles(files, this, dir);
 }
 
 void SearchPage::copyNames()
@@ -562,7 +597,7 @@ void SearchPage::copyHashes()
 {
     QStringList hashes;
     for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-        if (const SearchResult *r = m_model->resultAt(m_proxy->mapToSource(i)))
+        if (const SearchResult *r = m_model->resultAt(m_proxy->mapToSource(i)); r && !r->folder)
             hashes << r->hash;
     hashes.removeDuplicates();
     if (!hashes.isEmpty())

@@ -6,21 +6,25 @@
 #include "client/MappingHealth.h"
 #include "client/SharesService.h"
 #include "client/TransfersService.h"
+#include "models/SearchModel.h"
 #include "views/AppSettings.h"
 #include "views/DownloadActions.h"
 #include "views/FileActions.h"
 #include "views/SearchPage.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QTreeView>
 
 #include <memory>
@@ -229,6 +233,78 @@ private Q_SLOTS:
         m_page->setQuery({});
         QTRY_VERIFY(m_news->isVisible());
         QCOMPARE(rows().size(), 4);
+    }
+
+    // Folders whose name matches are listed with the files, best match
+    // first, and can be downloaded as a whole.
+    void folderResults()
+    {
+        const auto folder = [](const QString &path, const QString &name, int files, double score) {
+            return QJsonObject{{"friend", "F1"}, {"online", true}, {"shareId", 3}, {"shareName", "Music"},
+                               {"path", path}, {"name", name}, {"files", files}, {"bytes", 2048}, {"score", score}};
+        };
+        const auto found = [](const QString &path, const QString &name, const QString &hash, double score) {
+            return QJsonObject{{"name", name}, {"hash", hash}, {"score", score}, {"sources", 1}, {"copies", 1},
+                               {"locations", QJsonArray{QJsonObject{{"friend", "F1"}, {"shareId", 3},
+                                   {"shareName", "Music"}, {"path", path}, {"name", name}}}}};
+        };
+        m_daemon->on("search.query", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"total", 3}, {"totalFolders", 3},
+                {"folders", QJsonArray{folder(u"Rock/Album"_s, u"Album"_s, 2, 10),
+                                       folder(u"Rock/Album/Album 2"_s, u"Album 2"_s, 1, 8),
+                                       folder({}, u"Music"_s, 9, 1)}},
+                {"results", QJsonArray{found(u"Pop"_s, u"album.mp3"_s, u"aa"_s, 10),
+                                       found(u"Rock/Album"_s, u"one.mp3"_s, u"bb"_s, 5),
+                                       found(u"Rock/Album live"_s, u"two.mp3"_s, u"cc"_s, 4)}}};
+        });
+        QStringList added;
+        m_daemon->on("downloads.addFolder", [&](const QJsonValue &p, bool &) {
+            added << u"folder "_s + p.toObject().value("path").toString();
+            return QJsonObject();
+        });
+        m_daemon->on("downloads.add", [&](const QJsonValue &p, bool &) {
+            added << p.toObject().value("name").toString();
+            return QJsonObject{{"id", added.size()}};
+        });
+        start();
+        auto *results = m_page->findChild<QTreeView *>(u"searchResults"_s);
+        m_page->setQuery(u"album"_s);
+        QTRY_COMPARE(results->model()->rowCount(), 6);
+        QStringList names;
+        for (int i = 0; i < 6; ++i)
+            names << results->model()->index(i, 0).data().toString();
+        QCOMPARE(names, (QStringList{u"Album (2 files)"_s, u"album.mp3"_s, u"Album 2 (1 file)"_s, u"one.mp3"_s,
+                                     u"two.mp3"_s, u"Music (9 files)"_s}));
+        const auto cell = [&](int row, int column) { return results->model()->index(row, column).data().toString(); };
+        QCOMPARE(cell(0, SearchModel::TypeColumn), u"Folder"_s);
+        QCOMPARE(cell(0, SearchModel::SourcesColumn), u"Alice"_s);
+        QCOMPARE(cell(0, SearchModel::FolderColumn), u"Music/Rock"_s);
+        QCOMPARE(cell(5, SearchModel::TypeColumn), u"Shared folder"_s);
+        QCOMPARE(cell(5, SearchModel::FolderColumn), QString());
+        QVERIFY(showsText(u"6 results"_s));
+
+        // Double-click opens a folder.
+        QSignalSpy browse(m_page.get(), &SearchPage::showInBrowse);
+        Q_EMIT results->activated(results->model()->index(0, 0));
+        QCOMPARE(browse.size(), 1);
+        QCOMPARE(browse[0], (QVariantList{u"F1"_s, 3LL, u"Rock/Album"_s, QString()}));
+        QVERIFY(added.isEmpty());
+
+        // Downloading: what's in a selected folder isn't added again.
+        for (int i = 0; i < 5; ++i)
+            results->selectionModel()->select(results->model()->index(i, 0),
+                                              QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        QTimer::singleShot(0, this, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu)
+                return;
+            menu->actions().first()->trigger();
+            menu->close();
+        });
+        Q_EMIT results->customContextMenuRequested(results->visualRect(results->model()->index(0, 0)).center());
+        QTRY_COMPARE(added.size(), 3);
+        added.sort();
+        QCOMPARE(added, (QStringList{u"album.mp3"_s, u"folder Rock/Album"_s, u"two.mp3"_s}));
     }
 
     // Double-click downloads a file but only opens a folder.

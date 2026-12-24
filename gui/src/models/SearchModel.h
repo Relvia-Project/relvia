@@ -13,7 +13,7 @@
 class FriendsService;
 
 // Search results as a two-level tree: one row per file (content), with a
-// child row for each copy (friend, folder and name).
+// child row for each copy (friend, folder and name), or per folder.
 class SearchModel : public QAbstractItemModel
 {
     Q_OBJECT
@@ -22,7 +22,7 @@ public:
     enum Column { NameColumn, SizeColumn, TypeColumn, SourcesColumn, FolderColumn, ColumnCount };
     enum Role {
         SortRole = Qt::UserRole,
-        HashRole,
+        KeyRole, // SearchResult::key() of the row's result
         IsResultRole, // true for a result row, false for a copy
     };
 
@@ -30,6 +30,7 @@ public:
 
     // Icons for file names (the model has no access to widgets' styles).
     void setFileIconProvider(std::function<QIcon(const QString &name)> provider);
+    void setFolderIcon(const QIcon &icon) { m_folderIcon = icon; }
 
     // How a result stands for us (have it, downloading it), with a tooltip.
     // Without a provider, results' `have` is used.
@@ -57,7 +58,7 @@ public:
     // row, its best-matching copy).
     const SearchResult *resultAt(const QModelIndex &index) const;
     const SearchLocation *locationAt(const QModelIndex &index) const;
-    QModelIndex indexOfHash(const QString &hash) const;
+    QModelIndex indexOfKey(const QString &key) const;
 
     QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
     QModelIndex parent(const QModelIndex &child) const override;
@@ -76,6 +77,7 @@ private:
 
     QPointer<FriendsService> m_friends;
     std::function<QIcon(const QString &)> m_icons;
+    QIcon m_folderIcon;
     std::function<Mark(const SearchResult &)> m_marks;
     int rowOfKey(quintptr key) const { return m_rowOfKey.value(key, -1); }
     void setKeys();

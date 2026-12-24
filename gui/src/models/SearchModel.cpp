@@ -57,6 +57,8 @@ void SearchModel::refreshMarks()
 
 SearchModel::Mark SearchModel::markOf(const SearchResult &r) const
 {
+    if (r.folder)
+        return {};
     if (m_marks)
         return m_marks(r);
     if (r.have.isValid())
@@ -96,16 +98,16 @@ bool SearchModel::updateResults(const SearchResults &results)
 {
     QHash<QString, const SearchResult *> next;
     for (const SearchResult &r : results.results)
-        next.insert(r.hash, &r);
+        next.insert(r.key(), &r);
     QList<SearchResult> &rows = m_results.results;
     const auto kept = std::count_if(rows.begin(), rows.end(),
-                                    [&next](const SearchResult &r) { return next.contains(r.hash); });
+                                    [&next](const SearchResult &r) { return next.contains(r.key()); });
     if (kept != next.size())
         return false;
 
     m_markCache.clear();
     for (int i = int(rows.size()) - 1; i >= 0; --i) {
-        if (next.contains(rows[i].hash))
+        if (next.contains(rows[i].key()))
             continue;
         beginRemoveRows({}, i, i);
         rows.removeAt(i);
@@ -118,7 +120,7 @@ bool SearchModel::updateResults(const SearchResults &results)
         return a.friendId == b.friendId && a.shareId == b.shareId && a.path == b.path && a.name == b.name;
     };
     for (int i = 0; i < rows.size(); ++i) {
-        SearchResult r = *next.value(rows[i].hash);
+        SearchResult r = *next.value(rows[i].key());
         // The copies keep their order too, with new ones at the end.
         const QList<SearchLocation> old = rows[i].locations;
         const auto was = [&](const SearchLocation &l) {
@@ -180,10 +182,10 @@ const SearchLocation *SearchModel::locationAt(const QModelIndex &index) const
     return i >= 0 && i < r->locations.size() ? &r->locations[i] : nullptr;
 }
 
-QModelIndex SearchModel::indexOfHash(const QString &hash) const
+QModelIndex SearchModel::indexOfKey(const QString &key) const
 {
     for (int i = 0; i < m_results.results.size(); ++i) {
-        if (m_results.results[i].hash == hash)
+        if (m_results.results[i].key() == key)
             return index(i, 0);
     }
     return {};
@@ -251,8 +253,8 @@ QVariant SearchModel::data(const QModelIndex &index, int role) const
     const SearchResult *r = resultAt(index);
     if (!r)
         return {};
-    if (role == HashRole)
-        return r->hash;
+    if (role == KeyRole)
+        return r->key();
     if (role == IsResultRole)
         return index.internalId() == 0;
     if (role == Qt::ForegroundRole || (role == Qt::ToolTipRole && index.column() == NameColumn)) {
@@ -278,16 +280,23 @@ QVariant SearchModel::resultData(const SearchResult &r, int column, int role) co
     case Qt::DisplayRole:
         switch (column) {
         case NameColumn:
+            if (r.folder)
+                return (r.folder->files == 1 ? tr("%1 (1 file)") : tr("%1 (%2 files)"))
+                    .arg(r.name, QLocale().toString(r.folder->files));
             return r.name;
         case SizeColumn:
             return QLocale().formattedDataSize(r.size, 1, QLocale::DataSizeIecFormat);
         case TypeColumn:
+            if (r.folder)
+                return r.folder->path.isEmpty() ? tr("Shared folder") : tr("Folder");
             return FileKinds::label(r.kind);
         case SourcesColumn:
             return sourcesText(r);
         case FolderColumn:
             if (r.copies > 1)
                 return tr("%1 copies").arg(r.copies);
+            if (r.folder && r.folder->path.isEmpty())
+                return {}; // it isn't in one
             return first ? first->displayPath() : QString();
         }
         break;
@@ -298,7 +307,7 @@ QVariant SearchModel::resultData(const SearchResult &r, int column, int role) co
         case SizeColumn:
             return r.size;
         case TypeColumn:
-            return r.kind;
+            return r.folder ? u"folder"_s : r.kind;
         case SourcesColumn:
             return r.online * 10000 + r.sources;
         case FolderColumn:
@@ -306,6 +315,8 @@ QVariant SearchModel::resultData(const SearchResult &r, int column, int role) co
         }
         break;
     case Qt::DecorationRole:
+        if (column == NameColumn && r.folder)
+            return m_folderIcon;
         if (column == NameColumn && m_icons)
             return m_icons(r.name);
         if (column == SourcesColumn)

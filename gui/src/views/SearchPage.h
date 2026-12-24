@@ -19,8 +19,8 @@ class QTreeView;
 class SearchModel;
 class SteadySortProxy;
 
-// The Search page: searches every friend's file list as you type, with
-// identical files grouped into one result. While there's nothing to search
+// The Search page: searches every friend's file list as you type, for
+// folders and files, with identical files grouped into one result. While there's nothing to search
 // for, it lists what friends added lately; the filters apply to both.
 class SearchPage : public QWidget
 {

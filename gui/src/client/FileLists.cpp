@@ -7,6 +7,9 @@
 #include <QJsonArray>
 #include <QTimer>
 
+#include <algorithm>
+#include <functional>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -130,12 +133,67 @@ SearchResult SearchResult::fromJson(const QJsonObject &o)
     return r;
 }
 
+SearchFolder SearchFolder::fromJson(const QJsonObject &o)
+{
+    SearchFolder f;
+    f.friendId = o.value("friend"_L1).toString();
+    f.online = o.value("online"_L1).toBool();
+    f.shareId = o.value("shareId"_L1).toInteger();
+    f.shareName = o.value("shareName"_L1).toString();
+    f.path = o.value("path"_L1).toString();
+    f.name = o.value("name"_L1).toString();
+    f.files = o.value("files"_L1).toInteger();
+    f.bytes = o.value("bytes"_L1).toInteger();
+    f.score = o.value("score"_L1).toDouble();
+    return f;
+}
+
+bool SearchFolder::contains(const QString &otherFriend, qint64 otherShare, const QString &otherPath) const
+{
+    return otherFriend == friendId && otherShare == shareId
+           && (path.isEmpty() || otherPath == path || otherPath.startsWith(path + u'/'));
+}
+
+QString SearchResult::key() const
+{
+    // No hash has a slash.
+    return folder ? u"%1/%2/%3"_s.arg(folder->friendId, QString::number(folder->shareId), folder->path) : hash;
+}
+
+SearchResult SearchResult::fromFolder(const SearchFolder &f)
+{
+    SearchResult r;
+    r.size = f.bytes;
+    r.name = f.name;
+    r.score = f.score;
+    r.sources = 1;
+    r.online = f.online ? 1 : 0;
+    r.copies = 1;
+    SearchLocation l;
+    l.friendId = f.friendId;
+    l.shareId = f.shareId;
+    l.shareName = f.shareName;
+    l.path = f.path.section(u'/', 0, -2);
+    l.name = f.name;
+    l.online = f.online;
+    r.locations.append(l);
+    r.folder = f;
+    return r;
+}
+
 SearchResults SearchResults::fromJson(const QJsonObject &o)
 {
     SearchResults r;
+    // Older daemons don't find folders.
+    for (const QJsonValue &v : o.value("folders"_L1).toArray())
+        r.results.append(SearchResult::fromFolder(SearchFolder::fromJson(v.toObject())));
+    const bool folders = !r.results.isEmpty();
     for (const QJsonValue &v : o.value("results"_L1).toArray())
         r.results.append(SearchResult::fromJson(v.toObject()));
-    r.total = o.value("total"_L1).toInt();
+    // Of equally good matches, folders come first.
+    if (folders)
+        std::ranges::stable_sort(r.results, std::ranges::greater(), &SearchResult::score);
+    r.total = o.value("total"_L1).toInt() + o.value("totalFolders"_L1).toInt();
     r.totalFiles = o.value("totalFiles"_L1).toInt();
     r.elapsedMs = o.value("elapsedMs"_L1).toDouble();
     return r;

@@ -227,7 +227,10 @@ On a server without a window, use `relvia friends introduce` and `relvia friends
 
 - **Search** looks through the files of all your friends, including those who are offline right
   now; tick **Online only** to hide their files. Results update as you type. Double-click a
-  result to download it, or right-click for **Download To…**. A download from a friend who is
+  file to download it, or right-click for **Download To…**. Folders whose name matches are
+  listed too: right-click one to download everything in it, or double-click to open it in
+  **Browse**. With a type or size filter, only folders with such a file are listed, but downloading
+  one still adds all of it. A download from a friend who is
   offline starts when they come back online.
   While you aren't searching, the page lists **what's new**: files and folders your friends added
   lately, latest first. The filters work here too. A new folder is one entry; open it to see its

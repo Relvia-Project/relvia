@@ -185,7 +185,7 @@ private Q_SLOTS:
         QCOMPARE(m.locationAt(film)->friendId, u"f1"_s); // the best copy
         QCOMPARE(m.resultAt(copy)->hash, u"aa"_s);
         QVERIFY(!m.data(copy, SearchModel::IsResultRole).toBool());
-        QCOMPARE(m.indexOfHash(u"bb"_s).row(), 1);
+        QCOMPARE(m.indexOfKey(u"bb"_s).row(), 1);
 
         // Files we already have are coloured, with a tooltip saying where.
         QVERIFY(!m.data(film, Qt::ForegroundRole).isValid());

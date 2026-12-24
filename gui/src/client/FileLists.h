@@ -117,7 +117,27 @@ struct SearchLocation
     static SearchLocation fromJson(const QJsonObject &o);
 };
 
-// One found file: every copy with the same content.
+// A friend's folder found by its name.
+struct SearchFolder
+{
+    QString friendId;
+    bool online = false;
+    qint64 shareId = 0;
+    QString shareName;
+    QString path; // the folder itself, within the share; empty for the whole share
+    QString name;
+    qint64 files = 0; // in it and below, whatever the filters
+    qint64 bytes = 0;
+    double score = 0;
+
+    // Whether it's in this folder or below (or is this folder).
+    bool contains(const QString &friendId, qint64 shareId, const QString &path) const;
+    static SearchFolder fromJson(const QJsonObject &o);
+};
+
+// One found file: every copy with the same content. Or a found folder,
+// which has no hash or kind, and as its only location the folder it's in
+// with its own name.
 struct SearchResult
 {
     QString hash;
@@ -131,13 +151,17 @@ struct SearchResult
     QList<SearchLocation> locations; // best match first
     LocalCopy have;                  // valid if we already have it
     DownloadRef downloading;
+    std::optional<SearchFolder> folder;
 
+    // Identifies the result among others.
+    QString key() const;
     static SearchResult fromJson(const QJsonObject &o);
+    static SearchResult fromFolder(const SearchFolder &f);
 };
 
 struct SearchResults
 {
-    QList<SearchResult> results;
+    QList<SearchResult> results; // files and folders, best match first
     int total = 0; // before the limit
     int totalFiles = 0; // matching files, counting every copy
     double elapsedMs = 0;
