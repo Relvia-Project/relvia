@@ -103,17 +103,21 @@ jobs:
 
   fuzz:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # a crash in one part says nothing about the others
+      matrix:
+        shard: [1, 2, 3]
     container:
       image: golang:1.26-trixie
     env:
-      GO_CACHE: go-fuzz
+      GO_CACHE: go-fuzz-${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
       - *go-cache-find
       - *go-cache-restore
       - *go-cache-keep
       - name: Fuzz each parser briefly
-        run: FUZZTIME=20s sh scripts/ci/fuzz.sh
+        run: FUZZTIME=20s FUZZ_SHARD=${{ matrix.shard }}/3 sh scripts/ci/fuzz.sh
       - *go-cache-save
 
   gui-linux:
