@@ -57,6 +57,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: |
+          unset QT_PLUGIN_PATH # set by install-qt-action; the app has its own
           hdiutil attach -quiet -nobrowse -mountpoint /tmp/relvia-dmg packaging/out/*.dmg
           ditto /tmp/relvia-dmg/Relvia.app /Applications/Relvia.app
           open /Applications/Relvia.app

@@ -85,6 +85,8 @@ until hdiutil create -volname "Relvia $VERSION" -srcfolder "$work/dmg" -fs HFS+ 
 done
 
 echo "== test"
+# install-qt-action sets these, and they come before the app's own plugins.
+unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
 mkdir "$work/mnt" "$work/home"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/mnt" "$dmg"
 mounted=1
@@ -94,8 +96,10 @@ codesign --verify --deep --strict "$work/mnt/Relvia.app"
 # macdeployqt reports success even when it left something out.
 DYLD_PRINT_LIBRARIES=1 "$bin/relvia-gui" --version >"$work/version.txt" 2>"$work/loaded.txt"
 grep -F "$VERSION" "$work/version.txt"
-grep -qF "Relvia.app/Contents/Frameworks/QtCore.framework" "$work/loaded.txt" ||
-    { echo "the app didn't load the Qt inside it:" >&2; cat "$work/loaded.txt" >&2; exit 1; }
+for lib in Frameworks/QtCore.framework PlugIns/platforms/libqcocoa.dylib; do
+    grep -qF "Relvia.app/Contents/$lib" "$work/loaded.txt" ||
+        { echo "the app didn't load the $lib inside it:" >&2; cat "$work/loaded.txt" >&2; exit 1; }
+done
 qt=$(cd "$QT_DIR" && pwd -P)
 if grep -F -e "$QT_DIR/" -e "$qt/" -e /opt/homebrew/ -e /usr/local/ "$work/loaded.txt"; then
     echo "the app uses libraries from outside it (above)" >&2
