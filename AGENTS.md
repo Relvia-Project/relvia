@@ -39,7 +39,8 @@ Rules and practical notes for anyone changing this repository, people and coding
   `golang:1.26-trixie` container with `cmake ninja-build g++ qt6-base-dev dbus-daemon`. Debian
   13 ships Qt 6.8, so this also checks the Qt minimum.
 - **macOS:** `scripts/ci/macos.sh` builds and tests the daemon and GUI. It needs a Mac, so
-  usually only CI runs it.
+  usually only CI runs it. When GitHub has no macOS runner free, CI passes with a warning that
+  the commit is untested on macOS; a release fails instead.
 - **Fuzzing:** `scripts/ci/fuzz.sh` runs every `Fuzz*` target briefly: the parsers that take
   input from friends, controllers or users. A new parser of such input gets a fuzz target.
 

@@ -67,6 +67,8 @@ jobs:
   # it.
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      require-macos: true # other runs of CI let it pass without a runner
 
   daemon:
     needs: version

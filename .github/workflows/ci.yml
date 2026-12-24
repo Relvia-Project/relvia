@@ -29,6 +29,11 @@ on:
   pull_request:
     paths: *paths
   workflow_call: # the release runs it first
+    inputs:
+      require-macos:
+        description: Fail when GitHub has no macOS runner for the tests
+        default: false
+        type: boolean
   workflow_dispatch:
 
 permissions:
@@ -214,7 +219,17 @@ jobs:
     # Not macos-latest: Qt 6.8.3 links the AGL framework, which the macOS 26
     # SDK no longer has.
     runs-on: macos-15
+    # GitHub often has no macOS runner free, and gives up on the job after 15
+    # minutes. That says nothing about the code, so only a release fails for
+    # it. This also lets failed tests pass: macos-result catches those.
+    continue-on-error: ${{ !inputs.require-macos }}
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      passed: ${{ steps.passed.outputs.passed }}
     steps:
+      - name: Note that a runner took the job
+        id: started # first, so that any failure after it counts
+        run: echo "started=true" >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
@@ -239,5 +254,34 @@ jobs:
         env:
           QT_DIR: ${{ env.QT_ROOT_DIR }}
         run: sh scripts/ci/macos.sh
+      - name: Note that the tests passed
+        id: passed
+        run: echo "passed=true" >>"$GITHUB_OUTPUT"
       - *ccache-stats
       - *ccache-save
+
+  macos-result:
+    # Tells a macOS job that failed from one that never got a runner. It goes
+    # by the outputs, as needs.macos.result hides a failure that
+    # continue-on-error let pass.
+    needs: macos
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check how the macOS job ended
+        env:
+          STARTED: ${{ needs.macos.outputs.started }}
+          PASSED: ${{ needs.macos.outputs.passed }}
+          REQUIRED: ${{ inputs.require-macos }}
+        run: |
+          if [ "$PASSED" = true ]; then
+            echo "The macOS tests passed."
+          elif [ "$STARTED" = true ]; then
+            echo "::error::The macOS job failed: see its log"
+            exit 1
+          elif [ "$REQUIRED" = true ]; then
+            echo "::error::The macOS job never ran, and a release needs it: re-run the failed jobs"
+            exit 1
+          else
+            echo "::warning::GitHub had no macOS runner: this commit is untested on macOS"
+          fi
