@@ -34,4 +34,5 @@ var APIFeatures = []string{
 	// friends.introduce, friends.suggestions, friends.acceptSuggestions,
 	// friends.dismissSuggestions, friend.suggestionsChanged
 	"friends.introduce",
+	"news", // news.list, news.files
 }

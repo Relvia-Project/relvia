@@ -693,6 +693,79 @@ type SearchResults struct {
 	ElapsedMs  float64        `json:"elapsedMs"`
 }
 
+// NewsFilter selects new files, as SearchParams does for a search.
+type NewsFilter struct {
+	Kinds      []string `json:"kinds,omitempty"` // empty: all
+	MinSize    int64    `json:"minSize,omitempty"`
+	MaxSize    int64    `json:"maxSize,omitempty"` // 0: no limit
+	Friends    []string `json:"friends,omitempty"` // empty: everyone
+	OnlineOnly bool     `json:"onlineOnly,omitempty"`
+}
+
+// NewsListParams is the request of news.list: what friends added lately.
+type NewsListParams struct {
+	NewsFilter
+	Limit int `json:"limit,omitempty"` // entries; default 100, at most 1000
+}
+
+// NewsEntry is something a friend added: a folder that is new as a whole
+// (Whole; with an empty Path it's the whole share), or the new files
+// directly in a folder that had others already.
+type NewsEntry struct {
+	Friend    string    `json:"friend"`
+	Online    bool      `json:"online"`
+	ShareID   int64     `json:"shareId"`
+	ShareName string    `json:"shareName"`
+	Path      string    `json:"path"` // folder within the share
+	Whole     bool      `json:"whole"`
+	SeenAt    time.Time `json:"seenAt"` // when the latest file appeared
+	// Files and Bytes are of the files matching the filter; Filtered says
+	// that the entry has others.
+	Files    int64 `json:"files"`
+	Bytes    int64 `json:"bytes"`
+	Filtered bool  `json:"filtered,omitempty"`
+	// Have is how many of Files we have. Absent when there are too many to
+	// check.
+	Have *int64 `json:"have,omitempty"`
+	// File is the only matching file, if there's just one.
+	File *NewsFile `json:"file,omitempty"`
+	// From and To are passed back in news.files.
+	From int64 `json:"from"`
+	To   int64 `json:"to"`
+}
+
+// NewsList is the result of news.list, latest first.
+type NewsList struct {
+	Entries []NewsEntry `json:"entries"`
+}
+
+// NewsFilesParams is the request of news.files: the files of an entry of
+// news.list, with the filter it was asked with.
+type NewsFilesParams struct {
+	NewsFilter
+	Friend  string `json:"friend"`
+	ShareID int64  `json:"shareId"`
+	Path    string `json:"path,omitempty"`
+	Whole   bool   `json:"whole,omitempty"`
+	From    int64  `json:"from"`
+	To      int64  `json:"to"`
+	Offset  int    `json:"offset,omitempty"`
+	Limit   int    `json:"limit,omitempty"` // default and at most MaxListPage
+}
+
+// NewsFile is a file of a NewsEntry; Path is its folder, relative to the
+// entry's.
+type NewsFile struct {
+	Path string `json:"path,omitempty"`
+	BrowseFile
+}
+
+// NewsFiles is the result of news.files.
+type NewsFiles struct {
+	Files []NewsFile `json:"files"` // the page asked for
+	Total int        `json:"total"`
+}
+
 // FileListChanged is the filelist.changed event: a friend's list (or its
 // sync state) changed.
 type FileListChanged struct {

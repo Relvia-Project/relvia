@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"git.drakia.xyz/Relvia/relvia/daemon/internal/api"
@@ -112,12 +111,9 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 			q.Limit = defaultSearchLimit
 		}
 		q.Limit = min(q.Limit, maxSearchLimit)
-		for _, k := range req.Kinds {
-			kind, ok := search.ParseKind(strings.ToLower(k))
-			if !ok {
-				return nil, control.InvalidParams("unknown kind %q (video, audio, image, archive, document, other)", k)
-			}
-			q.Kinds = append(q.Kinds, kind)
+		var err error
+		if q.Kinds, err = parseKinds(req.Kinds); err != nil {
+			return nil, err
 		}
 		known := fr.friendIDs()
 		for _, f := range req.Friends {

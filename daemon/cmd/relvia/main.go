@@ -80,6 +80,8 @@ Commands:
   browse FRIEND [SHARE[/PATH]]  list a friend's shares or one of their folders
   search [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
          [--limit N] [--all] TEXT  search your friends' files
+  new [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
+      [--limit N]               list what your friends added lately
   get [--to DIR] FRIEND SHARE[/PATH]  download a file or folder from a friend
   downloads [list]              list downloads
   downloads pause|resume ID...  pause or resume downloads
@@ -211,6 +213,8 @@ func run(args []string, out io.Writer) error {
 		return cmdBrowse(g, rest, out)
 	case "search":
 		return cmdSearch(g, rest, out)
+	case "new":
+		return cmdNew(g, rest, out)
 	case "get":
 		return cmdGet(g, rest, out)
 	case "downloads":

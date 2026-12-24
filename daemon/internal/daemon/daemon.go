@@ -359,6 +359,7 @@ func run(ctx context.Context, opts Options) (restart bool, err error) {
 	onStop(dl.m.Stop)
 	dl.register(srv)
 	registerFileLists(srv, fr, fl, dl)
+	registerNews(srv, fr, fl, dl)
 	rm := remote.New(remote.Options{
 		Log:          opts.Log.With("component", "remote"),
 		Store:        db,
