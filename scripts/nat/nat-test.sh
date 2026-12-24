@@ -10,7 +10,8 @@
 # the port mapping A's router grants. With RELAY=1 they can't (both routers
 # pick a new port per destination), and must connect through B, which
 # relays. With REQUEST=1 only A adds C, so its friend request can only reach
-# C through B.
+# C through B. With INTRODUCE=1 neither has the other's code: B introduces
+# them.
 #
 # Usage: scripts/nat/nat-test.sh [BIN_DIR] [MASQUERADE_FLAGS]
 #   BIN_DIR           linux/amd64 relviad and relvia (built when omitted)
@@ -35,6 +36,8 @@
 #   REQUEST=1    only A adds C: A's friend request can't reach C directly,
 #                so B must pass it on ("via Bob" at C, "sent through Bob" at
 #                A). C accepts, and they connect through B's introduction
+#   INTRODUCE=1  A and C don't know each other: B introduces A to C, A
+#                agrees, C accepts A's request, and they connect
 #   WAIT=120     seconds to wait for A and C to connect
 #   KEEP=1       leave the containers running afterwards
 #   DEBUG=1      debug logging in every daemon (see docker logs rlv-a ...)
@@ -160,7 +163,9 @@ fi
 A=$(r rlv-a code); B=$(r rlv-b code); C=$(r rlv-c code)
 echo "== no direct path: A -> C's LAN address"
 docker exec rlv-a sh -c 'timeout 2 ping -c1 -W1 10.2.0.10 >/dev/null && echo REACHABLE || echo unreachable'
-if [ "${REQUEST:-}" ]; then
+if [ "${INTRODUCE:-}" ]; then
+  echo "== A and C don't know each other"
+elif [ "${REQUEST:-}" ]; then
   echo "== only A adds C (C hasn't added A, and A's request can't reach C)"
   r rlv-a friends add --nickname Carol "$C" >/dev/null
 else
@@ -176,6 +181,25 @@ r rlv-b friends add --nickname Carol "$C" >/dev/null
 r rlv-a friends add --nickname Bob "$B" >/dev/null
 r rlv-c friends add --nickname Bob "$B" >/dev/null
 req_ok=0
+if [ "${INTRODUCE:-}" ]; then
+  for i in $(seq 1 60); do
+    [ "$(r rlv-b friends | grep -cw online)" = 2 ] && break
+    sleep 1
+  done
+  echo "== B introduces A to C"
+  r rlv-b friends introduce "$(r rlv-a id | awk '/^Fingerprint:/ {print $2}')" --to all --note "You both climb"
+  r rlv-a friends suggestions
+  r rlv-a friends suggestions accept --message "Hi, it's Alice" all
+  for i in $(seq 1 ${WAIT:-120}); do
+    r rlv-c friends requests 2>/dev/null | grep -q "introduced by Bob" && break
+    sleep 1
+  done
+  echo "== C's friend requests after ${i}s"; r rlv-c friends requests
+  if ! r rlv-c friends requests | grep -q "Alice writes: Hi, it's Alice"; then
+    echo "FAIL: A's request didn't reach C with its message"; req_ok=1
+  fi
+  r rlv-c friends accept "$(r rlv-a id | awk '/^Fingerprint:/ {print $2}')"
+fi
 if [ "${REQUEST:-}" ]; then
   for i in $(seq 1 ${WAIT:-120}); do
     r rlv-c friends requests 2>/dev/null | grep -q "via Bob" && break
