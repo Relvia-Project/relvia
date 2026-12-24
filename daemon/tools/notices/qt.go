@@ -129,7 +129,12 @@ func localID(id string) string {
 // deployed to and however much of its version its name keeps
 // (libQt6Core.so.6.8.3 is shipped as libQt6Core.so.6).
 func fileKey(name string) string {
-	base := strings.ToLower(path.Base(filepath.ToSlash(name)))
+	name = strings.ToLower(filepath.ToSlash(name))
+	base := path.Base(name)
+	if strings.Contains("/"+name, "/"+base+".framework/") {
+		// macOS: QtCore.framework/Versions/A/QtCore
+		return base + ".framework"
+	}
 	if i := strings.Index(base, ".so"); i >= 0 && (len(base) == i+3 || base[i+3] == '.') {
 		return base[:i+3]
 	}
@@ -139,7 +144,12 @@ func fileKey(name string) string {
 // isBinary reports whether name is a library or plugin to account for.
 func isBinary(name string) bool {
 	k := fileKey(name)
-	return strings.HasSuffix(k, ".dll") || strings.HasSuffix(k, ".so")
+	for _, ext := range []string{".dll", ".so", ".dylib", ".framework"} {
+		if strings.HasSuffix(k, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // component is a third-party part of Qt, with the shipped files it is in.
@@ -156,7 +166,9 @@ func writeQt(w io.Writer, o qtOptions) error {
 	var shipped []string
 	for _, p := range o.Paths {
 		err := filepath.WalkDir(p, func(f string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !isBinary(d.Name()) {
+			// Frameworks have symlinks to the library in them as well.
+			if err != nil || d.IsDir() || d.Type()&fs.ModeSymlink != 0 && strings.Contains(f, ".framework") ||
+				!isBinary(f) {
 				return err
 			}
 			for _, g := range o.Ignore {
@@ -164,7 +176,11 @@ func writeQt(w io.Writer, o qtOptions) error {
 					return nil
 				}
 			}
-			shipped = append(shipped, d.Name())
+			name := d.Name()
+			if fileKey(f) == strings.ToLower(name)+".framework" {
+				name += ".framework"
+			}
+			shipped = append(shipped, name)
 			return nil
 		})
 		if err != nil {

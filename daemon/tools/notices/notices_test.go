@@ -182,6 +182,59 @@ func TestQt(t *testing.T) {
 	}
 }
 
+// macOS: the libraries are frameworks, which have no file name extension
+// and are reached through symlinks as well.
+func TestQtFrameworks(t *testing.T) {
+	o := qtFixture(t)
+	o.SBOMDir = t.TempDir()
+	doc := map[string]any{
+		"packages": []any{
+			map[string]any{"SPDXID": "SPDXRef-Core", "name": "Core", "versionInfo": "6.8.3", "licenseConcluded": "LGPL-3.0-only"},
+			map[string]any{"SPDXID": "SPDXRef-Cocoa", "name": "Cocoa", "versionInfo": "6.8.3", "licenseConcluded": "BSD-3-Clause"},
+		},
+		"files": []any{
+			map[string]any{"SPDXID": "SPDXRef-File-Core", "fileName": "./lib/QtCore.framework/Versions/A/QtCore"},
+			map[string]any{"SPDXID": "SPDXRef-File-Cocoa", "fileName": "./plugins/platforms/libqcocoa.dylib"},
+		},
+		"relationships": []any{
+			map[string]any{"spdxElementId": "SPDXRef-Core", "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-File-Core"},
+			map[string]any{"spdxElementId": "SPDXRef-Cocoa", "relationshipType": "CONTAINS", "relatedSpdxElement": "SPDXRef-File-Cocoa"},
+		},
+	}
+	data, _ := json.Marshal(doc)
+	writeFile(t, filepath.Join(o.SBOMDir, "qtbase-6.8.3.spdx.json"), string(data))
+	app := t.TempDir()
+	framework := filepath.Join(app, "Frameworks", "QtCore.framework")
+	for _, d := range []string{filepath.Join(framework, "Versions", "A", "Resources"), filepath.Join(app, "PlugIns")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(framework, "Versions", "A", "QtCore"), "")
+	writeFile(t, filepath.Join(framework, "Versions", "A", "Resources", "Info.plist"), "")
+	writeFile(t, filepath.Join(app, "PlugIns", "libqcocoa.dylib"), "")
+	if err := os.Symlink("Versions/A/QtCore", filepath.Join(framework, "QtCore")); err != nil {
+		t.Logf("without the symlink: %v", err) // Windows, without the right to
+	}
+	o.Paths = []string{app}
+	var b strings.Builder
+	if err := writeQt(&b, o); err != nil {
+		t.Fatal(err)
+	}
+	if want := "\n\n    QtCore.framework\n    libqcocoa.dylib\n\n"; !strings.Contains(b.String(), want) {
+		t.Errorf("notices lack %q:\n%s", want, b.String())
+	}
+
+	other := filepath.Join(app, "Frameworks", "QtMystery.framework", "Versions", "A")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(other, "QtMystery"), "")
+	if err := writeQt(new(strings.Builder), o); err == nil || !strings.Contains(err.Error(), "QtMystery.framework") {
+		t.Errorf("unknown framework: err = %v", err)
+	}
+}
+
 func TestQtRefusesIncompleteNotices(t *testing.T) {
 	o := qtFixture(t, "platforms/qmystery.dll")
 	if err := writeQt(new(strings.Builder), o); err == nil || !strings.Contains(err.Error(), "qmystery.dll") {
