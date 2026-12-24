@@ -39,6 +39,14 @@ env:
   # read it and Go's VCS stamping fails ("error obtaining VCS status"). The
   # version comes from -X, so nothing needs the stamp.
   GOFLAGS: -buildvcs=false
+  # Compiled C++ is kept between runs (the ccache steps below). It holds
+  # about 100 MB per system. The compiler is told apart by its version, as
+  # its file's date, ccache's default, depends on how it was installed.
+  CCACHE_MAXSIZE: 200M
+  CCACHE_COMPILERCHECK: '%compiler% -v'
+
+# Only main saves caches: a run can use those of main, but those of a tag
+# are of no use to any other run, and all share the repository's 10 GB.
 
 jobs:
   daemon:
@@ -68,10 +76,42 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends cmake ninja-build g++ qt6-base-dev dbus-daemon
+          apt-get install -y -qq --no-install-recommends cmake ninja-build g++ qt6-base-dev dbus-daemon ccache
       - uses: actions/checkout@v7
+      - &ccache-setup
+        name: Set up ccache
+        shell: bash
+        run: |
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >>"$GITHUB_ENV"
+          if command -v ccache; then
+            # CMake reads this one when it configures.
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >>"$GITHUB_ENV"
+          else
+            echo "::warning::ccache isn't installed: building without it"
+          fi
+      - &ccache-restore
+        name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
       - name: Build and test
         run: sh scripts/ci/gui-linux.sh
+      - &ccache-stats
+        name: Show what ccache did
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: if command -v ccache; then ccache -s; ccache -z; fi
+      - &ccache-save
+        name: Save ccache
+        # Also when a test failed: what was compiled is still good.
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.ccache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
   windows:
     runs-on: windows-latest
@@ -89,6 +129,11 @@ jobs:
           tools: tools_mingw1310 tools_ninja
           dir: ${{ runner.temp }}
           cache: true
+      - name: Install ccache
+        continue-on-error: true
+        run: choco install ccache --no-progress -y
+      - *ccache-setup
+      - *ccache-restore
       - name: Build and test
         shell: pwsh
         env:
@@ -96,6 +141,8 @@ jobs:
           MINGW_DIR: ${{ runner.temp }}\Qt\Tools\mingw1310_64
           NINJA_DIR: ${{ runner.temp }}\Qt\Tools\Ninja
         run: ./scripts/ci/windows.ps1
+      - *ccache-stats
+      - *ccache-save
 
   macos:
     # Not macos-latest: Qt 6.8.3 links the AGL framework, which the macOS 26
@@ -116,7 +163,14 @@ jobs:
           cache: true
       - name: Install Ninja
         run: command -v ninja || brew install ninja
+      - name: Install ccache
+        continue-on-error: true
+        run: command -v ccache || brew install ccache
+      - *ccache-setup
+      - *ccache-restore
       - name: Build and test
         env:
           QT_DIR: ${{ env.QT_ROOT_DIR }}
         run: sh scripts/ci/macos.sh
+      - *ccache-stats
+      - *ccache-save
