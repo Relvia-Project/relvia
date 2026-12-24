@@ -27,6 +27,14 @@ class TestSetupWizard : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase()
+    {
+        // expectWarning() closes message boxes from a timer. A native one on
+        // macOS then stays open until the next mouse or key event, which
+        // never comes in a test.
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+
     // On Windows (Qt 6.8) QWizard uses AeroStyle, which draws its own title
     // into a DWM-extended frame: always light, below the real title bar, and
     // flickering while the window is dragged. The wizard must look like every

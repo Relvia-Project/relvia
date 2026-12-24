@@ -8,6 +8,7 @@
 #include "models/TransfersModel.h"
 
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QRandomGenerator>
 #include <QDir>
@@ -19,8 +20,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QTimer>
 
 #include <algorithm>
+#include <functional>
 
 using namespace Qt::StringLiterals;
 
@@ -70,6 +73,24 @@ bool wait(TransfersService &s, std::function<bool()> cond)
 {
     Q_UNUSED(s);
     return QTest::qWaitFor(cond, 20000);
+}
+
+// Like QTest::qWaitFor, which sleeps for 10 ms after each look at the
+// events, but goes on as soon as there's another. For megabytes from the
+// FakeDaemon: macOS passes on only 8 KB of a local socket at a time, and a
+// sleep each time takes longer than everything else.
+bool waitForBulk(const std::function<bool()> &cond, int ms)
+{
+    const QDeadlineTimer deadline(ms);
+    QTimer wake; // so that waiting for events ends at the deadline
+    wake.start(50);
+    while (!cond()) {
+        if (deadline.hasExpired())
+            return false;
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    return true;
 }
 
 // Runs an action and waits for its result; returns the error message, or
@@ -593,7 +614,7 @@ private Q_SLOTS:
         DownloadsModel model(&s);
         DownloadNotices notices(&s);
         c.start();
-        QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+        QVERIFY(waitForBulk([&] { return s.isLoaded(); }, 20000));
         QCOMPARE(s.downloads().size(), Files);
 
         QElapsedTimer timer;
@@ -603,7 +624,7 @@ private Q_SLOTS:
             o.insert("state", "completed");
             d.notifyAll("download.state", o);
         }
-        QVERIFY(QTest::qWaitFor([&] { return s.finishedCount() == Files; }, 120000));
+        QVERIFY(waitForBulk([&] { return s.finishedCount() == Files; }, 120000));
         const qint64 ms = timer.elapsed();
         qInfo("%d state events took %lld ms", Files, ms);
         const QModelIndex gi = model.indexOfGroup(7);
