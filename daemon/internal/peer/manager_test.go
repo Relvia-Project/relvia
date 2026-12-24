@@ -467,6 +467,16 @@ func TestNextBackoff(t *testing.T) {
 	}
 }
 
+func TestNextRequestRetry(t *testing.T) {
+	var got []time.Duration
+	for d := requestRetry; len(got) < 6; d = nextRequestRetry(d) {
+		got = append(got, d/time.Minute)
+	}
+	if want := []time.Duration{1, 2, 4, 8, 15, 15}; !slices.Equal(got, want) {
+		t.Fatalf("minutes between retries %v, want %v", got, want)
+	}
+}
+
 func TestAddSelfAndDuplicate(t *testing.T) {
 	a := newNode(t, "Alice", false)
 	b := newNode(t, "Bob", false)

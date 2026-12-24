@@ -56,8 +56,10 @@ const (
 	// After a friend recorded our connection as a friend request, retry
 	// now and then: they connect to us once they accept if they can, but
 	// behind NAT only our retry gets through. Each retry just refreshes the
-	// request, and the receiver rate-limits them.
-	requestRetry = time.Minute
+	// request, and the receiver rate-limits them. The longer it goes
+	// unanswered, the longer the pause, up to requestRetryMax.
+	requestRetry    = time.Minute
+	requestRetryMax = 15 * time.Minute
 
 	requestBurst    = 10
 	requestInterval = 6 * time.Second
@@ -1640,18 +1642,25 @@ func nextBackoff(cur time.Duration, rec store.Friend, now time.Time) time.Durati
 	return min(cur*2, limit)
 }
 
+// nextRequestRetry returns the pause before the retry after next, when cur
+// is the one before the next: someone who hasn't answered our friend request
+// for a while is unlikely to do so this minute.
+func nextRequestRetry(cur time.Duration) time.Duration {
+	return min(cur*2, requestRetryMax)
+}
+
 // runFriend keeps one friend connected: it waits while a session is up and
 // otherwise dials with exponential backoff, up to a longer pause for friends
 // who have been away for long.
 func (m *Manager) runFriend(ctx context.Context, f *friend) {
-	backoff := backoffMin
+	backoff, reqRetry := backoffMin, requestRetry
 	sleep := func(d time.Duration) bool {
 		t := time.NewTimer(d)
 		defer t.Stop()
 		select {
 		case <-t.C:
 		case <-f.wake:
-			backoff = backoffMin
+			backoff, reqRetry = backoffMin, requestRetry
 		case <-ctx.Done():
 			return false
 		}
@@ -1677,7 +1686,7 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 					return
 				}
 			}
-			backoff = backoffMin
+			backoff, reqRetry = backoffMin, requestRetry
 			// A short random pause, so both sides don't redial in lockstep.
 			if !sleep(jitter(time.Second)) {
 				return
@@ -1735,7 +1744,9 @@ func (m *Manager) runFriend(ctx context.Context, f *friend) {
 			}
 			continue
 		case errors.Is(err, errRequestRecorded):
-			if !sleep(jitter(requestRetry)) {
+			wait := jitter(reqRetry)
+			reqRetry = nextRequestRetry(reqRetry)
+			if !sleep(wait) {
 				return
 			}
 			continue
