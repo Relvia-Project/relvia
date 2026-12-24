@@ -117,6 +117,9 @@ func (s *Store) AddFriend(ctx context.Context, f Friend) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE peer_id = ?`, f.ID[:]); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM rejected_requests WHERE peer_id = ?`, f.ID[:]); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM suggestions WHERE peer_id = ?`, f.ID[:]); err != nil {
 			return err
 		}
@@ -322,10 +325,45 @@ func (s *Store) DeleteFriendRequestsBefore(ctx context.Context, t time.Time) (in
 	return s.deleted(s.db.ExecContext(ctx, `DELETE FROM friend_requests WHERE received_at < ?`, unix(t)))
 }
 
-// DeleteFriendRequests drops every pending request and returns how many
+// RejectFriendRequest drops a pending request and remembers when.
+func (s *Store) RejectFriendRequest(ctx context.Context, id identity.PeerID, at time.Time) error {
+	n, err := s.rejectRequests(ctx, at, `peer_id = ?`, id[:])
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// RejectFriendRequests rejects every pending request and returns how many
 // there were.
-func (s *Store) DeleteFriendRequests(ctx context.Context) (int, error) {
-	return s.deleted(s.db.ExecContext(ctx, `DELETE FROM friend_requests`))
+func (s *Store) RejectFriendRequests(ctx context.Context, at time.Time) (int, error) {
+	return s.rejectRequests(ctx, at, `TRUE`)
+}
+
+func (s *Store) rejectRequests(ctx context.Context, at time.Time, where string, args ...any) (n int, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO rejected_requests (peer_id, rejected_at)
+			SELECT peer_id, ? FROM friend_requests WHERE `+where, append([]any{unix(at)}, args...)...); err != nil {
+			return err
+		}
+		var err error
+		n, err = s.deleted(tx.ExecContext(ctx, `DELETE FROM friend_requests WHERE `+where, args...))
+		return err
+	})
+	return n, err
+}
+
+// RequestRejected reports whether we remember rejecting id's request.
+func (s *Store) RequestRejected(ctx context.Context, id identity.PeerID) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM rejected_requests WHERE peer_id = ?`, id[:]).Scan(&n)
+	return n > 0, err
+}
+
+// ForgetRejectionsBefore forgets the requests rejected before t.
+func (s *Store) ForgetRejectionsBefore(ctx context.Context, t time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM rejected_requests WHERE rejected_at < ?`, unix(t))
+	return err
 }
 
 func (s *Store) deleted(res sql.Result, err error) (int, error) {

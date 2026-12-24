@@ -1147,10 +1147,13 @@ func (m *Manager) Unblock(ctx context.Context, id identity.PeerID) error {
 	return err
 }
 
-// RejectRequest discards a pending request (they may ask again; Block
-// stops that).
+// RejectRequest discards a pending request, and ignores their retries for
+// rejectedFor (Block stops them for good).
 func (m *Manager) RejectRequest(ctx context.Context, id identity.PeerID) error {
-	err := m.opts.Store.DeleteFriendRequest(ctx, id)
+	// Under reqMu, so a retry in between can't save the request again.
+	m.reqMu.Lock()
+	err := m.opts.Store.RejectFriendRequest(ctx, id, time.Now())
+	m.reqMu.Unlock()
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	}
@@ -1417,6 +1420,11 @@ func (m *Manager) recordRequest(conn *quic.Conn, pub ed25519.PublicKey, h *pb.He
 		LastAddr:   addrString(conn.RemoteAddr()),
 	}
 	saved, isNew, err := m.saveRequest(m.ctx, r)
+	if errors.Is(err, errRequestRejected) {
+		m.log.Debug("ignored a friend request rejected before", "peer", id.Fingerprint(), "name", r.Name)
+		conn.CloseWithError(codeRequestRecorded, "friend request recorded")
+		return
+	}
 	if err != nil {
 		m.log.Error("store friend request", "err", err)
 	}

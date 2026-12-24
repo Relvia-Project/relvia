@@ -291,6 +291,11 @@ func (m *Manager) forwardedRequestReceived(s *session, msg *pb.ForwardedRequest)
 		r.Note = identity.CleanText(msg.Note)
 	}
 	saved, isNew, err := m.saveRequest(m.ctx, r)
+	if errors.Is(err, errRequestRejected) {
+		m.log.Debug("ignored a friend request rejected before", "peer", sr.ID.Fingerprint(), "via", s.peer.Fingerprint())
+		reply(true)
+		return
+	}
 	if err != nil {
 		m.log.Error("store friend request", "err", err)
 	}

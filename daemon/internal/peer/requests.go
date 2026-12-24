@@ -19,12 +19,15 @@ import (
 // kept from filling up for good: requests expire, one network can hold only
 // a few places, and when the list is full the request that has waited
 // longest without being refreshed makes room. Someone who really added us
-// retries every requestRetry, which keeps their request fresh.
+// keeps retrying (nextRequestRetry), which keeps their request fresh.
 const (
 	maxPendingRequests = 100
 	maxRequestsPerNet  = 3
 	requestExpiry      = 28 * 24 * time.Hour
-	requestSweep       = time.Hour
+	// rejectedFor is how long someone whose request we rejected can't make
+	// another: their side keeps trying, which would bring it right back.
+	rejectedFor  = 7 * 24 * time.Hour
+	requestSweep = time.Hour
 )
 
 // requestNet is the network a request came from, for maxRequestsPerNet:
@@ -83,8 +86,13 @@ func admitRequest(pending []store.FriendRequest, r store.FriendRequest) (evict *
 	return &oldest, ""
 }
 
+// errRequestRejected: we rejected this person's request lately. They get the
+// same answer as for a saved request, so nothing tells them.
+var errRequestRejected = errors.New("rejected lately")
+
 // saveRequest records r unless the limits above refuse it, making room if
-// the list is full. It reports whether r was saved and whether it's new.
+// the list is full. It reports whether r was saved and whether it's new, or
+// returns errRequestRejected.
 func (m *Manager) saveRequest(ctx context.Context, r store.FriendRequest) (saved, isNew bool, err error) {
 	m.reqMu.Lock()
 	defer m.reqMu.Unlock()
@@ -106,6 +114,11 @@ func (m *Manager) saveRequest(ctx context.Context, r store.FriendRequest) (saved
 	}
 	isNew = !slices.ContainsFunc(pending, func(p store.FriendRequest) bool { return p.ID == r.ID })
 	if isNew {
+		if rejected, err := m.opts.Store.RequestRejected(ctx, r.ID); err != nil {
+			return false, true, err
+		} else if rejected {
+			return false, true, errRequestRejected
+		}
 		evict, refusal := admitRequest(pending, r)
 		if refusal != "" {
 			m.log.Info("dropping friend request", "peer", r.ID.Fingerprint(), "name", r.Name,
@@ -123,14 +136,15 @@ func (m *Manager) saveRequest(ctx context.Context, r store.FriendRequest) (saved
 	return true, isNew, m.opts.Store.PutFriendRequest(ctx, r)
 }
 
-// expireRequests drops requests not refreshed for requestExpiry.
+// expireRequests drops requests not refreshed for requestExpiry, and forgets
+// rejections after rejectedFor.
 func (m *Manager) expireRequests(ctx context.Context, now time.Time) (int, error) {
 	n, err := m.opts.Store.DeleteFriendRequestsBefore(ctx, now.Add(-requestExpiry))
 	if n > 0 {
 		m.log.Info("friend requests expired", "count", n)
 		m.emit(Event{Kind: RequestsChanged})
 	}
-	return n, err
+	return n, errors.Join(err, m.opts.Store.ForgetRejectionsBefore(ctx, now.Add(-rejectedFor)))
 }
 
 // sweepRequests expires requests and suggestions now and then, so they leave the list
@@ -164,9 +178,9 @@ func (m *Manager) RejectAllRequests(ctx context.Context) (int, error) {
 		m.reqMu.Unlock()
 		return 0, err
 	}
-	n, err := m.opts.Store.DeleteFriendRequests(ctx)
+	now := time.Now()
+	n, err := m.opts.Store.RejectFriendRequests(ctx, now)
 	if err == nil {
-		now := time.Now()
 		m.mu.Lock()
 		for _, r := range pending {
 			m.raiseRequestFloorLocked(r.ID, now)

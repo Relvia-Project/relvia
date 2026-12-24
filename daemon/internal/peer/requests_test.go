@@ -4,6 +4,7 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -189,4 +190,46 @@ func TestNoRequestFromFriendOrBlocked(t *testing.T) {
 	if n := len(b.requests()); n != 0 {
 		t.Fatalf("%d requests", n)
 	}
+}
+
+// Someone whose request was rejected keeps trying: that doesn't bring it
+// back, tells them nothing, and is over once we add them ourselves.
+func TestRejectedStaysAway(t *testing.T) {
+	a := newNode(t, "Alice", true)
+	b := newNode(t, "Bob", true)
+	ctx := context.Background()
+	a.add(b)
+	waitFor(t, "Alice's request at Bob", 10*time.Second, func() bool { return len(b.requests()) == 1 })
+	waitFor(t, "Alice sees it sent", 10*time.Second, func() bool { return a.state(b).RequestSent })
+	if err := b.m.RejectRequest(ctx, a.id.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.m.mu.Lock()
+	f := a.m.friends[b.id.ID]
+	a.m.mu.Unlock()
+	if err := a.m.dialFriend(ctx, f); !errors.Is(err, errRequestRecorded) {
+		t.Fatalf("Alice's retry: %v", err)
+	}
+	if r := b.requests(); len(r) != 0 {
+		t.Fatalf("back after the retry: %+v", r)
+	}
+
+	// The same through a friend, and with every request rejected at once.
+	c, _ := identity.Generate()
+	r := store.FriendRequest{ID: c.ID, PublicKey: c.Public, ReceivedAt: time.Now(), Via: newPeerID(t).ID}
+	b.putRequests(r)
+	if n, err := b.m.RejectAllRequests(ctx); err != nil || n != 1 {
+		t.Fatalf("rejected %d, %v", n, err)
+	}
+	if saved, _, err := b.m.saveRequest(ctx, r); saved || !errors.Is(err, errRequestRejected) {
+		t.Fatalf("saved %v, %v", saved, err)
+	}
+	// After a while they can ask again.
+	r.ReceivedAt = time.Now().Add(rejectedFor + time.Minute)
+	if saved, _, err := b.m.saveRequest(ctx, r); !saved || err != nil {
+		t.Fatalf("a week later: saved %v, %v", saved, err)
+	}
+
+	b.add(a)
+	waitFor(t, "Alice and Bob online", 15*time.Second, func() bool { return online(a, b) })
 }

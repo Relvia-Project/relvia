@@ -111,7 +111,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     connect(m_blockRequest, &QPushButton::clicked, this, &FriendsPage::blockRequest);
     connect(m_rejectAll, &QPushButton::clicked, this, &FriendsPage::rejectAllRequests);
     m_accept->setToolTip(tr("Add the selected people as friends and connect"));
-    m_reject->setToolTip(tr("Discard the selected requests. They can ask again later."));
+    m_reject->setToolTip(tr("Discard the selected requests. They can ask again after a week."));
     m_blockRequest->setToolTip(tr("Discard the selected requests and ignore any future ones from them"));
 
     auto *requestButtons = new QHBoxLayout;
@@ -597,8 +597,8 @@ void FriendsPage::rejectAllRequests()
                     n == 1 ? tr("Reject the friend request?")
                            : tr("Reject all %1 friend requests?").arg(n),
                     QMessageBox::Cancel, this);
-    box.setInformativeText(tr("Someone who really added you keeps trying, so their request comes "
-                              "back. Block a person to stop their requests for good."));
+    box.setInformativeText(tr("They can ask again after a week. Block a person to stop their "
+                              "requests for good."));
     QPushButton *reject = box.addButton(tr("Rejec&t All"), QMessageBox::DestructiveRole);
     box.setDefaultButton(QMessageBox::Cancel);
     box.exec();

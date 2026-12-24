@@ -244,6 +244,12 @@ var migrations = []string{
 	// attempt, which is all we know of the requests already there.
 	`ALTER TABLE friend_requests ADD COLUMN first_received_at INTEGER NOT NULL DEFAULT 0;
 	UPDATE friend_requests SET first_received_at = received_at;`,
+	// 16: whose friend requests we rejected, to ignore their retries for a
+	// while.
+	`CREATE TABLE rejected_requests (
+		peer_id     BLOB PRIMARY KEY,
+		rejected_at INTEGER NOT NULL
+	) WITHOUT ROWID;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.

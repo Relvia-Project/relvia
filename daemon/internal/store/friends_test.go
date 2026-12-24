@@ -208,6 +208,45 @@ func TestFirstReceivedMigration(t *testing.T) {
 	}
 }
 
+func TestRejectedRequests(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	p, q := newPeer(t), newPeer(t)
+	rejected := func(id identity.PeerID) bool {
+		t.Helper()
+		r, err := s.RequestRejected(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, x := range []*identity.Identity{p, q} {
+		if err := s.PutFriendRequest(ctx, FriendRequest{ID: x.ID, PublicKey: x.Public, ReceivedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RejectFriendRequest(ctx, p.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.CountFriendRequests(ctx); n != 1 || !rejected(p.ID) || rejected(q.ID) {
+		t.Fatalf("%d requests left, rejected %v %v", n, rejected(p.ID), rejected(q.ID))
+	}
+	if err := s.RejectFriendRequest(ctx, p.ID, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second reject: %v", err)
+	}
+	if n, err := s.RejectFriendRequests(ctx, now.Add(time.Hour)); err != nil || n != 1 || !rejected(q.ID) {
+		t.Fatalf("reject all: %d %v", n, err)
+	}
+	if err := s.ForgetRejectionsBefore(ctx, now.Add(time.Minute)); err != nil || rejected(p.ID) || !rejected(q.ID) {
+		t.Fatalf("forgetting: %v", err)
+	}
+	// Adding someone ourselves takes the rejection back.
+	if err := s.AddFriend(ctx, Friend{ID: q.ID, PublicKey: q.Public, AddedAt: now}); err != nil || rejected(q.ID) {
+		t.Fatalf("still rejected as a friend: %v", err)
+	}
+}
+
 // Requests are repeated all the time: that keeps the order they came in.
 func TestFriendRequestOrder(t *testing.T) {
 	s, _ := open(t)
@@ -252,7 +291,7 @@ func TestDeleteFriendRequests(t *testing.T) {
 		t.Fatalf("left %+v", reqs)
 	}
 	put(time.Minute)
-	if n, err := s.DeleteFriendRequests(ctx); err != nil || n != 2 {
+	if n, err := s.RejectFriendRequests(ctx, now); err != nil || n != 2 {
 		t.Fatalf("all: %d, %v", n, err)
 	}
 	if n, _ := s.CountFriendRequests(ctx); n != 0 {
