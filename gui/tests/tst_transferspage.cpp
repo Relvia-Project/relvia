@@ -116,8 +116,8 @@ private Q_SLOTS:
         QTRY_VERIFY(!map->isVisible());
     }
 
-    // Uploads stay where they are while their speeds change and others
-    // finish, also when sorted by speed.
+    // Uploads stay where they are while they progress and others finish,
+    // unless they're sorted by speed: then they follow it.
     void uploadsStayInPlace()
     {
         auto *view = m_page->findChild<QTreeView *>(u"uploadsList"_s);
@@ -131,7 +131,7 @@ private Q_SLOTS:
             QJsonArray a;
             for (const auto &[name, speed] : uploads)
                 a.append(QJsonObject{{"friend", "F1"}, {"name", name}, {"hash", name}, {"active", true},
-                                     {"bytesPerSec", speed}});
+                                     {"bytesPerSec", speed}, {"bytes", speed}});
             m_daemon->notifyAll(u"upload.progress"_s, QJsonObject{{"uploads", a}, {"bytesPerSec", 1}});
         };
         const auto speedOf = [this](const QString &name) {
@@ -143,7 +143,7 @@ private Q_SLOTS:
         };
         notify({{u"b"_s, 1}, {u"a"_s, 2}, {u"c"_s, 3}});
         QTRY_COMPARE(names(), (QStringList{u"a"_s, u"b"_s, u"c"_s}));
-        view->sortByColumn(3, Qt::DescendingOrder); // Speed
+        view->sortByColumn(2, Qt::DescendingOrder); // Sent
         QCOMPARE(names(), (QStringList{u"c"_s, u"a"_s, u"b"_s}));
         notify({{u"a"_s, 5}, {u"b"_s, 9}, {u"c"_s, 4}});
         QTRY_COMPARE(speedOf(u"b"_s), 9.0);
@@ -153,6 +153,14 @@ private Q_SLOTS:
         // A new one is sorted in.
         notify({{u"d"_s, 6}, {u"b"_s, 9}, {u"c"_s, 4}});
         QTRY_COMPARE(names(), (QStringList{u"b"_s, u"d"_s, u"c"_s}));
+
+        view->sortByColumn(3, Qt::DescendingOrder); // Speed
+        notify({{u"d"_s, 6}, {u"b"_s, 1}, {u"c"_s, 4}});
+        QTRY_COMPARE(names(), (QStringList{u"d"_s, u"c"_s, u"b"_s}));
+        view->sortByColumn(0, Qt::AscendingOrder); // steady again
+        notify({{u"d"_s, 1}, {u"b"_s, 2}, {u"c"_s, 3}});
+        QTRY_COMPARE(speedOf(u"c"_s), 3.0);
+        QCOMPARE(names(), (QStringList{u"b"_s, u"c"_s, u"d"_s}));
     }
 
     // The daemon lists the friends who sent most first: rows don't follow.

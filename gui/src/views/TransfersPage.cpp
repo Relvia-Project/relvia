@@ -258,6 +258,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_uploadsModel->setFileIconProvider(&Ui::fileIcon);
     m_uploadsProxy->setSourceModel(m_uploadsModel);
     m_uploadsProxy->setSortRole(UploadsModel::SortRole);
+    m_uploadsProxy->setLiveColumns({UploadsModel::SpeedColumn});
     m_uploads = makeView(new QTreeView(this), tr("Uploads"));
     m_uploads->setModel(m_uploadsProxy);
     // A new name for the saved column widths since the name took the spare
@@ -265,7 +266,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_uploads->setObjectName(u"uploadsList"_s);
     m_uploads->setRootIsDecorated(false);
     m_uploads->setSortingEnabled(true);
-    // Not by speed: it changes all the time, and rows stay where they are.
+    // Not by speed, which moves the rows all the time.
     m_uploads->sortByColumn(UploadsModel::NameColumn, Qt::AscendingOrder);
     m_uploads->header()->setSectionResizeMode(UploadsModel::NameColumn, QHeaderView::Stretch);
     m_uploads->header()->resizeSection(UploadsModel::SizeColumn, 80);

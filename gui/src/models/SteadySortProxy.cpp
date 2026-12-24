@@ -7,6 +7,21 @@ SteadySortProxy::SteadySortProxy(QObject *parent)
     setDynamicSortFilter(false);
 }
 
+void SteadySortProxy::setLiveColumns(const QList<int> &columns)
+{
+    m_live = columns;
+    resort();
+}
+
+void SteadySortProxy::sort(int column, Qt::SortOrder order)
+{
+    // First, as with dynamic sorting on, the same order again does nothing.
+    setDynamicSortFilter(false);
+    QSortFilterProxyModel::sort(column, order);
+    if (m_live.contains(column))
+        setDynamicSortFilter(true);
+}
+
 void SteadySortProxy::setSourceModel(QAbstractItemModel *source)
 {
     disconnect(m_inserted);
