@@ -9,6 +9,7 @@ version being released, e.g. `1.2.3`.
 | `relvia-gui` .deb | `docker run --rm -v "$PWD:/src" -w /src debian:trixie sh scripts/release/gui-deb.sh 1.2.3` (use the Debian or Ubuntu release you are targeting) | `relvia-gui_1.2.3_amd64.deb` |
 | AppImage (app and daemon in one file, glibc 2.35+) | `docker run --rm -v "$PWD:/src" -w /src ubuntu:22.04 sh scripts/release/appimage.sh 1.2.3` | `Relvia-1.2.3-x86_64.AppImage` |
 | Windows installer (app, daemon, or both) | `scripts\release\windows.ps1 -Version 1.2.3` with `QT_DIR` and `MINGW_DIR` set; uses Inno Setup 6 if installed, otherwise Docker | `Relvia-1.2.3-setup.exe` |
+| macOS disk image (app and daemon, Apple silicon, macOS 12+) | `scripts/release/macos.sh 1.2.3` with `QT_DIR` set, on a Mac with Apple silicon; or run the **macOS package** workflow by hand (below) | `Relvia-1.2.3-arm64.dmg` |
 | Docker image (amd64, arm64, armv7) | `docker buildx build --pull -f packaging/docker/Dockerfile --platform linux/amd64,linux/arm64,linux/arm/v7 --build-arg VERSION=1.2.3 -t relvia:1.2.3 .` (multi-platform needs a `docker-container` builder, or build one platform at a time) | image |
 
 ## Releasing
@@ -39,6 +40,10 @@ message as its notes, and last uploads the update manifest (`v1.json`, written b
 release from then on. Put `[security]` in the tag message for a release that fixes a
 security problem: the notice says so and can't be dismissed for good. A tag like
 `v1.3.0-rc1` makes a prerelease: no `latest` image and no manifest.
+
+The macOS image can also be built without a release or a Mac: run the **macOS package** workflow
+([macos.yml](../.github/workflows/macos.yml)) from the **Actions** tab. The run then has the
+image and a screenshot of the app attached.
 
 ### Repository settings on GitHub
 
@@ -128,6 +133,7 @@ Every package carries `LICENSE` and the licenses of what it bundles, written at 
 | Docker image | Go and its modules | `/usr/share/doc/relvia/` |
 | Windows installer | Go and its modules (daemon); Qt and what it contains, the MinGW runtime DLLs (app) | `licenses\` in the install folder |
 | AppImage | Go and its modules; Qt and what it contains; ICU; the system libraries linuxdeploy copies | `usr/share/doc/relvia/`, `usr/share/doc/<debian-package>/copyright` |
+| macOS app | Go and its modules; Qt and what it contains | `Contents/Resources/licenses/` in the app |
 | `relvia-gui` .deb | nothing: it uses the distribution's Qt | |
 
 - **Go** (`notices go`): every module linked into `relviad` and `relvia` for that platform,
@@ -174,8 +180,13 @@ start of the `.AppImage` file that mounts the rest, which comes from the AppImag
     unelevated. Upgrades ask again only if the rule is gone. Uninstalling removes the rule, except
     silently for one user, which can't ask. Silently: `/MERGETASKS=firewall` (one user), or
     `/ALLUSERS`, where it's on already.
+- `macos/Info.plist.in`: what macOS reads about the app: its version, icon, the oldest macOS it
+  runs on, and the texts of permission prompts. `Relvia.app` holds the app (`relvia-gui`), the
+  daemon and the CLI in `Contents/MacOS`. It has only an ad-hoc signature, which Apple silicon
+  requires but which names no developer: users have to allow the app by hand
+  ([README](../README.md#macos)), and macOS may ask for folder permissions again after an update.
 - `icons/`: `relvia.svg` is the logo, and `gui/src/views/AppIcon.cpp` draws the same shapes for
-  the window and tray icons. The PNGs and `relvia.ico` are rendered from `AppIcon.cpp` by the
+  the window and tray icons. The PNGs, `relvia.ico` and `relvia.icns` are rendered from `AppIcon.cpp` by the
   `relvia-render-icons` target. Change both after changing the logo, then rebuild the icons.
 
 On Windows the release daemon is built as a GUI-subsystem program (`-H windowsgui`), so starting

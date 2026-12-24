@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Builds the macOS disk image. The release calls it; by hand, from the
+# Actions tab, it makes one to try without releasing anything: the image and
+# a screenshot of the app are attached to the run.
+
+name: macOS package
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version it says it is
+        default: 0.0.0-test
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    # Not macos-latest, for Qt 6.8.3: see ci.yml.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: clang_64
+          dir: ${{ runner.temp }}
+          cache: true
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
+      - name: Build the disk image
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+          VERSION: ${{ inputs.version }}
+        run: sh scripts/release/macos.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: packaging/out/*.dmg
+          if-no-files-found: error
+
+      # Only by hand: the release publishes every artifact of its run.
+      - name: Take a screenshot
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint /tmp/relvia-dmg packaging/out/*.dmg
+          ditto /tmp/relvia-dmg/Relvia.app /Applications/Relvia.app
+          open /Applications/Relvia.app
+          sleep 15
+          screencapture -x screenshot.png
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: screenshot
+          path: screenshot.png
+          if-no-files-found: warn

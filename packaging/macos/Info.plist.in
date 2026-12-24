@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIdentifier</key>
+	<string>xyz.drakai.relvia</string>
+	<key>CFBundleName</key>
+	<string>Relvia</string>
+	<key>CFBundleDisplayName</key>
+	<string>Relvia</string>
+	<key>CFBundleExecutable</key>
+	<string>relvia-gui</string>
+	<key>CFBundleIconFile</key>
+	<string>relvia</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@RELVIA_VERSION_MAC@</string>
+	<key>CFBundleVersion</key>
+	<string>@RELVIA_VERSION_MAC@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 DrakiaXYZ. GPL-3.0-or-later.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- What macOS shows when it asks for permission. The daemon counts as
+	     part of the app that started it. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Relvia connects to friends on your network, to your router to let friends reach you, and to a Relvia daemon on your NAS.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Relvia needs this for folders you share or download to.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Relvia needs this for folders you share or download to.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Relvia needs this for folders you share or download to.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Relvia needs this for folders you share or download to.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Relvia needs this for folders you share or download to.</string>
+</dict>
+</plist>

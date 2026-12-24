@@ -86,6 +86,8 @@ QString UpdateNotice::howToUpdate(const QString &packaging)
         return tr("Download and run the new installer.");
     if (packaging == "appimage"_L1)
         return tr("Download the new AppImage.");
+    if (packaging == "dmg"_L1)
+        return tr("Download the new disk image and replace Relvia in Applications.");
     if (packaging == "docker"_L1)
         return tr("Pull the new image (docker compose pull, then docker compose up -d).");
     if (packaging == "package"_L1)

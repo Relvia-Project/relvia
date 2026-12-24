@@ -8,8 +8,8 @@ package buildinfo
 var Version = "0.0.0-dev"
 
 // Packaging says how this build is installed, so an update notice can say
-// how to update: windows (the installer), appimage, docker, package (.deb
-// or .rpm), archive (tarball or zip). Release builds set it with -X like
+// how to update: windows (the installer), appimage, dmg (the macOS disk
+// image), docker, package (.deb or .rpm), archive (tarball or zip). Release builds set it with -X like
 // Version; it is empty for a build from source.
 var Packaging = ""
 

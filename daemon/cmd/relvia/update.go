@@ -99,6 +99,8 @@ func installedWith(packaging string) string {
 		return " (Windows installer)"
 	case "appimage":
 		return " (AppImage)"
+	case "dmg":
+		return " (macOS app)"
 	case "docker":
 		return " (Docker image)"
 	case "package":
@@ -115,6 +117,8 @@ func howToUpdate(packaging string) string {
 		return "download and run the new installer."
 	case "appimage":
 		return "download the new AppImage."
+	case "dmg":
+		return "download the new disk image and replace Relvia in Applications."
 	case "docker":
 		return "pull the new image (docker compose pull, then docker compose up -d)."
 	case "package":

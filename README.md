@@ -8,7 +8,7 @@ Only people you have added can connect to you, and every connection is encrypted
 through a central server and there are no accounts to sign up for. When several friends have
 the same file, Relvia downloads pieces of it from all of them at once.
 
-Relvia runs on Windows and Linux. It can also run on a NAS or home server and be controlled from
+Relvia runs on Windows and Linux, and there is an experimental version for Macs. It can also run on a NAS or home server and be controlled from
 the desktop app on another computer.
 
 - [Download](#download)
@@ -27,6 +27,7 @@ Get the latest version from the
 | You have | Download |
 |---|---|
 | Windows 10 or 11 | `Relvia-<version>-setup.exe` |
+| A Mac with Apple silicon (M1 or newer) and macOS 12 or newer | `Relvia-<version>-arm64.dmg` (experimental, see [macOS](#macos)) |
 | Linux, any distribution from about 2022 on | `Relvia-<version>-x86_64.AppImage` |
 | Debian 13, or Ubuntu with Qt 6.8 or newer | `relvia-gui_<version>_amd64.deb` and `relvia-daemon_<version>_amd64.deb` |
 | Fedora, openSUSE and other RPM systems | the `relvia-daemon` `.rpm` (daemon only; use the AppImage for the app) |
@@ -122,8 +123,37 @@ ports, backups and opening downloaded files from your desktop.
 
 ### macOS
 
-There is no macOS version yet. Relvia can be built there from source, but only automated tests
-check it.
+The Mac version is **experimental**: automated tests check it, but it has hardly been used on real
+Macs. Please [report](https://github.com/Relvia-Project/relvia/issues) what doesn't work. It
+needs a Mac with Apple silicon (M1 or newer) and macOS 12 or newer.
+
+Open `Relvia-<version>-arm64.dmg` and drag **Relvia** to **Applications**. It contains both the
+app and the daemon.
+
+Relvia isn't signed with an Apple developer certificate, so macOS refuses to open it the first
+time. If you downloaded it from the
+[releases page](https://github.com/Relvia-Project/relvia/releases/latest):
+
+1. Open Relvia from Applications, and close the warning with **Done** (**OK** or **Cancel** on
+   older versions). Don't choose **Move to Trash**.
+2. Go to **System Settings ▸ Privacy & Security**, scroll down to the message about Relvia, and
+   click **Open Anyway**.
+
+Or run this in Terminal instead: `xattr -dr com.apple.quarantine /Applications/Relvia.app`
+
+macOS may then ask whether Relvia may find devices on your local network, accept incoming
+connections, and use the folders you share or download to. Allow these, or friends may not reach
+you and shared folders may look empty. It can ask again after an update.
+
+What's different from Windows and Linux:
+
+- Relvia can't start by itself when you log in. You can add it under **System Settings ▸
+  General ▸ Login Items**.
+- If you control a daemon on another computer, the access token is kept in Relvia's settings
+  file, which only your account can read, rather than in the Keychain.
+- Ports are opened on your router only through UPnP, not NAT-PMP or PCP.
+
+The `relvia` command is in the app: `/Applications/Relvia.app/Contents/MacOS/relvia`.
 
 ## Getting started
 
@@ -288,7 +318,7 @@ For Docker, pull the new image and recreate the container.
 
 Where Relvia keeps its files:
 
-| | Windows | Linux |
+| | Windows | Linux, macOS |
 |---|---|---|
 | Identity, friends, database | `%APPDATA%\Relvia` | `~/.local/share/relvia` |
 | Daemon settings | `%APPDATA%\Relvia\config.toml` | `~/.config/relvia/config.toml` |

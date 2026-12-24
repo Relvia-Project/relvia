@@ -1077,7 +1077,7 @@ type UpdateStatus struct {
 	// ManifestURL is the manifest the daemon reads.
 	ManifestURL string `json:"manifestUrl"`
 	// Current is the daemon's version, Packaging how it was installed:
-	// windows, appimage, docker, package (.deb/.rpm), archive (tarball or
+	// windows, appimage, dmg (macOS), docker, package (.deb/.rpm), archive (tarball or
 	// zip), or "" for a build from source.
 	Current   string `json:"current"`
 	Packaging string `json:"packaging"`

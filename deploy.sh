@@ -172,6 +172,7 @@ downloads() {
     echo "| You have | Download |"
     echo "|---|---|"
     echo "| Windows 10 or 11 | $(link "Relvia-$version-setup.exe") |"
+    echo "| A Mac with Apple silicon, macOS 12 or newer (experimental) | $(link "Relvia-$version-arm64.dmg") |"
     echo "| Linux, most distributions from about 2022 on | $(link "Relvia-$version-x86_64.AppImage") |"
     echo "| Debian 13, or Ubuntu with Qt 6.8 or newer | $(link "relvia-gui_${version}_amd64.deb") and $(link "relvia-daemon_${version}_amd64.deb") |"
     echo "| Fedora, openSUSE and other RPM systems | $(link "relvia-daemon-$version-1.x86_64.rpm"), with the AppImage for the app |"

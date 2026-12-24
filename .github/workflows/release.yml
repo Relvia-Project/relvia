@@ -144,6 +144,12 @@ jobs:
           path: packaging/out/*-setup.exe
           if-no-files-found: error
 
+  macos:
+    needs: [version, ci]
+    uses: ./.github/workflows/macos.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
   docker:
     needs: [version, ci]
     runs-on: ubuntu-latest
@@ -173,7 +179,7 @@ jobs:
             --build-arg VERSION="$VERSION" $tags .
 
   publish:
-    needs: [version, daemon, gui-deb, appimage, windows, docker]
+    needs: [version, daemon, gui-deb, appimage, windows, macos, docker]
     runs-on: ubuntu-latest
     environment: release
     permissions:

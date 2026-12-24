@@ -1,7 +1,7 @@
 # License texts for the release packages
 
 The release scripts put these into the third-party notices of the packages that bundle Qt
-(the Windows installer and the AppImage). See [packaging/README.md](../README.md), "Third-party
+(the Windows installer, the AppImage and the macOS app). See [packaging/README.md](../README.md), "Third-party
 licenses".
 
 - `spdx/<SPDX-ID>.txt`: the standard licenses that Qt's bundled components use, as Qt's SBOM

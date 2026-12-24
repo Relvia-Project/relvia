@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Renders the app icon (views/AppIcon) to the files packaging needs:
-// relvia-<size>.png for the Linux icon theme and AppImage, and relvia.ico
-// for Windows. Run after changing the logo:
+// relvia-<size>.png for the Linux icon theme and AppImage, relvia.ico for
+// Windows and relvia.icns for macOS. Run after changing the logo:
 //
 //   cmake --build <dir> --target relvia-render-icons
 //   <dir>/relvia-render-icons ../packaging/icons
@@ -16,6 +16,7 @@
 #include <QtEndian>
 
 #include <cstdio>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -78,6 +79,26 @@ bool writeIco(const QString &path, const QList<int> &sizes)
     return f.open(QIODevice::WriteOnly) && f.write(out) == out.size();
 }
 
+// An .icns holding PNG images. The types are for sizes in pixels: ic11 is
+// 16 points at double density, and so on.
+bool writeIcns(const QString &path)
+{
+    QByteArray body;
+    const auto u32 = [](quint32 v) {
+        v = qToBigEndian(v);
+        return QByteArray(reinterpret_cast<const char *>(&v), 4);
+    };
+    const std::pair<const char *, int> types[] = {{"ic11", 32},  {"ic12", 64},  {"ic07", 128}, {"ic13", 256},
+                                                  {"ic08", 256}, {"ic14", 512}, {"ic09", 512}, {"ic10", 1024}};
+    for (const auto &[type, size] : types) {
+        const QByteArray img = png(render(size));
+        body += type + u32(quint32(img.size() + 8)) + img;
+    }
+    QFile f(path);
+    const QByteArray out = "icns" + u32(quint32(body.size() + 8)) + body;
+    return f.open(QIODevice::WriteOnly) && f.write(out) == out.size();
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -102,6 +123,10 @@ int main(int argc, char **argv)
     }
     if (!writeIco(dir.filePath(u"relvia.ico"_s), {16, 20, 24, 32, 40, 48, 64, 256})) {
         std::fprintf(stderr, "can't write relvia.ico\n");
+        return 1;
+    }
+    if (!writeIcns(dir.filePath(u"relvia.icns"_s))) {
+        std::fprintf(stderr, "can't write relvia.icns\n");
         return 1;
     }
     return 0;

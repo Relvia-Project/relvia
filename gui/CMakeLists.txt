@@ -190,10 +190,28 @@ if(WIN32)
     set(RELVIA_ICO "${RELVIA_PACKAGING_DIR}/icons/relvia.ico")
     configure_file(src/relvia.rc.in ${CMAKE_CURRENT_BINARY_DIR}/relvia.rc @ONLY)
     target_sources(relvia-gui PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/relvia.rc)
+elseif(APPLE)
+    # An application bundle. Its executable keeps the name relvia-gui:
+    # "Relvia" would be the same file as the CLI, relvia, beside it.
+    # macOS wants plain numbers for the version (no -rc1).
+    string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" RELVIA_VERSION_MAC "${RELVIA_VERSION}")
+    if(NOT RELVIA_VERSION_MAC)
+        set(RELVIA_VERSION_MAC "0.0.0")
+    endif()
+    configure_file(${RELVIA_PACKAGING_DIR}/macos/Info.plist.in
+        ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
+    set(RELVIA_ICNS "${RELVIA_PACKAGING_DIR}/icons/relvia.icns")
+    set_source_files_properties(${RELVIA_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(relvia-gui PRIVATE ${RELVIA_ICNS})
+    set_target_properties(relvia-gui PROPERTIES
+        MACOSX_BUNDLE ON
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS relvia-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS relvia-gui
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    BUNDLE DESTINATION .)
 if(UNIX AND NOT APPLE)
     install(FILES ${RELVIA_PACKAGING_DIR}/linux/relvia.desktop
             DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

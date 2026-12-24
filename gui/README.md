@@ -45,6 +45,9 @@ ctest --preset debug
 Qt 6.8.3 doesn't link with the macOS 26 SDK (it wants the AGL framework, which is
 gone); use an older Xcode or a newer Qt.
 
+The build makes `relvia-gui.app`, which uses the Qt it was built with.
+`scripts/release/macos.sh` makes one that runs on other Macs.
+
 ## Running against a daemon
 
 The GUI connects to the local daemon's default endpoint, and starts `relviad`
