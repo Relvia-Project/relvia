@@ -82,10 +82,7 @@ func (s *Service) Browse(p identity.PeerID, shareID int64, path string, offset, 
 					Bytes: root.nbytes, HasFolders: len(root.subdirs) > 0})
 			}
 		}
-		sortFolders(out.Folders)
-		out.Total = len(out.Folders)
-		start := min(offset, out.Total)
-		out.Folders = out.Folders[start : start+min(limit, out.Total-start)]
+		out.pageShares(offset, limit)
 		return out, nil
 	}
 	if l == nil {

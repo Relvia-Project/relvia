@@ -554,7 +554,13 @@ func (d *downloads) addFolder(ctx context.Context, _ *control.Session, p json.Ra
 	if err != nil {
 		return nil, err
 	}
-	files, shareName, err := d.fl.Tree(src, req.ShareID, req.Path, maxFolderFiles)
+	var files []filelist.TreeFile
+	var shareName string
+	if req.OnlyCopies {
+		files, shareName, err = d.fl.TreeOnly(ctx, src, req.ShareID, req.Path, maxFolderFiles)
+	} else {
+		files, shareName, err = d.fl.Tree(src, req.ShareID, req.Path, maxFolderFiles)
+	}
 	switch {
 	case errors.Is(err, filelist.ErrNotFound):
 		return nil, &control.Error{Code: control.CodeNotFound, Message: "no such folder in their shares"}
@@ -566,6 +572,9 @@ func (d *downloads) addFolder(ctx context.Context, _ *control.Session, p json.Ra
 	// Lists fetched before the size limit may still hold bigger files.
 	files = slices.DeleteFunc(files, func(f filelist.TreeFile) bool { return f.Size > index.MaxFileSize })
 	if len(files) == 0 {
+		if req.OnlyCopies {
+			return nil, control.InvalidParams("that folder has no files that only this friend has")
+		}
 		return nil, control.InvalidParams("that folder has no files")
 	}
 	base, partDir, err := d.targetDirs(ctx, req.Dir)

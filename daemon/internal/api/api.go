@@ -54,6 +54,15 @@ type NetworkSize struct {
 	Bytes int64 `json:"bytes"`
 }
 
+// OnlyCopies is the result of stats.onlyCopies: the files in our shares,
+// whoever can see them, that no friend shares a copy of with us. Files with
+// the same content count once, empty ones not at all. Like browse.list with
+// OnlyCopies, it can fail with CodeNotReady.
+type OnlyCopies struct {
+	Files int64 `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
 // LogTailParams is the request of log.tail.
 type LogTailParams struct {
 	// After is the last line already seen (0 for the start).
@@ -580,6 +589,12 @@ type BrowseParams struct {
 	// A page of the entries, folders first then files.
 	Offset int `json:"offset,omitempty"`
 	Limit  int `json:"limit,omitempty"` // default and at most MaxListPage
+	// OnlyCopies leaves just the files of which this friend has the only
+	// copy, as far as we can see: no other friend shares one with us, and
+	// we have none. Folders without any are left out, and all totals are of
+	// those files. The first request can take a while; past 20 seconds it
+	// fails with CodeNotReady, and the client asks again.
+	OnlyCopies bool `json:"onlyCopies,omitempty"`
 }
 
 // ShareBrowseParams is the request of shares.browse: our own shares as
@@ -591,6 +606,9 @@ type ShareBrowseParams struct {
 	Path     string `json:"path,omitempty"`
 	Offset   int    `json:"offset,omitempty"`
 	Limit    int    `json:"limit,omitempty"` // default and at most MaxListPage
+	// OnlyCopies leaves just the files no friend shares a copy of with us,
+	// as in BrowseParams.
+	OnlyCopies bool `json:"onlyCopies,omitempty"`
 }
 
 // BrowseFolder is a subfolder in a listing (a share at the top).
@@ -877,6 +895,8 @@ type DownloadAddFolderParams struct {
 	ShareID int64  `json:"shareId"`
 	Path    string `json:"path,omitempty"`
 	Dir     string `json:"dir,omitempty"`
+	// OnlyCopies adds just the files browse.list shows with it.
+	OnlyCopies bool `json:"onlyCopies,omitempty"`
 }
 
 // DownloadAddFolderResult is the result of downloads.addFolder.

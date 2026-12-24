@@ -25,7 +25,8 @@ const (
 	searchCopies = 50
 )
 
-// registerFileLists serves browse.list and search.query.
+// registerFileLists serves browse.list, shares.browse, stats.onlyCopies and
+// search.query.
 func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, dl *downloads) {
 	srv.Register("browse.list", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
 		var req api.BrowseParams
@@ -40,12 +41,17 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 		if err != nil {
 			return nil, err
 		}
-		l, err := fl.Browse(id, req.ShareID, req.Path, offset, limit)
+		var l filelist.Listing
+		if req.OnlyCopies {
+			l, err = fl.BrowseOnly(ctx, id, req.ShareID, req.Path, offset, limit)
+		} else {
+			l, err = fl.Browse(id, req.ShareID, req.Path, offset, limit)
+		}
 		if errors.Is(err, filelist.ErrNotFound) {
 			return nil, &control.Error{Code: control.CodeNotFound, Message: "no such folder in their shares"}
 		}
 		if err != nil {
-			return nil, err
+			return nil, notReady(err)
 		}
 		st, _ := fr.pm.Friend(id)
 		out := browseListing(l, id.String())
@@ -83,18 +89,26 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 		if err != nil {
 			return nil, err
 		}
-		l, err := fl.BrowseOwn(ctx, viewer, req.ShareID, req.Path, offset, limit)
+		l, err := fl.BrowseOwn(ctx, viewer, req.ShareID, req.Path, req.OnlyCopies, offset, limit)
 		if errors.Is(err, filelist.ErrNotFound) {
 			return nil, &control.Error{Code: control.CodeNotFound, Message: "no such folder in the shares"}
 		}
 		if err != nil {
-			return nil, err
+			return nil, notReady(err)
 		}
 		friend := ""
 		if viewer != nil {
 			friend = viewer.String()
 		}
 		return browseListing(l, friend), nil
+	})
+
+	srv.Register("stats.onlyCopies", func(ctx context.Context, _ *control.Session, _ json.RawMessage) (any, error) {
+		files, bytes, err := fl.OwnOnlyTotals(ctx)
+		if err != nil {
+			return nil, notReady(err)
+		}
+		return api.OnlyCopies{Files: files, Bytes: bytes}, nil
 	})
 
 	srv.Register("search.query", func(ctx context.Context, _ *control.Session, p json.RawMessage) (any, error) {
@@ -165,6 +179,15 @@ func registerFileLists(srv *control.Server, fr *friends, fl *filelist.Service, d
 		}
 		return out, nil
 	})
+}
+
+// notReady tells clients to ask again if err is that a calculation isn't
+// done yet.
+func notReady(err error) error {
+	if errors.Is(err, filelist.ErrNotReady) {
+		return &control.Error{Code: control.CodeNotReady, Message: "still looking for files with only one copy; try again"}
+	}
+	return err
 }
 
 func localCopy(have map[store.ContentKey]store.LocalCopy, k store.ContentKey) *api.LocalCopy {

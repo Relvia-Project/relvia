@@ -69,15 +69,20 @@ Commands:
   shares set ID [--name N] [--all | --friends ID,...] [--threads N] [--watch on|off]
                 [--rescan DUR|default]  change a share
   shares rescan [ID]            rescan one share, or all of them
-  shares browse [--as FRIEND] [SHARE[/PATH]]
+  shares browse [--as FRIEND] [--only-copies] [SHARE[/PATH]]
                                 list your shares or a folder in one as friends
-                                get them (--as: only what that friend sees)
+                                get them (--as: only what that friend sees;
+                                --only-copies: only files that no friend shares
+                                a copy of with you)
   index [status]                show indexing progress
   index pause|resume            pause or resume hashing
   index settings [--ignore PATTERN]... [--clear-ignore] [--rescan DUR]
                                 show or change the names never shared and how
                                 often shares are fully rescanned
-  browse FRIEND [SHARE[/PATH]]  list a friend's shares or one of their folders
+  browse [--only-copies] FRIEND [SHARE[/PATH]]
+                                list a friend's shares or one of their folders
+                                (--only-copies: only files that neither you nor
+                                another friend shares a copy of)
   search [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]
          [--limit N] [--all] TEXT  search your friends' files
   new [--kind K,...] [--friends ID,...] [--online] [--min-size S] [--max-size S]

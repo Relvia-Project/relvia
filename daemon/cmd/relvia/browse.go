@@ -58,8 +58,13 @@ func plural(n int64, one, many string) string {
 }
 
 func cmdBrowse(g globals, args []string, out io.Writer) error {
-	if len(args) < 1 || len(args) > 2 {
-		return errors.New("usage: relvia browse FRIEND [SHARE[/PATH]]")
+	fs := flag.NewFlagSet("browse", flag.ContinueOnError)
+	only := fs.Bool("only-copies", false, "only files that neither you nor another friend shares a copy of")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if args = fs.Args(); len(args) < 1 || len(args) > 2 {
+		return errors.New("usage: relvia browse [--only-copies] FRIEND [SHARE[/PATH]]")
 	}
 	names, err := friendNames(g)
 	if err != nil {
@@ -70,10 +75,14 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 		return err
 	}
 	var top api.BrowseListing
-	if top, err = browseAll(g, api.BrowseParams{Friend: friend}); err != nil {
+	if top, err = browseAll(g, api.BrowseParams{Friend: friend, OnlyCopies: *only && len(args) == 1}); err != nil {
 		return err
 	}
 	if len(args) == 1 {
+		if len(top.Folders) == 0 && *only {
+			fmt.Fprintln(out, "Every file they share with you has a copy with you or another friend, as far as you can see.")
+			return nil
+		}
 		if len(top.Folders) == 0 {
 			fmt.Fprintln(out, "They share nothing with you (or their list hasn't arrived yet).")
 			return nil
@@ -85,7 +94,7 @@ func cmdBrowse(g globals, args []string, out io.Writer) error {
 		return err
 	}
 	var l api.BrowseListing
-	if l, err = browseAll(g, api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: path}); err != nil {
+	if l, err = browseAll(g, api.BrowseParams{Friend: friend, ShareID: share.ShareID, Path: path, OnlyCopies: *only}); err != nil {
 		return err
 	}
 	return printListing(out, l, true)

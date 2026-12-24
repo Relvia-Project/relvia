@@ -385,19 +385,7 @@ func (s *Store) DirFiles(ctx context.Context, shareID int64, dir string) ([]List
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ListFile
-	for rows.Next() {
-		var p string
-		var mtimeNs int64
-		var f ListFile
-		if err := rows.Scan(&p, &f.Size, &mtimeNs, &f.RootHash); err != nil {
-			return nil, err
-		}
-		f.Name = path.Base(p)
-		f.Mtime = mtimeNs / int64(time.Second)
-		out = append(out, f)
-	}
-	return out, rows.Err()
+	return scanListFiles(rows)
 }
 
 // RemoveDirs deletes every indexed file directly in the given folders under

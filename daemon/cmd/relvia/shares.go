@@ -348,11 +348,12 @@ func cmdIndex(g globals, args []string, out io.Writer) error {
 func sharesBrowse(g globals, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("shares browse", flag.ContinueOnError)
 	as := fs.String("as", "", "only what this friend sees (name, ID or fingerprint)")
+	only := fs.Bool("only-copies", false, "only files that no friend shares a copy of with you")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() > 1 {
-		return errors.New("usage: relvia shares browse [--as FRIEND] [SHARE[/PATH]]")
+		return errors.New("usage: relvia shares browse [--as FRIEND] [--only-copies] [SHARE[/PATH]]")
 	}
 	var p api.ShareBrowseParams
 	if *as != "" {
@@ -364,13 +365,16 @@ func sharesBrowse(g globals, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	p.OnlyCopies = *only && fs.NArg() == 0
 	top, err := ownSharesAll(g, p)
 	if err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
 		if len(top.Folders) == 0 {
-			if *as != "" {
+			if *only {
+				fmt.Fprintln(out, "No files with only one copy, as far as you can see.")
+			} else if *as != "" {
 				fmt.Fprintln(out, "You share nothing with them.")
 			} else {
 				fmt.Fprintln(out, "Nothing shared yet. Share a folder with: relvia shares add PATH")
@@ -383,7 +387,7 @@ func sharesBrowse(g globals, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	p.ShareID, p.Path = share.ShareID, path
+	p.ShareID, p.Path, p.OnlyCopies = share.ShareID, path, *only
 	l, err := ownSharesAll(g, p)
 	if err != nil {
 		return err

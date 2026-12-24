@@ -35,4 +35,7 @@ var APIFeatures = []string{
 	// friends.dismissSuggestions, friend.suggestionsChanged
 	"friends.introduce",
 	"news", // news.list, news.files
+	// onlyCopies in browse.list, shares.browse and downloads.addFolder;
+	// stats.onlyCopies
+	"onlyCopies",
 }

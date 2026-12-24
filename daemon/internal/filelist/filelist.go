@@ -105,6 +105,8 @@ type Service struct {
 	// snapshot being staged; it trades places with owners when the
 	// snapshot is complete. ownerIDs maps both back to the friend.
 	spare map[identity.PeerID]uint32
+
+	only onlyCopies
 }
 
 // list is a friend's list in memory.
@@ -203,6 +205,7 @@ func New(ctx context.Context, opts Options) *Service {
 		spare:   map[identity.PeerID]uint32{},
 		told:    map[identity.PeerID]version{},
 		lists:   map[identity.PeerID]*list{},
+		only:    onlyCopies{wait: onlyWait, results: map[string]*onlyResult{}},
 	}
 }
 
