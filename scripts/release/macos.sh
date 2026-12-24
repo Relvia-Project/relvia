@@ -19,11 +19,16 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 out="$root/packaging/out"
 dmg="$out/Relvia-$VERSION-arm64.dmg"
 # In /tmp: the test below makes a socket here, whose path can't be long.
-work=$(mktemp -d /tmp/relvia.XXXXXX)
+# With its real path, as /tmp is a symlink to /private/tmp: Qt's moc writes
+# relative #includes, which lead elsewhere from a path with a symlink in it.
+work=$(cd "$(mktemp -d /tmp/relvia.XXXXXX)" && pwd -P)
 daemon=
 mounted=
 cleanup() {
-    if [ -n "$daemon" ]; then kill "$daemon" 2>/dev/null || true; fi
+    if [ -n "$daemon" ]; then
+        kill "$daemon" 2>/dev/null || true
+        wait "$daemon" 2>/dev/null || true # it still writes to $work
+    fi
     if [ -n "$mounted" ]; then hdiutil detach -quiet -force "$work/mnt" || true; fi
     rm -rf "$work"
 }
