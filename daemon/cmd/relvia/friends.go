@@ -454,7 +454,7 @@ func friendsIntroduce(g globals, args []string, out io.Writer) error {
 	if r.State == api.IntroductionQueued {
 		fmt.Fprintln(out, "They're offline, and get the introduction when they next connect.")
 	} else {
-		fmt.Fprintln(out, "Sent. Those they agree to get a friend request from them.")
+		fmt.Fprintln(out, "Sent. They can now choose whom to send a friend request.")
 	}
 	return nil
 }
