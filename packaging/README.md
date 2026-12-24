@@ -32,8 +32,9 @@ prerelease) grouped by the area in the subject, and a link to the full changelog
 add a summary, `--security` adds `[security]` (below), and `--since TAG` lists the commits
 since another tag. `./deploy.sh --help` lists every option.
 
-The workflow runs CI, builds everything in the table above, pushes the Docker image to
-`ghcr.io/<owner>/relvia` (`1.2.3` and `latest`), publishes the GitHub release with the tag
+The workflow runs CI and builds the packages in the table above at the same time. Only when CI
+has passed does it push the Docker image to `ghcr.io/<owner>/relvia` (`1.2.3` and `latest`), and
+only when everything has succeeded does it go on: it publishes the GitHub release with the tag
 message as its notes, and last uploads the update manifest (`v1.json`, written by
 `scripts/release/manifest.sh`) to the site, which serves it as
 `https://relvia.drakai.xyz/update/v1.json`. Daemons that check for updates announce the

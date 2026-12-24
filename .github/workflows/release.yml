@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Releases Relvia when a version tag (v1.2.3) reaches the GitHub mirror:
-# CI first, then every package (packaging/README.md), the Docker image on
-# GHCR, the GitHub release, and last the update manifest on the project's
-# site, so no daemon announces a release before its files are up.
+# CI and every package (packaging/README.md) side by side; once CI passes,
+# the Docker image on GHCR; once all of that is there, the GitHub release,
+# and last the update manifest on the project's site, so no daemon announces
+# a release before its files are up.
 #
 # Tag in the Forgejo repository with an annotated tag; its message becomes
 # the release notes. A message containing [security] marks a release that
@@ -61,11 +62,14 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "stable=$stable" >>"$GITHUB_OUTPUT"
 
+  # The packages don't wait for it, to save time: they only become artifacts
+  # of this run. Whatever makes something public (docker, publish) must need
+  # it.
   ci:
     uses: ./.github/workflows/ci.yml
 
   daemon:
-    needs: [version, ci]
+    needs: version
     runs-on: ubuntu-latest
     container:
       image: golang:1.26-trixie
@@ -85,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   gui-deb:
-    needs: [version, ci]
+    needs: version
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
@@ -99,7 +103,7 @@ jobs:
           if-no-files-found: error
 
   appimage:
-    needs: [version, ci]
+    needs: version
     runs-on: ubuntu-latest
     container:
       image: ubuntu:22.04
@@ -113,7 +117,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: [version, ci]
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -145,13 +149,13 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: [version, ci]
+    needs: version
     uses: ./.github/workflows/macos.yml
     with:
       version: ${{ needs.version.outputs.version }}
 
   docker:
-    needs: [version, ci]
+    needs: [version, ci] # it pushes the image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -179,7 +183,7 @@ jobs:
             --build-arg VERSION="$VERSION" $tags .
 
   publish:
-    needs: [version, daemon, gui-deb, appimage, windows, macos, docker]
+    needs: [version, ci, daemon, gui-deb, appimage, windows, macos, docker]
     runs-on: ubuntu-latest
     environment: release
     permissions:
