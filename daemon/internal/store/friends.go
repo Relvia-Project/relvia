@@ -48,6 +48,8 @@ type FriendRequest struct {
 	Name       string
 	Addresses  []string
 	ReceivedAt time.Time // most recent attempt
+	// FirstReceivedAt is when it first arrived. PutFriendRequest sets it.
+	FirstReceivedAt time.Time
 	// LastAddr is where the last direct attempt came from ("" if none).
 	LastAddr string
 	// Via is the friend who passed the request on, when it came through
@@ -232,8 +234,8 @@ func (s *Store) TouchFriend(ctx context.Context, id identity.PeerID, addr string
 func (s *Store) PutFriendRequest(ctx context.Context, r FriendRequest) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO friend_requests (peer_id, public_key, name, addresses, received_at, last_addr, via_friend,
-		   introduced, note, message)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   introduced, note, message, first_received_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(peer_id) DO UPDATE SET name = excluded.name, addresses = excluded.addresses,
 		   received_at = excluded.received_at,
 		   last_addr = CASE WHEN excluded.last_addr = '' THEN last_addr ELSE excluded.last_addr END,
@@ -242,7 +244,7 @@ func (s *Store) PutFriendRequest(ctx context.Context, r FriendRequest) error {
 		   introduced = introduced OR excluded.introduced,
 		   message = CASE WHEN excluded.message = '' THEN message ELSE excluded.message END`,
 		r.ID[:], r.PublicKey, r.Name, encodeAddrs(r.Addresses), unix(r.ReceivedAt), r.LastAddr, idBytes(r.Via),
-		r.Introduced, r.Note, r.Message)
+		r.Introduced, r.Note, r.Message, unix(r.ReceivedAt))
 	return err
 }
 
@@ -254,19 +256,19 @@ func idBytes(id identity.PeerID) []byte {
 	return id[:]
 }
 
-const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr, via_friend, introduced, note, message`
+const requestCols = `peer_id, public_key, name, addresses, received_at, last_addr, via_friend, introduced, note, message, first_received_at`
 
 func scanRequest(sc interface{ Scan(...any) error }) (FriendRequest, error) {
 	var r FriendRequest
 	var id []byte
 	var addrs string
-	var at int64
+	var at, first int64
 	var via []byte
 	if err := sc.Scan(&id, &r.PublicKey, &r.Name, &addrs, &at, &r.LastAddr, &via,
-		&r.Introduced, &r.Note, &r.Message); err != nil {
+		&r.Introduced, &r.Note, &r.Message, &first); err != nil {
 		return r, err
 	}
-	r.ID, r.Addresses, r.ReceivedAt = peerID(id), decodeAddrs(addrs), fromUnix(at)
+	r.ID, r.Addresses, r.ReceivedAt, r.FirstReceivedAt = peerID(id), decodeAddrs(addrs), fromUnix(at), fromUnix(first)
 	if len(via) > 0 {
 		r.Via = peerID(via)
 	}

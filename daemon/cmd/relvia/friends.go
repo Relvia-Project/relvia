@@ -325,6 +325,9 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "FINGERPRINT\tNAME\tFROM\tRECEIVED")
 		for _, r := range reqs {
+			if r.FirstReceivedAt.IsZero() { // an older daemon
+				r.FirstReceivedAt = r.ReceivedAt
+			}
 			from := r.Address
 			if r.Via != "" {
 				from = "via " + nameOr(names, r.Via, "a friend")
@@ -332,7 +335,7 @@ func cmdFriends(g globals, args []string, out io.Writer) error {
 					from = "introduced by " + nameOr(names, r.Via, "a friend")
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Fingerprint, r.Name, from, r.ReceivedAt.Local().Format(time.DateTime))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.Fingerprint, r.Name, from, r.FirstReceivedAt.Local().Format(time.DateTime))
 		}
 		if err := tw.Flush(); err != nil {
 			return err

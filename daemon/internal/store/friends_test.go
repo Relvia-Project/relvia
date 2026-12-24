@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -93,7 +94,8 @@ func TestRequestsAndBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs, err := s.FriendRequests(ctx)
-	if err != nil || len(reqs) != 1 || reqs[0].Name != "Mal" || !reqs[0].ReceivedAt.Equal(now.Add(time.Minute)) {
+	if err != nil || len(reqs) != 1 || reqs[0].Name != "Mal" || !reqs[0].ReceivedAt.Equal(now.Add(time.Minute)) ||
+		!reqs[0].FirstReceivedAt.Equal(now) {
 		t.Fatalf("requests %+v %v", reqs, err)
 	}
 
@@ -174,6 +176,35 @@ func TestRequestVia(t *testing.T) {
 	}
 	if reqs, err := s.FriendRequests(ctx); err != nil || len(reqs) != 1 || reqs[0].Via != (identity.PeerID{}) {
 		t.Fatalf("requests %+v %v", reqs, err)
+	}
+}
+
+// Migration 15: of the requests already there, the latest attempt is all we
+// know.
+func TestFirstReceivedMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relvia.db")
+	ctx := context.Background()
+	all := migrations
+	migrations = all[:14]
+	s, err := Open(ctx, path)
+	migrations = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPeer(t)
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO friend_requests (peer_id, public_key, name, received_at) VALUES (?, ?, 'P', 1800000000)`,
+		p.ID[:], []byte(p.Public)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = Open(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r, err := s.FriendRequest(ctx, p.ID)
+	if err != nil || !r.FirstReceivedAt.Equal(time.Unix(1_800_000_000, 0)) {
+		t.Fatalf("request %+v %v", r, err)
 	}
 }
 

@@ -112,6 +112,7 @@ struct FriendRequest
     QString name;
     QStringList addresses;
     QString address; // where the last direct attempt came from ("" if none)
+    // When it first arrived; from older daemons, the latest attempt.
     QDateTime receivedAt;
     // The friend who passed the request on, when it came through one ("" if
     // it came directly, and from older daemons).

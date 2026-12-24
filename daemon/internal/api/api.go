@@ -377,8 +377,11 @@ type FriendRequest struct {
 	Fingerprint string    `json:"fingerprint"`
 	Name        string    `json:"name"`
 	Addresses   []string  `json:"addresses"`
-	Address     string    `json:"address"` // where the last direct attempt came from ("" if none)
-	ReceivedAt  time.Time `json:"receivedAt"`
+	Address     string    `json:"address"`    // where the last direct attempt came from ("" if none)
+	ReceivedAt  time.Time `json:"receivedAt"` // the latest attempt: they are repeated
+	// FirstReceivedAt is when the request first arrived (absent from older
+	// daemons).
+	FirstReceivedAt time.Time `json:"firstReceivedAt"`
 	// Via is the friend (an ID) who passed the request on, when it came
 	// through one rather than directly ("" otherwise; absent from older
 	// daemons).

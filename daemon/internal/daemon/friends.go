@@ -445,7 +445,8 @@ func toAPIRequest(r store.FriendRequest) api.FriendRequest {
 	out := api.FriendRequest{
 		ID: r.ID.String(), Fingerprint: r.ID.Fingerprint(), Name: r.Name,
 		Addresses: r.Addresses, Address: r.LastAddr, ReceivedAt: r.ReceivedAt,
-		Introduced: r.Introduced, Note: r.Note, Message: r.Message,
+		FirstReceivedAt: r.FirstReceivedAt,
+		Introduced:      r.Introduced, Note: r.Note, Message: r.Message,
 	}
 	if r.Via != (identity.PeerID{}) {
 		out.Via = r.Via.String()

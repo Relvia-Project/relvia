@@ -119,6 +119,12 @@ private Q_SLOTS:
         const FriendRequest direct = FriendRequest::fromJson(
             QJsonObject{{u"name"_s, u"Dave"_s}, {u"address"_s, u"198.51.100.7:47530"_s}});
         QVERIFY(direct.via.isEmpty());
+        // Requests are repeated: when the first one came counts. Older
+        // daemons only know the latest.
+        QJsonObject repeated{{u"receivedAt"_s, u"2026-12-24T10:00:00Z"_s}};
+        QCOMPARE(FriendRequest::fromJson(repeated).receivedAt.toUTC().time(), QTime(10, 0));
+        repeated.insert(u"firstReceivedAt"_s, u"2026-12-24T09:00:00Z"_s);
+        QCOMPARE(FriendRequest::fromJson(repeated).receivedAt.toUTC().time(), QTime(9, 0));
         QCOMPARE(FriendsModel::requestFromText(direct, nullptr), u"198.51.100.7:47530"_s);
         QVERIFY(FriendsModel::requestFromToolTip(direct, nullptr).isEmpty());
         const FriendRequest passed = FriendRequest::fromJson(

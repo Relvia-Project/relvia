@@ -107,7 +107,9 @@ FriendRequest FriendRequest::fromJson(const QJsonObject &o)
     r.name = o.value("name"_L1).toString();
     r.addresses = strings(o, "addresses"_L1);
     r.address = o.value("address"_L1).toString();
-    r.receivedAt = time(o, "receivedAt"_L1);
+    r.receivedAt = time(o, "firstReceivedAt"_L1);
+    if (!r.receivedAt.isValid())
+        r.receivedAt = time(o, "receivedAt"_L1);
     r.via = o.value("via"_L1).toString();
     r.introduced = o.value("introduced"_L1).toBool();
     r.note = o.value("note"_L1).toString();

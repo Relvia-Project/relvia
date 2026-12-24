@@ -240,6 +240,10 @@ var migrations = []string{
 	ALTER TABLE friend_requests ADD COLUMN introduced INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE friend_requests ADD COLUMN note TEXT NOT NULL DEFAULT '';
 	ALTER TABLE friend_requests ADD COLUMN message TEXT NOT NULL DEFAULT '';`,
+	// 15: when a friend request first arrived; received_at is the latest
+	// attempt, which is all we know of the requests already there.
+	`ALTER TABLE friend_requests ADD COLUMN first_received_at INTEGER NOT NULL DEFAULT 0;
+	UPDATE friend_requests SET first_received_at = received_at;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
