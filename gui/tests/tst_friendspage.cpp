@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTest>
 #include <QTreeView>
@@ -257,10 +258,42 @@ private Q_SLOTS:
     void requestTexts()
     {
         startNew();
-        auto *texts = m_page->findChild<QLabel *>(u"requestTexts"_s);
+        auto *texts = m_page->findChild<QPlainTextEdit *>(u"requestTexts"_s);
         QTRY_VERIFY(texts->isVisible());
-        QCOMPARE(texts->text(), u"Rita writes: Hello\nBob writes: <b>Nice</b>"_s);
-        QCOMPARE(texts->textFormat(), Qt::PlainText);
+        QCOMPARE(texts->toPlainText(), u"Rita writes: Hello\nBob writes: <b>Nice</b>"_s);
+    }
+
+    // Selecting requests with long, short and no texts moves nothing, and
+    // without any texts their area is gone.
+    void requestTextsKeepTheirSize()
+    {
+        QJsonArray requests{QJsonObject{{"id", "R1"}, {"name", "Long"}, {"message", u"word "_s.repeated(60)}},
+                            QJsonObject{{"id", "R2"}, {"name", "Short"}, {"message", "Hi"}},
+                            QJsonObject{{"id", "R3"}, {"name", "None"}}};
+        m_daemon->on("friends.requests", [&](const QJsonValue &, bool &) { return requests; });
+        m_page->resize(700, 600);
+        startNew();
+        auto *texts = m_page->findChild<QPlainTextEdit *>(u"requestTexts"_s);
+        auto *friends = m_page->findChild<QTreeView *>(u"friendsList"_s);
+        QTreeWidget *list = m_page->findChild<QTreeWidget *>();
+        QTRY_COMPARE(list->topLevelItemCount(), 3);
+        QTRY_VERIFY(texts->isVisible());
+        QTest::qWait(50);
+        const int height = texts->height(), top = friends->mapTo(m_page.get(), QPoint()).y();
+        QVERIFY(height > 2 * texts->fontMetrics().lineSpacing());
+        for (const QString &text : {u"Long writes: "_s + u"word "_s.repeated(60), u"Short writes: Hi"_s, QString()}) {
+            list->setCurrentItem(list->topLevelItem(text.isEmpty() ? 2 : text.startsWith(u'S') ? 1 : 0));
+            QTest::qWait(50);
+            QCOMPARE(texts->toPlainText(), text);
+            QVERIFY(texts->isVisible());
+            QCOMPARE(texts->height(), height);
+            QCOMPARE(friends->mapTo(m_page.get(), QPoint()).y(), top);
+        }
+        QCOMPARE(texts->placeholderText(), u"No message"_s);
+
+        requests = {QJsonObject{{"id", "R3"}, {"name", "None"}}};
+        m_daemon->notifyAll(u"friend.requestsChanged"_s, QJsonObject{{"count", 1}});
+        QTRY_VERIFY(!texts->isVisible());
     }
 };
 

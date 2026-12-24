@@ -23,6 +23,9 @@
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QPlainTextEdit>
+#include <QResizeEvent>
+#include <QTextDocument>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
@@ -33,6 +36,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
@@ -45,7 +49,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     , m_requestsBox(new QGroupBox(tr("Friend requests"), this))
     , m_requestsLabel(new QLabel(this))
     , m_requests(new QTreeWidget(this))
-    , m_requestTexts(new QLabel(this))
+    , m_requestTexts(new QPlainTextEdit(this))
     , m_accept(new QPushButton(tr("&Accept"), this))
     , m_reject(new QPushButton(tr("Re&ject"), this))
     , m_blockRequest(new QPushButton(tr("B&lock"), this))
@@ -103,9 +107,16 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     connect(m_requests, &QTreeWidget::itemSelectionChanged, this, &FriendsPage::updateActions);
     connect(m_requests, &QTreeWidget::itemSelectionChanged, this, &FriendsPage::updateRequestTexts);
     m_requestTexts->setObjectName(QStringLiteral("requestTexts"));
-    m_requestTexts->setTextFormat(Qt::PlainText);
-    m_requestTexts->setWordWrap(true);
-    m_requestTexts->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_requestTexts->setAccessibleName(tr("Messages with the selected request"));
+    m_requestTexts->setReadOnly(true);
+    m_requestTexts->setTabChangesFocus(true);
+    m_requestTexts->setFrameShape(QFrame::NoFrame);
+    m_requestTexts->document()->setDocumentMargin(0);
+    // Looks like a label: no background of its own.
+    QPalette textsPalette = m_requestTexts->palette();
+    textsPalette.setColor(QPalette::Base, Qt::transparent);
+    m_requestTexts->setPalette(textsPalette);
+    m_requestTexts->installEventFilter(this);
     connect(m_accept, &QPushButton::clicked, this, &FriendsPage::acceptRequest);
     connect(m_reject, &QPushButton::clicked, this, &FriendsPage::rejectRequest);
     connect(m_blockRequest, &QPushButton::clicked, this, &FriendsPage::blockRequest);
@@ -320,25 +331,71 @@ void FriendsPage::updateRequests()
                                + 2 * m_requests->frameWidth() + 2);
     m_requestsBox->setVisible(!reqs.isEmpty());
     updateRequestTexts();
+    sizeRequestTexts();
     updateActions();
+}
+
+QString FriendsPage::requestText(const FriendRequest &r) const
+{
+    QStringList lines;
+    if (!r.message.isEmpty())
+        lines.append(tr("%1 writes: %2").arg(r.displayName(), r.message));
+    if (!r.note.isEmpty())
+        lines.append(tr("%1 writes: %2").arg(m_service->nameOf(r.via), r.note));
+    return lines.join(u'\n');
 }
 
 void FriendsPage::updateRequestTexts()
 {
-    QStringList lines;
+    QString text;
     // With several selected, those of the one clicked last.
     const QTreeWidgetItem *item = m_requests->currentItem();
     const QString id = item && item->isSelected() ? item->data(0, Qt::UserRole).toString() : QString();
     for (const FriendRequest &r : m_service->requests()) {
-        if (r.id != id)
-            continue;
-        if (!r.message.isEmpty())
-            lines.append(tr("%1 writes: %2").arg(r.displayName(), r.message));
-        if (!r.note.isEmpty())
-            lines.append(tr("%1 writes: %2").arg(m_service->nameOf(r.via), r.note));
+        if (r.id == id)
+            text = requestText(r);
     }
-    m_requestTexts->setText(lines.join(u'\n'));
-    m_requestTexts->setVisible(!lines.isEmpty());
+    m_requestTexts->setPlaceholderText(id.isEmpty() ? QString() : tr("No message"));
+    // Requests are repeated every minute: don't lose a selection or the
+    // scroll position over it.
+    if (m_requestTexts->toPlainText() != text)
+        m_requestTexts->setPlainText(text);
+}
+
+// Makes the texts' area fit the longest of all requests, up to a few lines,
+// so that nothing moves when another one is selected. It's hidden only if no
+// request came with any.
+void FriendsPage::sizeRequestTexts()
+{
+    constexpr int MaxLines = 5;
+    QTextDocument doc;
+    doc.setDocumentMargin(0);
+    doc.setDefaultFont(m_requestTexts->font());
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    doc.setDefaultTextOption(option);
+    doc.setTextWidth(m_requestTexts->width());
+    qreal height = 0;
+    for (const FriendRequest &r : m_service->requests()) {
+        const QString text = requestText(r);
+        if (text.isEmpty())
+            continue;
+        doc.setPlainText(text);
+        height = std::max(height, doc.size().height());
+    }
+    const int line = m_requestTexts->fontMetrics().lineSpacing();
+    m_requestTexts->setFixedHeight(std::clamp(int(std::ceil(height)) + 2, line + 2, MaxLines * line + 2));
+    m_requestTexts->setVisible(height > 0);
+}
+
+bool FriendsPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_requestTexts
+        && ((event->type() == QEvent::Resize
+             && static_cast<QResizeEvent *>(event)->oldSize().width() != m_requestTexts->width())
+            || event->type() == QEvent::FontChange))
+        sizeRequestTexts();
+    return QWidget::eventFilter(watched, event);
 }
 
 void FriendsPage::updateSuggestions()
