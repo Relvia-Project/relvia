@@ -177,6 +177,28 @@ func TestRequestVia(t *testing.T) {
 	}
 }
 
+// Requests are repeated all the time: that keeps the order they came in.
+func TestFriendRequestOrder(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	var reqs []FriendRequest
+	for i := range 3 {
+		p := newPeer(t)
+		reqs = append(reqs, FriendRequest{ID: p.ID, PublicKey: p.Public, ReceivedAt: now.Add(time.Duration(i) * time.Second)})
+	}
+	for i, n := range []int{0, 1, 2, 1, 0, 2, 0} {
+		reqs[n].ReceivedAt = now.Add(time.Duration(i) * time.Minute)
+		if err := s.PutFriendRequest(ctx, reqs[n]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.FriendRequests(ctx)
+	if err != nil || len(got) != 3 || got[0].ID != reqs[2].ID || got[1].ID != reqs[1].ID || got[2].ID != reqs[0].ID {
+		t.Fatalf("order %+v %v", got, err)
+	}
+}
+
 func TestDeleteFriendRequests(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

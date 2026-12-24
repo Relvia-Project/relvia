@@ -282,9 +282,11 @@ func (s *Store) FriendRequest(ctx context.Context, id identity.PeerID) (FriendRe
 	return r, err
 }
 
-// FriendRequests lists pending requests, newest first.
+// FriendRequests lists pending requests, newest first. That's by when each
+// was first received (a refresh keeps the rowid): requests are repeated all
+// the time, which mustn't reorder the list.
 func (s *Store) FriendRequests(ctx context.Context) ([]FriendRequest, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+requestCols+` FROM friend_requests ORDER BY received_at DESC, peer_id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+requestCols+` FROM friend_requests ORDER BY rowid DESC`)
 	if err != nil {
 		return nil, err
 	}
