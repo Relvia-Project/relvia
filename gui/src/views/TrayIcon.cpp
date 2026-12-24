@@ -9,6 +9,7 @@
 #include "views/AppSettings.h"
 #include "views/DesktopNotifications.h"
 #include "views/FileActions.h"
+#include "views/UiHelpers.h"
 
 #include <QLocale>
 #include <QMenu>
@@ -21,6 +22,22 @@ namespace {
 // Friends coming online this soon after connecting to the daemon are the
 // daemon (re)connecting to everyone, not news.
 constexpr qint64 QuietAfterConnectMs = 30000;
+
+// "one.mkv, two.mkv, three.mkv and 4 more"
+template<typename Item>
+QString namesOf(const QList<Item> &items)
+{
+    constexpr qsizetype Named = 3;
+    QStringList names;
+    for (qsizetype i = 0; i < std::min(items.size(), Named); ++i)
+        names.append(items.at(i).name);
+    const QString text = names.join(u", "_s);
+    const qsizetype more = items.size() - Named;
+    if (more <= 0)
+        return text;
+    return more == 1 ? TrayIcon::tr("%1 and 1 more").arg(text)
+                     : TrayIcon::tr("%1 and %2 more").arg(text, QLocale().toString(more));
+}
 } // namespace
 
 TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersService *transfers,
@@ -31,6 +48,7 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
     , m_transfers(transfers)
     , m_files(files)
     , m_notices(new DownloadNotices(transfers, this))
+    , m_problems(new DownloadProblems(client, transfers, this))
     , m_notifications(new DesktopNotifications(this))
     , m_tray(new QSystemTrayIcon(this))
     , m_menu(new QMenu)
@@ -73,6 +91,8 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
     });
     connect(m_transfers, &TransfersService::ratesChanged, this, &TrayIcon::updateState);
     connect(m_notices, &DownloadNotices::finished, this, &TrayIcon::onDownloadsFinished);
+    connect(m_problems, &DownloadProblems::stopped, this, &TrayIcon::onDownloadsStopped);
+    connect(m_problems, &DownloadProblems::countChanged, this, &TrayIcon::updateState);
     connect(m_friends, &FriendsService::summaryChanged, this, &TrayIcon::updateState);
     connect(m_friends, &FriendsService::friendsReset, this, &TrayIcon::onFriendsReset);
     connect(m_friends, &FriendsService::friendUpdated, this, &TrayIcon::onFriendUpdated);
@@ -113,6 +133,9 @@ void TrayIcon::updateState()
                                                   : tr("%1 of %n friends online", nullptr, total))
                                         .arg(m_friends->onlineCount()));
         }
+        if (const int stopped = m_transfers->problemCount(); stopped > 0)
+            lines.append(stopped == 1 ? tr("1 download stopped")
+                                      : tr("%n downloads stopped", nullptr, stopped));
         if (!m_friends->requests().isEmpty())
             lines.append(m_friends->requests().size() == 1
                              ? tr("1 friend request")
@@ -171,16 +194,8 @@ void TrayIcon::onDownloadsFinished(const QList<DownloadNotices::Item> &items)
     const QLocale loc;
     if (items.size() > 1) {
         // Several at once: their names, and the Transfers page on a click.
-        constexpr qsizetype Named = 3;
-        QStringList names;
-        for (qsizetype i = 0; i < std::min(items.size(), Named); ++i)
-            names.append(items.at(i).name);
-        QString text = names.join(u", "_s);
-        if (const qsizetype more = items.size() - Named; more == 1)
-            text = tr("%1 and 1 more").arg(text);
-        else if (more > 1)
-            text = tr("%1 and %2 more").arg(text, loc.toString(more));
-        notify({Clicked::Downloads}, tr("%1 downloads finished").arg(loc.toString(items.size())), text);
+        notify({Clicked::Downloads}, tr("%1 downloads finished").arg(loc.toString(items.size())),
+               namesOf(items));
         return;
     }
     const DownloadNotices::Item &it = items.first();
@@ -200,6 +215,24 @@ void TrayIcon::onDownloadsFinished(const QList<DownloadNotices::Item> &items)
         notify({Clicked::Download, it.downloadId, it.path}, tr("Download finished"), text);
     else
         notify({Clicked::Group, it.groupId, it.path}, tr("Download finished"), text);
+}
+
+void TrayIcon::onDownloadsStopped(const QList<DownloadProblems::Item> &items)
+{
+    if (items.isEmpty() || !AppSettings::instance()->notifyProblems())
+        return;
+    const QLocale loc;
+    if (items.size() > 1) {
+        notify({Clicked::Downloads}, tr("%1 downloads stopped").arg(loc.toString(items.size())),
+               namesOf(items));
+        return;
+    }
+    const DownloadProblems::Item &it = items.first();
+    const QString error = it.error.isEmpty() ? tr("Something went wrong.") : Ui::sentence(it.error);
+    const QString name = it.files > 1 ? tr("%1 (%2 files)").arg(it.name, loc.toString(it.files)) : it.name;
+    // No path: a click shows it on the Transfers page.
+    notify(it.groupId == 0 ? Target{Clicked::Download, it.downloadId} : Target{Clicked::Group, it.groupId},
+           tr("Download stopped"), name + u'\n' + error);
 }
 
 void TrayIcon::onFriendsReset()
@@ -271,14 +304,14 @@ void TrayIcon::open(const Target &target)
 {
     switch (target.what) {
     case Clicked::Download:
-        if (m_files->isMapped(target.path))
+        if (!target.path.isEmpty() && m_files->isMapped(target.path))
             m_files->showInFolder(target.path, nullptr);
         else
             Q_EMIT showTransfersRequested(target.id);
         break;
     case Clicked::Group:
         // The folder it made, selected in the folder holding it.
-        if (m_files->isMapped(target.path))
+        if (!target.path.isEmpty() && m_files->isMapped(target.path))
             m_files->showInFolder(target.path, nullptr);
         else
             Q_EMIT showDownloadGroupRequested(target.id);

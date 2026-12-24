@@ -2,6 +2,7 @@
 #pragma once
 
 #include "client/DownloadNotices.h"
+#include "client/DownloadProblems.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -21,8 +22,8 @@ class QMenu;
 // The notification area icon: connection state, speeds and friends in its
 // tooltip, a menu (open, pause or resume all downloads, quit), and desktop
 // notifications for finished downloads (a folder download once, and
-// several finishing together in one), friend requests and friends coming
-// online, as AppSettings allows.
+// several finishing together in one), downloads stopped by a problem, friend
+// requests and friends coming online, as AppSettings allows.
 class TrayIcon : public QObject
 {
     Q_OBJECT
@@ -57,6 +58,7 @@ private:
     void updateState();
     void updateMenu();
     void onDownloadsFinished(const QList<DownloadNotices::Item> &items);
+    void onDownloadsStopped(const QList<DownloadProblems::Item> &items);
     void onFriendsReset();
     void onFriendUpdated(int index);
     void onRequestsChanged();
@@ -70,6 +72,7 @@ private:
     TransfersService *m_transfers;
     FileActions *m_files;
     DownloadNotices *m_notices;
+    DownloadProblems *m_problems;
     DesktopNotifications *m_notifications;
     QSystemTrayIcon *m_tray;
     QMenu *m_menu;

@@ -223,7 +223,7 @@ void TransfersService::reindex()
     m_groupRows.clear();
     m_unfinished.clear();
     m_completed.clear();
-    m_running = m_paused = m_finished = 0;
+    m_running = m_paused = m_finished = m_problems = 0;
     m_groupCounts.clear();
     for (int i = 0; i < m_downloads.size(); ++i) {
         const Download &d = m_downloads.at(i);
@@ -252,6 +252,8 @@ void TransfersService::account(const Download &d, int sign)
         m_paused += sign;
     else if (d.isFinished())
         m_finished += sign;
+    if (d.hasProblem())
+        m_problems += sign;
     if (d.groupId != 0) {
         GroupCount &g = m_groupCounts[d.groupId];
         g.files += sign;

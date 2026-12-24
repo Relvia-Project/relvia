@@ -47,6 +47,7 @@ public:
     int runningCount() const { return m_running; }   // active or queued
     int pausedCount() const { return m_paused; }
     int finishedCount() const { return m_finished; } // completed or failed
+    int problemCount() const { return m_problems; }  // Download::hasProblem
     struct GroupCount
     {
         int files = 0;
@@ -155,6 +156,7 @@ private:
     int m_running = 0;
     int m_paused = 0;
     int m_finished = 0;
+    int m_problems = 0;
     QHash<qint64, GroupCount> m_groupCounts;
     QList<Upload> m_uploads;
     DownloadSettings m_settings;

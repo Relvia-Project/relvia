@@ -22,6 +22,8 @@ public:
     // Desktop notifications.
     bool notifyDownloads() const;
     void setNotifyDownloads(bool on);
+    bool notifyProblems() const;
+    void setNotifyProblems(bool on);
     bool notifyRequests() const;
     void setNotifyRequests(bool on);
     bool notifyOnline() const;

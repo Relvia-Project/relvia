@@ -35,6 +35,8 @@ add_library(relvia_client STATIC
     src/client/DaemonStatus.h
     src/client/DownloadNotices.cpp
     src/client/DownloadNotices.h
+    src/client/DownloadProblems.cpp
+    src/client/DownloadProblems.h
     src/client/Endpoint.cpp
     src/client/Endpoint.h
     src/client/FileLists.cpp

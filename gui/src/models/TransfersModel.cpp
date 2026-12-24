@@ -466,7 +466,7 @@ QVariant DownloadsModel::downloadData(const Download &d, int column, int role) c
             return m_icons(d.name);
         break;
     case Qt::ForegroundRole:
-        if (d.isFailed() || (d.isPaused() && !d.error.isEmpty()))
+        if (d.hasProblem())
             return QColor(0xc0, 0x39, 0x2b);
         break;
     case Qt::TextAlignmentRole:

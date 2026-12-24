@@ -2,6 +2,7 @@
 #include "DaemonProcess.h"
 #include "FakeDaemon.h"
 #include "client/DownloadNotices.h"
+#include "client/DownloadProblems.h"
 #include "client/FileLists.h"
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
@@ -16,6 +17,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -469,6 +471,117 @@ private Q_SLOTS:
         QTRY_VERIFY(!s.download(10));
         QTest::qWait(600);
         QCOMPARE(got.size(), 2);
+    }
+
+    // Downloads that stop because of a problem are told once each, also when
+    // it happened while the app was closed.
+    void downloadProblems()
+    {
+        QTemporaryDir settingsDir; // not the real settings
+        QVERIFY(settingsDir.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+
+        FakeDaemon d;
+        d.on("daemon.status", [](const QJsonValue &, bool &) { return statusJson(); });
+        d.on("daemon.subscribe", [](const QJsonValue &, bool &) { return QJsonValue(true); });
+        d.on("uploads.list", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        d.on("downloads.getSettings", [](const QJsonValue &, bool &) { return QJsonObject{}; });
+        QJsonArray list;
+        for (int i = 1; i <= 9; ++i)
+            list.append(download(i, i >= 7 ? 5 : 0, u"f%1"_s.arg(i), u"queued"_s, 10, 0, i));
+        const QJsonArray groups{QJsonObject{{"id", 5}, {"name", "Album"}, {"dir", "/dl"}}};
+        d.on("downloads.list", [&](const QJsonValue &, bool &) {
+            return QJsonObject{{"downloads", list}, {"groups", groups}};
+        });
+        QVERIFY(d.listen());
+        auto change = [&](int id, const QString &state, const QString &error = {}, bool send = true) {
+            QJsonObject o = list.at(id - 1).toObject();
+            o.insert("state", state);
+            o.insert("error", error);
+            list[id - 1] = o;
+            if (send)
+                d.notifyAll("download.state", o);
+        };
+        const QString full = u"not enough disk space"_s;
+        const ConnectionProfile profile = ConnectionProfile::makeLocal(d.name());
+        QList<QList<DownloadProblems::Item>> got;
+
+        {
+            DaemonClient c;
+            c.setProfile(profile);
+            TransfersService s(&c);
+            DownloadProblems problems(&c, &s);
+            problems.setDelays(200, 200);
+            connect(&problems, &DownloadProblems::stopped, this,
+                    [&](const QList<DownloadProblems::Item> &items) { got.append(items); });
+            c.start();
+            QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+
+            // Paused by hand, retried, waiting: not problems.
+            change(1, u"paused"_s);
+            change(2, u"queued"_s, u"connection lost"_s);
+            QTRY_COMPARE(s.pausedCount(), 1);
+            QTest::qWait(500);
+            QVERIFY(got.isEmpty());
+            QCOMPARE(s.problemCount(), 0);
+
+            // Several together; the files of a folder download as one. One
+            // that is resumed at once isn't told.
+            change(3, u"paused"_s, full);
+            change(4, u"failed"_s, u"too large"_s);
+            change(7, u"paused"_s, full);
+            change(8, u"paused"_s, full);
+            change(6, u"paused"_s, full);
+            change(6, u"queued"_s);
+            QTRY_COMPARE(got.size(), 1);
+            QCOMPARE(got[0].size(), 3);
+            QCOMPARE(got[0][0].downloadId, 3);
+            QCOMPARE(got[0][0].name, u"f3"_s);
+            QCOMPARE(got[0][0].error, full);
+            QCOMPARE(got[0][1].downloadId, 4);
+            QCOMPARE(got[0][2].groupId, 5);
+            QCOMPARE(got[0][2].downloadId, 0);
+            QCOMPARE(got[0][2].name, u"Album"_s);
+            QCOMPARE(got[0][2].files, 2);
+            QCOMPARE(s.problemCount(), 4);
+
+            // Resumed, and stopped again: news again.
+            change(3, u"queued"_s);
+            change(3, u"paused"_s, full);
+            QTRY_COMPARE(got.size(), 2);
+            QCOMPARE(got[1].size(), 1);
+
+            // Found in a reloaded list rather than an event.
+            change(6, u"paused"_s, full, false);
+            d.notifyAll("download.listChanged", QJsonObject());
+            QTRY_COMPARE(got.size(), 3);
+            QCOMPARE(got[2].size(), 1);
+            QCOMPARE(got[2][0].downloadId, 6);
+
+            // A lost connection and a new one: nothing new.
+            c.disconnectFromDaemon();
+            QTRY_VERIFY(!s.isLoaded());
+            QCOMPARE(s.problemCount(), 0);
+            c.reconnectNow();
+            QVERIFY(wait(s, [&] { return s.isLoaded(); }));
+            QTest::qWait(500);
+            QCOMPARE(got.size(), 3);
+        }
+
+        // Stopped while the app was closed: only that one is told.
+        change(5, u"paused"_s, full, false);
+        DaemonClient c;
+        c.setProfile(profile);
+        TransfersService s(&c);
+        DownloadProblems problems(&c, &s);
+        problems.setDelays(200, 200);
+        connect(&problems, &DownloadProblems::stopped, this,
+                [&](const QList<DownloadProblems::Item> &items) { got.append(items); });
+        c.start();
+        QTRY_COMPARE_WITH_TIMEOUT(got.size(), 4, 20000);
+        QCOMPARE(got[3].size(), 1);
+        QCOMPARE(got[3][0].downloadId, 5);
     }
 
     // The service's counts and lookups and the model's folder totals are

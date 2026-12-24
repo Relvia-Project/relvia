@@ -35,6 +35,8 @@ bool AppSettings::closeToTray() const { return value("closeToTray", true); }
 void AppSettings::setCloseToTray(bool on) { setValue("closeToTray", on); }
 bool AppSettings::notifyDownloads() const { return value("notifyDownloads", true); }
 void AppSettings::setNotifyDownloads(bool on) { setValue("notifyDownloads", on); }
+bool AppSettings::notifyProblems() const { return value("notifyProblems", true); }
+void AppSettings::setNotifyProblems(bool on) { setValue("notifyProblems", on); }
 bool AppSettings::notifyRequests() const { return value("notifyRequests", true); }
 void AppSettings::setNotifyRequests(bool on) { setValue("notifyRequests", on); }
 bool AppSettings::notifyOnline() const { return value("notifyOnline", false); }

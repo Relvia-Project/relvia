@@ -163,6 +163,7 @@ private:
     QCheckBox *m_closeToTray = nullptr;
     QCheckBox *m_notifyDownloads = nullptr;
     QCheckBox *m_notifyRequests = nullptr;
+    QCheckBox *m_notifyProblems = nullptr;
     QCheckBox *m_notifyOnline = nullptr;
     QCheckBox *m_stopDaemon = nullptr;
     QLabel *m_trayNote = nullptr;

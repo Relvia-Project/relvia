@@ -44,6 +44,10 @@ struct Download
     bool isActive() const { return state == QLatin1String("active"); }
     bool isQueued() const { return state == QLatin1String("queued"); }
     bool isFinished() const { return isCompleted() || isFailed(); }
+    // It stopped because of a problem the user has to solve, such as a full
+    // disk: the daemon pauses it with an error, or gives up. (Pausing it by
+    // hand clears the error; a queued one with an error is retried.)
+    bool hasProblem() const { return isFailed() || (isPaused() && !error.isEmpty()); }
     static Download fromJson(const QJsonObject &o);
 };
 

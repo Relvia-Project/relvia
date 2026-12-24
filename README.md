@@ -278,7 +278,8 @@ can't. Relvia keeps totals only, not who downloaded what. It also shows the tota
 you and your friends share, with identical files counted once. That is calculated from the file
 lists on your computer each time you open the window.
 
-**Notifications** tell you when a download finishes, a friend comes online, someone sends a
+**Notifications** tell you when a download finishes or stops because of a problem (such as a full
+disk, also if that happened while the app was closed), a friend comes online, someone sends a
 friend request or a friend introduces you to someone. Click one to open what it's about.
 
 ## Connecting to friends

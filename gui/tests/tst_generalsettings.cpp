@@ -4,8 +4,10 @@
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
 #include "client/Updates.h"
+#include "views/AppSettings.h"
 #include "views/SettingsDialog.h"
 
+#include <QCheckBox>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -83,6 +85,24 @@ private Q_SLOTS:
         QTRY_VERIFY(check->isEnabled());
         QCOMPARE(updates.status().latest, u"1.3.2"_s);
         QVERIFY(!link->isVisible());
+    }
+
+    // Being told about stopped downloads is on by default, and separate from
+    // finished ones.
+    void notifyProblems()
+    {
+        DaemonClient client;
+        FriendsService friends(&client);
+        TransfersService transfers(&client);
+        UpdateService updates(&client);
+        SettingsDialog dialog(&client, &friends, &transfers, &updates);
+        auto *box = dialog.findChild<QCheckBox *>(u"notifyProblems"_s);
+        QVERIFY(box);
+        QVERIFY(box->isChecked());
+        AppSettings::instance()->setNotifyDownloads(false);
+        QVERIFY(box->isChecked());
+        box->setChecked(false);
+        QVERIFY(!AppSettings::instance()->notifyProblems());
     }
 };
 

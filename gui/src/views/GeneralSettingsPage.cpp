@@ -169,6 +169,9 @@ QWidget *GeneralSettingsPage::createAppBox()
     m_trayNote->setWordWrap(true);
     Ui::makeSecondary(m_trayNote);
     m_notifyDownloads = new QCheckBox(tr("A &download finishes"), box);
+    m_notifyProblems = new QCheckBox(tr("A download stops because of a &problem"), box);
+    m_notifyProblems->setObjectName(u"notifyProblems"_s);
+    m_notifyProblems->setToolTip(tr("For example, when the disk is full"));
     m_notifyRequests = new QCheckBox(tr("Someone sends a friend &request"), box);
     m_notifyOnline = new QCheckBox(tr("A friend comes &online"), box);
     m_stopDaemon = new QCheckBox(tr("S&top the daemon when I quit Relvia or connect to another "
@@ -181,6 +184,7 @@ QWidget *GeneralSettingsPage::createAppBox()
     auto *notify = new QVBoxLayout;
     notify->setContentsMargins(22, 0, 0, 0);
     notify->addWidget(m_notifyDownloads);
+    notify->addWidget(m_notifyProblems);
     notify->addWidget(m_notifyRequests);
     notify->addWidget(m_notifyOnline);
     auto *help = new QLabel(tr("These settings are for this computer, whichever daemon Relvia is "
@@ -212,6 +216,7 @@ QWidget *GeneralSettingsPage::createAppBox()
     connect(m_showTray, &QCheckBox::toggled, s, &AppSettings::setShowTray);
     connect(m_closeToTray, &QCheckBox::toggled, s, &AppSettings::setCloseToTray);
     connect(m_notifyDownloads, &QCheckBox::toggled, s, &AppSettings::setNotifyDownloads);
+    connect(m_notifyProblems, &QCheckBox::toggled, s, &AppSettings::setNotifyProblems);
     connect(m_notifyRequests, &QCheckBox::toggled, s, &AppSettings::setNotifyRequests);
     connect(m_notifyOnline, &QCheckBox::toggled, s, &AppSettings::setNotifyOnline);
     connect(m_stopDaemon, &QCheckBox::toggled, s, &AppSettings::setStopDaemonOnQuit);
@@ -226,7 +231,8 @@ void GeneralSettingsPage::refreshApp()
     const AppSettings *s = AppSettings::instance();
     const bool tray = AppSettings::trayAvailable();
     const QSignalBlocker b1(m_autostart), b2(m_showTray), b3(m_closeToTray), b4(m_notifyDownloads),
-        b5(m_notifyRequests), b6(m_notifyOnline), b7(m_stopDaemon);
+        b5(m_notifyRequests), b6(m_notifyOnline), b7(m_stopDaemon),
+        b8(m_notifyProblems);
     m_autostart->setVisible(Autostart::isSupported());
     m_autostart->setChecked(Autostart::isEnabled());
     m_showTray->setEnabled(tray);
@@ -235,9 +241,10 @@ void GeneralSettingsPage::refreshApp()
     m_closeToTray->setChecked(s->closeToTray());
     m_trayNote->setVisible(!tray);
     const bool notifications = tray && s->showTray();
-    for (QCheckBox *c : {m_notifyDownloads, m_notifyRequests, m_notifyOnline})
+    for (QCheckBox *c : {m_notifyDownloads, m_notifyProblems, m_notifyRequests, m_notifyOnline})
         c->setEnabled(notifications);
     m_notifyDownloads->setChecked(s->notifyDownloads());
+    m_notifyProblems->setChecked(s->notifyProblems());
     m_notifyRequests->setChecked(s->notifyRequests());
     m_notifyOnline->setChecked(s->notifyOnline());
     m_stopDaemon->setChecked(s->stopDaemonOnQuit());
