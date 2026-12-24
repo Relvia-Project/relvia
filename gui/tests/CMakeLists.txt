@@ -9,6 +9,10 @@ foreach(name endpoint jsonrpc daemonclient pairing friends shares pathmapping fi
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 endforeach()
 
+# Not at the same time: secretstore puts a fake Secret Service on the session
+# bus, and pairing uses whichever one it finds there.
+set_tests_properties(pairing secretstore PROPERTIES RESOURCE_LOCK secret_service)
+
 # Widgets: built from the view sources it needs, since the views are part of
 # the executable rather than a library.
 qt_add_executable(tst_setupwizard
