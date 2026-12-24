@@ -10,6 +10,8 @@
 #include <QStandardPaths>
 #include <QSystemTrayIcon>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
 AppSettings *AppSettings::instance()
@@ -41,6 +43,15 @@ bool AppSettings::notifyRequests() const { return value("notifyRequests", true);
 void AppSettings::setNotifyRequests(bool on) { setValue("notifyRequests", on); }
 bool AppSettings::notifyOnline() const { return value("notifyOnline", false); }
 void AppSettings::setNotifyOnline(bool on) { setValue("notifyOnline", on); }
+int AppSettings::newsLimit() const
+{
+    return std::clamp(QSettings().value(u"app/newsLimit"_s, 100).toInt(), MinNewsLimit, MaxNewsLimit);
+}
+void AppSettings::setNewsLimit(int entries)
+{
+    QSettings().setValue(u"app/newsLimit"_s, entries);
+    Q_EMIT changed();
+}
 bool AppSettings::stopDaemonOnQuit() const { return value("stopDaemonOnQuit", true); }
 void AppSettings::setStopDaemonOnQuit(bool on) { setValue("stopDaemonOnQuit", on); }
 bool AppSettings::trayHintShown() const { return value("trayHintShown", false); }

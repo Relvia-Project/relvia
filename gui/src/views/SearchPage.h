@@ -8,6 +8,7 @@
 class DownloadActions;
 class FileListService;
 class FriendsService;
+class NewsView;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -19,7 +20,8 @@ class SearchModel;
 class SteadySortProxy;
 
 // The Search page: searches every friend's file list as you type, with
-// identical files grouped into one result.
+// identical files grouped into one result. While there's nothing to search
+// for, it lists what friends added lately; the filters apply to both.
 class SearchPage : public QWidget
 {
     Q_OBJECT
@@ -36,10 +38,16 @@ Q_SIGNALS:
     void showInBrowse(const QString &friendId, qint64 shareId, const QString &path,
                       const QString &name);
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     SearchParams currentParams() const;
     void scheduleSearch(int delayMs);
     void runSearch();
+    void runNews(const SearchParams &params, int request);
+    void showNews(const QList<NewsEntry> &entries, const SearchParams &params);
+    void showHint();
     void showResults(const SearchResults &results, const SearchParams &params);
     void fillResults(const SearchResults &results, bool refresh);
     void showMessage(const QString &title, const QString &text = {});
@@ -64,6 +72,7 @@ private:
     QCheckBox *m_onlineOnly;
     QStackedWidget *m_stack;
     QTreeView *m_view;
+    NewsView *m_news;
     QWidget *m_messagePage;
     QLabel *m_messageTitle;
     QLabel *m_messageText;
@@ -72,4 +81,6 @@ private:
 
     SearchParams m_shown; // what the results on screen are for
     int m_request = 0;
+    bool m_newsStale = false; // changed while the page was hidden
+    int m_newsLimit;
 };

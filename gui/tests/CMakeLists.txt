@@ -54,6 +54,21 @@ target_link_libraries(tst_browsepage PRIVATE relvia_client relvia_models Qt6::Wi
 add_test(NAME browsepage COMMAND tst_browsepage)
 set_tests_properties(browsepage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
+qt_add_executable(tst_searchpage
+    tst_searchpage.cpp
+    ../src/views/AppSettings.cpp
+    ../src/views/DownloadActions.cpp
+    ../src/views/FileActions.cpp
+    ../src/views/LeftEdgeResize.cpp
+    ../src/views/NewsView.cpp
+    ../src/views/RemoteFolderDialog.cpp
+    ../src/views/SearchPage.cpp
+    ../src/views/UiHelpers.cpp)
+target_include_directories(tst_searchpage PRIVATE ../src)
+target_link_libraries(tst_searchpage PRIVATE relvia_client relvia_models Qt6::Widgets Qt6::Test)
+add_test(NAME searchpage COMMAND tst_searchpage)
+set_tests_properties(searchpage PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
 qt_add_executable(tst_friendspage
     tst_friendspage.cpp
     ../src/views/AddFriendDialog.cpp

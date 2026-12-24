@@ -328,3 +328,118 @@ void FileListService::search(const SearchParams &params, QObject *context,
                 onError(e);
         });
 }
+
+NewsFile NewsFile::fromJson(const QJsonObject &o)
+{
+    return {o.value("path"_L1).toString(), BrowseFile::fromJson(o)};
+}
+
+NewsEntry NewsEntry::fromJson(const QJsonObject &o)
+{
+    NewsEntry e;
+    e.friendId = o.value("friend"_L1).toString();
+    e.online = o.value("online"_L1).toBool();
+    e.shareId = o.value("shareId"_L1).toInteger();
+    e.shareName = o.value("shareName"_L1).toString();
+    e.path = o.value("path"_L1).toString();
+    e.whole = o.value("whole"_L1).toBool();
+    e.seenAt = time(o, "seenAt"_L1);
+    e.files = o.value("files"_L1).toInteger();
+    e.bytes = o.value("bytes"_L1).toInteger();
+    e.filtered = o.value("filtered"_L1).toBool();
+    e.have = o.value("have"_L1).toInteger(-1);
+    if (const QJsonValue f = o.value("file"_L1); f.isObject())
+        e.file = NewsFile::fromJson(f.toObject());
+    e.from = o.value("from"_L1).toInteger();
+    e.to = o.value("to"_L1).toInteger();
+    return e;
+}
+
+QString NewsEntry::key() const
+{
+    return friendId + u'/' + QString::number(shareId) + u'/' + QString::number(from)
+           + (whole ? u"/w/"_s : u"/f/"_s) + path;
+}
+
+bool FileListService::hasNews() const
+{
+    return m_connected && m_client->status().has("news"_L1);
+}
+
+void FileListService::news(const SearchParams &params, QObject *context,
+                           std::function<void(const QList<NewsEntry> &)> onResult,
+                           std::function<void(const RpcError &)> onError)
+{
+    if (!m_connected) {
+        if (onError)
+            onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
+        return;
+    }
+    QJsonObject o = params.toJson();
+    o.remove("text"_L1);
+    m_client->rpc()->call(
+        u"news.list"_s, o, context,
+        [onResult](const QJsonValue &v) {
+            QList<NewsEntry> entries;
+            const QJsonArray list = v.toObject().value("entries"_L1).toArray();
+            for (const QJsonValue &e : list)
+                entries.append(NewsEntry::fromJson(e.toObject()));
+            if (onResult)
+                onResult(entries);
+        },
+        [onError](const RpcError &e) {
+            if (onError)
+                onError(e);
+        });
+}
+
+void FileListService::newsFiles(const NewsEntry &entry, const SearchParams &params, QObject *context,
+                                std::function<void(const QList<NewsFile> &)> onResult,
+                                std::function<void(const RpcError &)> onError)
+{
+    QJsonObject o = params.toJson();
+    o.remove("text"_L1);
+    o.remove("limit"_L1);
+    // The entry is one friend's: a filter by friend adds nothing.
+    o.remove("friends"_L1);
+    o.remove("onlineOnly"_L1);
+    o.insert("friend"_L1, entry.friendId);
+    o.insert("shareId"_L1, entry.shareId);
+    o.insert("path"_L1, entry.path);
+    o.insert("whole"_L1, entry.whole);
+    o.insert("from"_L1, entry.from);
+    o.insert("to"_L1, entry.to);
+    newsPage(o, context, {}, std::move(onResult), std::move(onError));
+}
+
+// Fetches the files after those we have, and then the rest.
+void FileListService::newsPage(const QJsonObject &params, QPointer<QObject> context, QList<NewsFile> files,
+                               std::function<void(const QList<NewsFile> &)> onResult,
+                               std::function<void(const RpcError &)> onError)
+{
+    if (!context)
+        return;
+    if (!m_connected) {
+        if (onError)
+            onError(RpcError{RpcError::ConnectionLost, tr("Not connected to the daemon."), {}});
+        return;
+    }
+    QJsonObject o = params;
+    o.insert("offset"_L1, files.size());
+    m_client->rpc()->call(
+        u"news.files"_s, o, context,
+        [this, params, context, files, onResult, onError](const QJsonValue &v) {
+            QList<NewsFile> all = files;
+            const QJsonArray page = v.toObject().value("files"_L1).toArray();
+            for (const QJsonValue &f : page)
+                all.append(NewsFile::fromJson(f.toObject()));
+            if (!page.isEmpty() && all.size() < v.toObject().value("total"_L1).toInteger())
+                newsPage(params, context, all, onResult, onError);
+            else if (onResult)
+                onResult(all);
+        },
+        [onError](const RpcError &e) {
+            if (onError)
+                onError(e);
+        });
+}

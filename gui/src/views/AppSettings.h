@@ -28,6 +28,11 @@ public:
     void setNotifyRequests(bool on);
     bool notifyOnline() const;
     void setNotifyOnline(bool on);
+    // The most entries What's New shows on the Search page.
+    static constexpr int MinNewsLimit = 10;
+    static constexpr int MaxNewsLimit = 1000; // the daemon's
+    int newsLimit() const;
+    void setNewsLimit(int entries);
     // Quitting also stops a daemon on this computer.
     bool stopDaemonOnQuit() const;
     void setStopDaemonOnQuit(bool on);

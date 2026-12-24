@@ -229,6 +229,10 @@ On a server without a window, use `relvia friends introduce` and `relvia friends
   now; tick **Online only** to hide their files. Results update as you type. Double-click a
   result to download it, or right-click for **Download To…**. A download from a friend who is
   offline starts when they come back online.
+  While you aren't searching, the page lists **what's new**: files and folders your friends added
+  lately, latest first. The filters work here too. A new folder is one entry; open it to see its
+  files. What a friend already shared when you first connected isn't listed. **Settings ▸ General**
+  sets how many entries are shown at most (100 unless you change it).
 - **Browse** shows one friend's shared folders the way a file manager would. You can download
   single files or whole folders: right-click a folder in the tree on the left to download it, or
   Ctrl+click to pick several first. To narrow a long folder down, click the funnel in the
@@ -357,6 +361,7 @@ relvia code                    # print your friend code
 relvia friends add relvia1:…   # add a friend
 relvia shares add ~/Music      # share a folder
 relvia search pink floyd       # search friends' files
+relvia new                     # what friends added lately
 relvia downloads               # list downloads
 relvia net                     # can friends reach you?
 ```

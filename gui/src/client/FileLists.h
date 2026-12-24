@@ -7,11 +7,13 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class DaemonClient;
 
@@ -143,6 +145,46 @@ struct SearchResults
     static SearchResults fromJson(const QJsonObject &o);
 };
 
+// A file of a NewsEntry.
+struct NewsFile
+{
+    QString path; // its folder, relative to the entry's
+    BrowseFile file;
+
+    static NewsFile fromJson(const QJsonObject &o);
+};
+
+// Something a friend added lately (news.list): a folder that is new as a
+// whole, or the new files directly in a folder that had others already.
+struct NewsEntry
+{
+    QString friendId;
+    bool online = false;
+    qint64 shareId = 0;
+    QString shareName;
+    QString path; // folder within the share; empty for the share itself
+    bool whole = false;
+    QDateTime seenAt; // when the latest file appeared
+    // Of the files matching the filters; filtered: it has others.
+    qint64 files = 0;
+    qint64 bytes = 0;
+    bool filtered = false;
+    qint64 have = -1;             // how many of files we have; -1: not known
+    std::optional<NewsFile> file; // the only matching file, if just one
+    qint64 from = 0;              // for news.files
+    qint64 to = 0;
+
+    // One file in a folder that had others: shown as the file itself.
+    bool isSingleFile() const { return !whole && file.has_value(); }
+    // The folder's own name (the share's, for the share itself).
+    QString folderName() const { return path.isEmpty() ? shareName : path.section(u'/', -1); }
+    // "Share/folder" as shown to the user.
+    QString displayPath() const { return path.isEmpty() ? shareName : shareName + u'/' + path; }
+    // Identifies the entry, also after more files came.
+    QString key() const;
+    static NewsEntry fromJson(const QJsonObject &o);
+};
+
 namespace FileKinds {
 // The kinds search can filter by, in display order.
 QStringList all();
@@ -150,8 +192,8 @@ QStringList all();
 QString label(const QString &kind);
 } // namespace FileKinds
 
-// Wraps browse.list, shares.browse and search.query, and reports when a
-// friend's file list changes (filelist.changed).
+// Wraps browse.list, shares.browse, search.query and news.*, and reports
+// when a friend's file list changes (filelist.changed).
 class FileListService : public QObject
 {
     Q_OBJECT
@@ -176,6 +218,18 @@ public:
     void search(const SearchParams &params, QObject *context,
                 std::function<void(const SearchResults &)> onResult,
                 std::function<void(const RpcError &)> onError = {});
+    // What friends added lately, latest first: at most params.limit entries
+    // with files that pass the filters (the text isn't used). Needs
+    // hasNews().
+    void news(const SearchParams &params, QObject *context,
+              std::function<void(const QList<NewsEntry> &)> onResult,
+              std::function<void(const RpcError &)> onError = {});
+    // All files of an entry that pass the filters it was asked for with.
+    void newsFiles(const NewsEntry &entry, const SearchParams &params, QObject *context,
+                   std::function<void(const QList<NewsFile> &)> onResult,
+                   std::function<void(const RpcError &)> onError = {});
+    // Whether the daemon has news.list.
+    bool hasNews() const;
 
 Q_SIGNALS:
     // A friend's list changed (or its sync state did). An empty friendId:
@@ -189,6 +243,9 @@ private:
                      std::function<void(const BrowseListing &)> onResult,
                      std::function<void(const RpcError &)> onError);
     void browsePage(const std::shared_ptr<BrowseLoad> &load);
+    void newsPage(const QJsonObject &params, QPointer<QObject> context, QList<NewsFile> files,
+                  std::function<void(const QList<NewsFile> &)> onResult,
+                  std::function<void(const RpcError &)> onError);
     void onClientState();
 
     DaemonClient *m_client;

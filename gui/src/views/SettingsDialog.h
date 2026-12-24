@@ -164,6 +164,7 @@ private:
     QCheckBox *m_notifyDownloads = nullptr;
     QCheckBox *m_notifyRequests = nullptr;
     QCheckBox *m_notifyProblems = nullptr;
+    QSpinBox *m_newsLimit = nullptr;
     QCheckBox *m_notifyOnline = nullptr;
     QCheckBox *m_stopDaemon = nullptr;
     QLabel *m_trayNote = nullptr;

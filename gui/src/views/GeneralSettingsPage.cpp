@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
@@ -187,6 +188,20 @@ QWidget *GeneralSettingsPage::createAppBox()
     notify->addWidget(m_notifyProblems);
     notify->addWidget(m_notifyRequests);
     notify->addWidget(m_notifyOnline);
+    m_newsLimit = new QSpinBox(box);
+    m_newsLimit->setObjectName(u"newsLimit"_s);
+    m_newsLimit->setRange(AppSettings::MinNewsLimit, AppSettings::MaxNewsLimit);
+    m_newsLimit->setSingleStep(10);
+    m_newsLimit->setSuffix(tr(" entries"));
+    m_newsLimit->setKeyboardTracking(false);
+    m_newsLimit->setToolTip(tr("The Search page lists what your friends added lately while you "
+                               "aren't searching. A new folder is one entry."));
+    auto *newsLabel = new QLabel(tr("Sho&w in What's New at most:"), box);
+    newsLabel->setBuddy(m_newsLimit);
+    auto *newsRow = new QHBoxLayout;
+    newsRow->addWidget(newsLabel);
+    newsRow->addWidget(m_newsLimit);
+    newsRow->addStretch(1);
     auto *help = new QLabel(tr("These settings are for this computer, whichever daemon Relvia is "
                                "connected to."),
                             box);
@@ -201,6 +216,8 @@ QWidget *GeneralSettingsPage::createAppBox()
     l->addSpacing(4);
     l->addWidget(notifyLabel);
     l->addLayout(notify);
+    l->addSpacing(4);
+    l->addLayout(newsRow);
     l->addSpacing(4);
     l->addWidget(m_stopDaemon);
     l->addWidget(help);
@@ -219,6 +236,7 @@ QWidget *GeneralSettingsPage::createAppBox()
     connect(m_notifyProblems, &QCheckBox::toggled, s, &AppSettings::setNotifyProblems);
     connect(m_notifyRequests, &QCheckBox::toggled, s, &AppSettings::setNotifyRequests);
     connect(m_notifyOnline, &QCheckBox::toggled, s, &AppSettings::setNotifyOnline);
+    connect(m_newsLimit, &QSpinBox::valueChanged, s, &AppSettings::setNewsLimit);
     connect(m_stopDaemon, &QCheckBox::toggled, s, &AppSettings::setStopDaemonOnQuit);
     connect(s, &AppSettings::changed, this, &GeneralSettingsPage::refreshApp);
     connect(m_client, &DaemonClient::statusChanged, this, &GeneralSettingsPage::refreshApp);
@@ -232,7 +250,7 @@ void GeneralSettingsPage::refreshApp()
     const bool tray = AppSettings::trayAvailable();
     const QSignalBlocker b1(m_autostart), b2(m_showTray), b3(m_closeToTray), b4(m_notifyDownloads),
         b5(m_notifyRequests), b6(m_notifyOnline), b7(m_stopDaemon),
-        b8(m_notifyProblems);
+        b8(m_notifyProblems), b9(m_newsLimit);
     m_autostart->setVisible(Autostart::isSupported());
     m_autostart->setChecked(Autostart::isEnabled());
     m_showTray->setEnabled(tray);
@@ -247,6 +265,7 @@ void GeneralSettingsPage::refreshApp()
     m_notifyProblems->setChecked(s->notifyProblems());
     m_notifyRequests->setChecked(s->notifyRequests());
     m_notifyOnline->setChecked(s->notifyOnline());
+    m_newsLimit->setValue(s->newsLimit());
     m_stopDaemon->setChecked(s->stopDaemonOnQuit());
     const bool service = m_client->status().service;
     m_stopDaemon->setEnabled(m_client->profile().isLocal() && !service);

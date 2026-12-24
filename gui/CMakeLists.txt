@@ -96,6 +96,8 @@ target_compile_definitions(relvia_client PUBLIC
 add_library(relvia_models STATIC
     src/models/FriendsModel.cpp
     src/models/FriendsModel.h
+    src/models/NewsModel.cpp
+    src/models/NewsModel.h
     src/models/SearchModel.cpp
     src/models/SearchModel.h
     src/models/StatusIcon.cpp
@@ -163,6 +165,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/RemoteFolderDialog.h
     src/views/RequestDialog.cpp
     src/views/RequestDialog.h
+    src/views/NewsView.cpp
+    src/views/NewsView.h
     src/views/SearchPage.cpp
     src/views/SearchPage.h
     src/views/ShareDialog.cpp

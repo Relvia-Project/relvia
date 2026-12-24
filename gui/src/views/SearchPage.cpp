@@ -5,8 +5,10 @@
 #include "client/TransfersService.h"
 #include "models/SearchModel.h"
 #include "models/SteadySortProxy.h"
+#include "views/AppSettings.h"
 #include "views/DownloadActions.h"
 #include "views/LeftEdgeResize.h"
+#include "views/NewsView.h"
 #include "views/UiHelpers.h"
 
 #include <QAction>
@@ -75,11 +77,13 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     , m_onlineOnly(new QCheckBox(tr("&Online only"), this))
     , m_stack(new QStackedWidget(this))
     , m_view(new QTreeView(this))
+    , m_news(new NewsView(friends, lists, downloads, this))
     , m_messagePage(new QWidget(this))
     , m_messageTitle(new QLabel(this))
     , m_messageText(new QLabel(this))
     , m_status(new QLabel(this))
     , m_debounce(new QTimer(this))
+    , m_newsLimit(AppSettings::instance()->newsLimit())
 {
     m_query->setPlaceholderText(tr("Search your friends' files"));
     m_query->setClearButtonEnabled(true);
@@ -186,6 +190,8 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     messageLayout->addStretch(2);
     m_stack->addWidget(m_messagePage);
     m_stack->addWidget(m_view);
+    m_stack->addWidget(m_news);
+    connect(m_news, &NewsView::showInBrowse, this, &SearchPage::showInBrowse);
 
     Ui::makeSecondary(m_status);
 
@@ -198,7 +204,20 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     connect(m_debounce, &QTimer::timeout, this, &SearchPage::runSearch);
     connect(m_lists, &FileListService::listChanged, this, &SearchPage::onListChanged);
     connect(m_lists, &FileListService::connectedChanged, this, [this](bool connected) {
-        if (connected)
+        if (connected || m_query->text().simplified().isEmpty())
+            scheduleSearch(0);
+    });
+    // A finished download is one we have now.
+    connect(m_downloads->transfers(), &TransfersService::downloadCompleted, this, [this] {
+        if (m_shown.text.isEmpty())
+            onListChanged();
+    });
+    connect(AppSettings::instance(), &AppSettings::changed, this, [this] {
+        const int limit = AppSettings::instance()->newsLimit();
+        if (limit == m_newsLimit)
+            return;
+        m_newsLimit = limit;
+        if (m_shown.text.isEmpty())
             scheduleSearch(0);
     });
     auto friendsChanged = [this] {
@@ -285,14 +304,7 @@ void SearchPage::runSearch()
     if (params.text.isEmpty()) {
         m_shown = params;
         m_model->clear();
-        m_status->clear();
-        if (m_friends->isLoaded() && m_friends->friends().isEmpty())
-            showMessage(tr("Search your friends' files"),
-                        tr("Add friends on the Friends page, and their shared files show up here."));
-        else
-            showMessage(tr("Search your friends' files"),
-                        tr("Type part of a name. Small typos are fine, and files several friends "
-                           "have are shown once."));
+        runNews(params, request);
         return;
     }
     if (!m_lists->isConnected())
@@ -310,6 +322,79 @@ void SearchPage::runSearch()
             m_status->clear();
             showMessage(tr("Search failed"), Ui::sentence(e.message));
         });
+}
+
+void SearchPage::runNews(const SearchParams &params, int request)
+{
+    m_newsStale = false;
+    if (!m_lists->hasNews() || (m_friends->isLoaded() && m_friends->friends().isEmpty())) {
+        showHint();
+        return;
+    }
+    if (m_stack->currentWidget() != m_news)
+        showHint(); // until it's here
+    SearchParams news = params;
+    news.limit = m_newsLimit;
+    m_lists->news(
+        news, this,
+        [this, request, news](const QList<NewsEntry> &entries) {
+            if (request == m_request)
+                showNews(entries, news);
+        },
+        [this, request](const RpcError &e) {
+            if (request != m_request)
+                return;
+            m_status->clear();
+            showMessage(tr("Couldn't load what's new"), Ui::sentence(e.message));
+        });
+}
+
+void SearchPage::showNews(const QList<NewsEntry> &entries, const SearchParams &params)
+{
+    m_news->setEntries(entries, params);
+    if (entries.isEmpty()) {
+        const bool filtered = !params.kinds.isEmpty() || params.minSize > 0 || params.maxSize > 0
+                              || !params.friends.isEmpty() || params.onlineOnly;
+        if (filtered) {
+            m_status->clear();
+            showMessage(tr("Nothing new with these filters"),
+                        tr("Try fewer filters, or type part of a name to search everything."));
+        } else {
+            showHint();
+        }
+        return;
+    }
+    m_stack->setCurrentWidget(m_news);
+    m_status->setText(entries.size() >= params.limit
+                          ? tr("The latest %1 additions").arg(QLocale().toString(entries.size()))
+                      : entries.size() == 1 ? tr("1 addition")
+                                            : tr("%1 additions").arg(QLocale().toString(entries.size())));
+}
+
+// What the page is for, while there's nothing to list.
+void SearchPage::showHint()
+{
+    m_status->clear();
+    if (m_friends->isLoaded() && m_friends->friends().isEmpty()) {
+        showMessage(tr("Search your friends' files"),
+                    tr("Add friends on the Friends page, and their shared files show up here."));
+        return;
+    }
+    QString text = tr("Type part of a name. Small typos are fine, and files several friends "
+                      "have are shown once.");
+    if (m_lists->hasNews())
+        text += u"\n\n"_s + tr("Files your friends add from now on are listed here while you aren't searching.");
+    else if (m_lists->isConnected())
+        text += u"\n\n"_s + tr("With a newer version of the Relvia daemon, what your friends added lately is "
+                                "listed here too.");
+    showMessage(tr("Search your friends' files"), text);
+}
+
+void SearchPage::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (m_newsStale)
+        scheduleSearch(0);
 }
 
 void SearchPage::showResults(const SearchResults &results, const SearchParams &params)
@@ -397,7 +482,9 @@ void SearchPage::showMessage(const QString &title, const QString &text)
 void SearchPage::onListChanged()
 {
     // Lists change in bursts while friends connect; refresh once it settles.
-    if (!m_shown.text.isEmpty() && !m_debounce->isActive())
+    if (m_shown.text.isEmpty() && !isVisible())
+        m_newsStale = true; // nobody is looking
+    else if (!m_debounce->isActive())
         scheduleSearch(RefreshDelayMs);
 }
 
