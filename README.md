@@ -122,7 +122,8 @@ ports, backups and opening downloaded files from your desktop.
 
 ### macOS
 
-There is no macOS version. Relvia might build there from source, but nobody tests it.
+There is no macOS version yet. Relvia can be built there from source, but only automated tests
+check it.
 
 ## Getting started
 

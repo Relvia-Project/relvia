@@ -31,6 +31,20 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
+## Building on macOS
+
+Install Qt 6.8+ (the macOS kit), CMake, Ninja and Xcode's command line tools, then
+use the same presets as on Linux, telling CMake where Qt is:
+
+```sh
+cmake --preset debug -DCMAKE_PREFIX_PATH=~/Qt/6.8.3/macos
+cmake --build --preset debug
+ctest --preset debug
+```
+
+Qt 6.8.3 doesn't link with the macOS 26 SDK (it wants the AGL framework, which is
+gone); use an older Xcode or a newer Qt.
+
 ## Running against a daemon
 
 The GUI connects to the local daemon's default endpoint, and starts `relviad`

@@ -95,3 +95,30 @@ jobs:
           MINGW_DIR: ${{ runner.temp }}\Qt\Tools\mingw1310_64
           NINJA_DIR: ${{ runner.temp }}\Qt\Tools\Ninja
         run: ./scripts/ci/windows.ps1
+
+  macos:
+    # There are no macOS packages yet, so a failure here doesn't hold up a
+    # release (release.yml calls this workflow for the tag).
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    # Not macos-latest: Qt 6.8.3 links the AGL framework, which the macOS 26
+    # SDK no longer has.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: clang_64
+          dir: ${{ runner.temp }}
+          cache: true
+      - name: Install Ninja
+        run: command -v ninja || brew install ninja
+      - name: Build and test
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+        run: sh scripts/ci/macos.sh
