@@ -43,7 +43,7 @@ security problem: the notice says so and can't be dismissed for good. A tag like
 
 The macOS image can also be built without a release or a Mac: run the **macOS package** workflow
 ([macos.yml](../.github/workflows/macos.yml)) from the **Actions** tab. The run then has the
-image and a screenshot of the app attached.
+image and screenshots of the app (the first run and the main window) attached.
 
 ### Repository settings on GitHub
 

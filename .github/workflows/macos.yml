@@ -2,7 +2,7 @@
 #
 # Builds the macOS disk image. The release calls it; by hand, from the
 # Actions tab, it makes one to try without releasing anything: the image and
-# a screenshot of the app are attached to the run.
+# screenshots of the app are attached to the run.
 
 name: macOS package
 
@@ -53,7 +53,7 @@ jobs:
           if-no-files-found: error
 
       # Only by hand: the release publishes every artifact of its run.
-      - name: Take a screenshot
+      - name: Take screenshots
         if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: |
@@ -62,10 +62,30 @@ jobs:
           ditto /tmp/relvia-dmg/Relvia.app /Applications/Relvia.app
           open /Applications/Relvia.app
           sleep 15
-          screencapture -x screenshot.png
+          screencapture -x welcome.png
+          # The main window, with a daemon of its own that is set up and stays
+          # off the network.
+          pkill -x relvia-gui || true
+          home=/tmp/relvia-shot
+          mkdir -p "$home/Photos"
+          echo hello >"$home/Photos/hello.txt"
+          printf '[peer]\nport_mapping = false\nlan_discovery = false\nstun = false\n' >"$home/config.toml"
+          bin=/Applications/Relvia.app/Contents/MacOS
+          "$bin/relviad" --quiet --home "$home" --peer-listen 127.0.0.1:0 &
+          try=1
+          until "$bin/relvia" --home "$home" status; do
+            [ "$try" -lt 20 ] || exit 1
+            try=$((try + 1))
+            sleep 0.5
+          done
+          "$bin/relvia" --home "$home" setup --yes --name Alex \
+            --download-dir "$home/Downloads" --share "$home/Photos"
+          open -n /Applications/Relvia.app --args --endpoint "$home/daemon.sock" --no-start-daemon
+          sleep 15
+          screencapture -x main-window.png
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: screenshot
-          path: screenshot.png
+          name: screenshots
+          path: '*.png'
           if-no-files-found: warn
