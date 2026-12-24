@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, keeps CGO_ENABLED=0
 )
@@ -20,7 +21,8 @@ var ErrNotFound = errors.New("not found")
 
 // Store wraps the database.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	now func() time.Time // time.Now, except in tests
 }
 
 // migrations are applied in order; PRAGMA user_version records how many ran.
@@ -250,6 +252,11 @@ var migrations = []string{
 		peer_id     BLOB PRIMARY KEY,
 		rejected_at INTEGER NOT NULL
 	) WITHOUT ROWID;`,
+	// 17: when each file of a friend first appeared in their list, by our
+	// clock; 0 if it was there when we first got the list, or before this
+	// was recorded.
+	`ALTER TABLE remote_files ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0;
+	CREATE INDEX remote_files_first_seen ON remote_files (first_seen) WHERE first_seen > 0;`,
 }
 
 // Open opens (creating if needed) the database at path and migrates it.
@@ -268,7 +275,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, now: time.Now}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, err

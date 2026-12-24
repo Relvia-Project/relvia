@@ -374,12 +374,11 @@ type RemoteChange struct {
 // generation in use) in one transaction.
 func (s *Store) ApplyRemoteChanges(ctx context.Context, peer identity.PeerID, changes []RemoteChange) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		var gen int64
-		err := tx.QueryRowContext(ctx, `SELECT gen FROM remote_lists WHERE peer_id = ?`, peer[:]).Scan(&gen)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		live, _, err := liveRemoteGen(ctx, tx, peer)
+		if err != nil {
 			return err
 		}
-		return applyRemoteChanges(ctx, tx, peer, gen, changes)
+		return s.applyRemoteChanges(ctx, tx, peer, live, changes)
 	})
 }
 
@@ -387,14 +386,44 @@ func (s *Store) ApplyRemoteChanges(ctx context.Context, peer identity.PeerID, ch
 // gen, which isn't used until FinishRemoteList switches to it.
 func (s *Store) StageRemoteChanges(ctx context.Context, peer identity.PeerID, gen int64, changes []RemoteChange) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		return applyRemoteChanges(ctx, tx, peer, gen, changes)
+		return s.applyRemoteChanges(ctx, tx, peer, gen, changes)
 	})
 }
 
-func applyRemoteChanges(ctx context.Context, tx *sql.Tx, peer identity.PeerID, gen int64, changes []RemoteChange) error {
+// liveRemoteGen returns the generation of a friend's files in use, and
+// whether we ever had a complete list from them.
+func liveRemoteGen(ctx context.Context, tx *sql.Tx, peer identity.PeerID) (gen int64, ok bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT gen FROM remote_lists WHERE peer_id = ?`, peer[:]).Scan(&gen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return gen, err == nil, err
+}
+
+func (s *Store) applyRemoteChanges(ctx context.Context, tx *sql.Tx, peer identity.PeerID, gen int64,
+	changes []RemoteChange) error {
+	live, known, err := liveRemoteGen(ctx, tx, peer)
+	if err != nil {
+		return err
+	}
+	// Nothing in someone's first list is new.
+	var now int64
+	if known {
+		now = s.now().Unix()
+	}
+	// first_seen (see NewFiles): a path we knew keeps its time, also when a
+	// full snapshot repeats it or its content changed. One we didn't takes
+	// that of the same content elsewhere in the list: the file was moved or
+	// renamed (a delta lists new files before the removed ones). Empty files
+	// all have the same content, which says nothing.
 	put, err := tx.PrepareContext(ctx,
-		`INSERT INTO remote_files (peer_id, gen, share_id, dir, name, size, mtime, root_hash)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO remote_files (peer_id, gen, share_id, dir, name, size, mtime, root_hash, first_seen)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, CASE WHEN ?9 = 0 THEN 0 ELSE COALESCE(
+		   (SELECT first_seen FROM remote_files
+		    WHERE peer_id = ?1 AND gen = ?10 AND share_id = ?3 AND dir = ?4 AND name = ?5),
+		   (SELECT first_seen FROM remote_files INDEXED BY remote_files_content
+		    WHERE root_hash = ?8 AND size = ?6 AND ?6 > 0 AND peer_id = ?1 AND gen = ?10 LIMIT 1),
+		   ?9) END)
 		 ON CONFLICT (peer_id, gen, share_id, dir, name) DO UPDATE SET size = excluded.size,
 		   mtime = excluded.mtime, root_hash = excluded.root_hash`)
 	if err != nil {
@@ -411,7 +440,7 @@ func applyRemoteChanges(ctx context.Context, tx *sql.Tx, peer identity.PeerID, g
 		if c.Removed {
 			_, err = del.ExecContext(ctx, peer[:], gen, c.ShareID, c.Dir, c.Name)
 		} else {
-			_, err = put.ExecContext(ctx, peer[:], gen, c.ShareID, c.Dir, c.Name, c.Size, c.Mtime, c.RootHash)
+			_, err = put.ExecContext(ctx, peer[:], gen, c.ShareID, c.Dir, c.Name, c.Size, c.Mtime, c.RootHash, now, live)
 		}
 		if err != nil {
 			return err
