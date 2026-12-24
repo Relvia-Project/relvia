@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "client/FriendsService.h"
+
 #include <QWidget>
 
 class FriendsModel;
-class FriendsService;
 class QAction;
 class QGroupBox;
 class QLabel;
@@ -46,7 +47,11 @@ private:
     void introduceSelected();
     void reviewSuggestions();
     void dismissSuggestions();
-    QString selectedRequestId() const;
+    QStringList selectedRequestIds() const;
+    // Calls start for each selected request, and shows what (with the first
+    // error) if any failed.
+    using RequestCall = void (FriendsService::*)(const QString &, QObject *, FriendsService::Done);
+    void forSelectedRequests(RequestCall start, const QString &what);
     void acceptRequest();
     void rejectRequest();
     void rejectAllRequests();

@@ -216,6 +216,43 @@ private Q_SLOTS:
         QTRY_COMPARE(m_friends->suggestionsText(), u"2 friends want to introduce you to 2 people."_s);
     }
 
+    // Accept works on every selected request, and a refresh of the list (they
+    // are repeated every minute) keeps the selection.
+    void acceptSeveral()
+    {
+        QJsonArray requests;
+        for (const char *id : {"R1", "R2", "R3"})
+            requests.append(QJsonObject{{"id", id}, {"fingerprint", id}, {"name", id}});
+        m_daemon->on("friends.requests", [&](const QJsonValue &, bool &) { return requests; });
+        QStringList accepted;
+        m_daemon->on("friends.acceptRequest", [&](const QJsonValue &p, bool &) {
+            accepted.append(p.toObject().value("id").toString());
+            return QJsonObject();
+        });
+        startNew();
+        QTreeWidget *list = nullptr;
+        for (auto *t : m_page->findChildren<QTreeWidget *>()) {
+            if (t->accessibleName() == u"Friend requests"_s)
+                list = t;
+        }
+        QVERIFY(list);
+        QTRY_COMPARE(list->topLevelItemCount(), 3);
+        QCOMPARE(list->selectedItems().size(), 1);
+        list->topLevelItem(2)->setSelected(true);
+        const int loads = m_daemon->callCount(u"friends.requests"_s);
+        m_daemon->notifyAll(u"friend.requestsChanged"_s, QJsonObject{{"count", 3}});
+        QTRY_COMPARE(m_daemon->callCount(u"friends.requests"_s), loads + 1);
+        QTest::qWait(50);
+        QCOMPARE(list->selectedItems().size(), 2);
+        for (auto *b : m_page->findChildren<QPushButton *>()) {
+            if (b->text() == u"&Accept"_s)
+                b->click();
+        }
+        QTRY_COMPARE(accepted.size(), 2);
+        accepted.sort();
+        QCOMPARE(accepted, (QStringList{u"R1"_s, u"R3"_s}));
+    }
+
     // What others wrote is shown as it is, never as HTML.
     void requestTexts()
     {

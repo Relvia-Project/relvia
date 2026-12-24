@@ -33,6 +33,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <memory>
 
 FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     : QWidget(parent)
@@ -90,6 +91,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     m_requests->setRootIsDecorated(false);
     m_requests->setUniformRowHeights(true);
     m_requests->setAllColumnsShowFocus(true);
+    m_requests->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_requests->header()->setStretchLastSection(false);
     m_requests->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_requests->header()->resizeSection(1, 190);
@@ -108,23 +110,21 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     connect(m_reject, &QPushButton::clicked, this, &FriendsPage::rejectRequest);
     connect(m_blockRequest, &QPushButton::clicked, this, &FriendsPage::blockRequest);
     connect(m_rejectAll, &QPushButton::clicked, this, &FriendsPage::rejectAllRequests);
-    m_accept->setToolTip(tr("Add them as a friend and connect"));
-    m_reject->setToolTip(tr("Discard the request. They can ask again later."));
-    m_blockRequest->setToolTip(tr("Discard the request and ignore any future ones from them"));
+    m_accept->setToolTip(tr("Add the selected people as friends and connect"));
+    m_reject->setToolTip(tr("Discard the selected requests. They can ask again later."));
+    m_blockRequest->setToolTip(tr("Discard the selected requests and ignore any future ones from them"));
 
-    auto *requestButtons = new QVBoxLayout;
+    auto *requestButtons = new QHBoxLayout;
     requestButtons->addWidget(m_accept);
     requestButtons->addWidget(m_reject);
     requestButtons->addWidget(m_blockRequest);
     requestButtons->addStretch();
     requestButtons->addWidget(m_rejectAll);
-    auto *requestsRow = new QHBoxLayout;
-    requestsRow->addWidget(m_requests, 1);
-    requestsRow->addLayout(requestButtons);
     auto *requestsLayout = new QVBoxLayout(m_requestsBox);
     requestsLayout->addWidget(m_requestsLabel);
-    requestsLayout->addLayout(requestsRow);
+    requestsLayout->addWidget(m_requests);
     requestsLayout->addWidget(m_requestTexts);
+    requestsLayout->addLayout(requestButtons);
     m_requestsBox->hide();
 
     // --- Friend list ----------------------------------------------------
@@ -286,7 +286,9 @@ void FriendsPage::updateEmptyState()
 
 void FriendsPage::updateRequests()
 {
-    const QString selected = selectedRequestId();
+    const QStringList selected = selectedRequestIds();
+    const QTreeWidgetItem *old = m_requests->currentItem();
+    const QString current = old ? old->data(0, Qt::UserRole).toString() : QString();
     const QList<FriendRequest> &reqs = m_service->requests();
     m_requests->clear();
     for (const FriendRequest &r : reqs) {
@@ -299,10 +301,11 @@ void FriendsPage::updateRequests()
         item->setText(2, FriendsModel::requestFromText(r, via));
         item->setToolTip(2, FriendsModel::requestFromToolTip(r, via));
         item->setText(3, QLocale().toString(r.receivedAt.toLocalTime(), QLocale::ShortFormat));
-        if (r.id == selected)
-            m_requests->setCurrentItem(item);
+        if (r.id == current)
+            m_requests->setCurrentItem(item, 0, QItemSelectionModel::NoUpdate);
+        item->setSelected(selected.contains(r.id));
     }
-    if (!m_requests->currentItem() && m_requests->topLevelItemCount() > 0)
+    if (m_requests->selectedItems().isEmpty() && m_requests->topLevelItemCount() > 0)
         m_requests->setCurrentItem(m_requests->topLevelItem(0));
     m_requestsLabel->setText(
         tr("These people added you and want to connect. Only accept people you know, or "
@@ -323,7 +326,9 @@ void FriendsPage::updateRequests()
 void FriendsPage::updateRequestTexts()
 {
     QStringList lines;
-    const QString id = selectedRequestId();
+    // With several selected, those of the one clicked last.
+    const QTreeWidgetItem *item = m_requests->currentItem();
+    const QString id = item && item->isSelected() ? item->data(0, Qt::UserRole).toString() : QString();
     for (const FriendRequest &r : m_service->requests()) {
         if (r.id != id)
             continue;
@@ -388,7 +393,7 @@ void FriendsPage::updateActions()
     m_remove->setEnabled(hasFriend);
     m_block->setEnabled(hasFriend);
 
-    const bool hasRequest = !selectedRequestId().isEmpty();
+    const bool hasRequest = !m_requests->selectedItems().isEmpty();
     m_accept->setEnabled(hasRequest);
     m_reject->setEnabled(hasRequest);
     m_blockRequest->setEnabled(hasRequest);
@@ -523,32 +528,46 @@ void FriendsPage::copyFingerprint()
         QApplication::clipboard()->setText(f->fingerprint);
 }
 
-QString FriendsPage::selectedRequestId() const
+QStringList FriendsPage::selectedRequestIds() const
 {
-    const QTreeWidgetItem *item = m_requests->currentItem();
-    return item && item->isSelected() ? item->data(0, Qt::UserRole).toString() : QString();
+    QStringList ids;
+    for (const QTreeWidgetItem *item : m_requests->selectedItems())
+        ids.append(item->data(0, Qt::UserRole).toString());
+    return ids;
+}
+
+void FriendsPage::forSelectedRequests(RequestCall start, const QString &what)
+{
+    struct Progress
+    {
+        qsizetype left;
+        QString error;
+    };
+    // The list is rebuilt while the calls run, so the IDs are taken first.
+    const QStringList ids = selectedRequestIds();
+    auto progress = std::make_shared<Progress>(Progress{ids.size(), {}});
+    for (const QString &id : ids) {
+        (m_service->*start)(id, this, [this, progress, what](const RpcError *e) {
+            if (e && progress->error.isEmpty())
+                progress->error = e->message;
+            if (--progress->left == 0 && !progress->error.isEmpty())
+                showError(what, progress->error);
+        });
+    }
 }
 
 void FriendsPage::acceptRequest()
 {
-    const QString id = selectedRequestId();
-    if (id.isEmpty())
-        return;
-    m_service->acceptRequest(id, this, [this](const RpcError *e) {
-        if (e)
-            showError(tr("Couldn't accept the request."), e->message);
-    });
+    forSelectedRequests(&FriendsService::acceptRequest,
+                        m_requests->selectedItems().size() == 1 ? tr("Couldn't accept the request.")
+                                                                : tr("Couldn't accept every request."));
 }
 
 void FriendsPage::rejectRequest()
 {
-    const QString id = selectedRequestId();
-    if (id.isEmpty())
-        return;
-    m_service->rejectRequest(id, this, [this](const RpcError *e) {
-        if (e)
-            showError(tr("Couldn't reject the request."), e->message);
-    });
+    forSelectedRequests(&FriendsService::rejectRequest,
+                        m_requests->selectedItems().size() == 1 ? tr("Couldn't reject the request.")
+                                                                : tr("Couldn't reject every request."));
 }
 
 void FriendsPage::rejectAllRequests()
@@ -575,13 +594,7 @@ void FriendsPage::rejectAllRequests()
 
 void FriendsPage::blockRequest()
 {
-    const QString id = selectedRequestId();
-    if (id.isEmpty())
-        return;
-    m_service->block(id, this, [this](const RpcError *e) {
-        if (e)
-            showError(tr("Couldn't block them."), e->message);
-    });
+    forSelectedRequests(&FriendsService::block, tr("Couldn't block them."));
 }
 
 void FriendsPage::showError(const QString &what, const QString &message)
