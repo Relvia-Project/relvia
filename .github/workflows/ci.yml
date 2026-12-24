@@ -180,6 +180,13 @@ jobs:
         with:
           go-version-file: daemon/go.mod
           cache-dependency-path: daemon/go.sum
+      - &setup-go-keep
+        name: Keep Go from trimming its cache
+        # As go-cache-keep does for the Linux jobs.
+        shell: bash
+        run: |
+          mkdir -p "$(go env GOCACHE)"
+          date +%s >"$(go env GOCACHE)/trim.txt"
       - name: Install Qt, its MinGW and Ninja
         uses: jurplel/install-qt-action@v4
         with:
@@ -213,6 +220,7 @@ jobs:
         with:
           go-version-file: daemon/go.mod
           cache-dependency-path: daemon/go.sum
+      - *setup-go-keep
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
