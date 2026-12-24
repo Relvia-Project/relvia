@@ -163,10 +163,16 @@ QIcon symbolIcon(char32_t glyph, const QIcon &fallback)
 
 QIcon themeIcon(QIcon::ThemeIcon icon)
 {
+    QIcon qtIcon = QIcon::fromTheme(icon);
+#ifdef Q_OS_MACOS
+    // Qt 6.8 has no open folder there, only a closed one.
+    if (icon == QIcon::ThemeIcon::FolderOpen)
+        qtIcon = QIcon::fromTheme(u"folder"_s);
+#endif
     // Where the font is missing (not Windows), Qt's theme icon.
     if (const char32_t glyph = themeGlyph(icon))
-        return symbolIcon(glyph, QIcon::fromTheme(icon));
-    return QIcon::fromTheme(icon);
+        return symbolIcon(glyph, qtIcon);
+    return qtIcon;
 }
 
 void makeHeading(QLabel *label, qreal scale)

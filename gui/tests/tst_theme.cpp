@@ -148,6 +148,29 @@ private Q_SLOTS:
 #endif
     }
 
+    // Qt has no macOS icon for some names, and says nothing: the Browse tab
+    // had none.
+    void iconsExistOnMac()
+    {
+#ifndef Q_OS_MACOS
+        QSKIP("macOS only");
+#else
+        using T = QIcon::ThemeIcon;
+        for (const T icon : {T::AddressBookNew, T::ApplicationExit, T::Computer, T::ContactNew,
+                             T::DialogWarning, T::DocumentProperties, T::DriveHarddisk, T::EditCopy,
+                             T::EditDelete, T::FolderOpen, T::GoDown, T::GoUp, T::HelpAbout, T::ListAdd,
+                             T::NetworkWired, T::ProcessStop, T::SystemSearch, T::ViewRefresh}) {
+            const QImage image = Ui::themeIcon(icon).pixmap(32).toImage();
+            bool drawn = false;
+            for (int y = 0; y < image.height() && !drawn; ++y) {
+                for (int x = 0; x < image.width() && !drawn; ++x)
+                    drawn = image.pixelColor(x, y).alpha() > 0;
+            }
+            QVERIFY2(drawn, qPrintable(u"theme icon %1 is empty"_s.arg(int(icon))));
+        }
+#endif
+    }
+
     // The bar's tinted background has to change with its text.
     void updateBarFollows()
     {
