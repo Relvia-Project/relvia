@@ -319,6 +319,46 @@ func TestDialBackWaitsForMapping(t *testing.T) {
 	})
 }
 
+// TestDialBackConnectionLost: a port test whose connection ends before the
+// answer (as when both friends dialed, and the other connection was kept) is
+// done again on the next one, not waited for and then left for minutes.
+func TestDialBackConnectionLost(t *testing.T) {
+	a := newNodeWith(t, "Alice", false, loopbackPublic)
+	b := newNodeWith(t, "Bob", false, loopbackPublic)
+	a.add(b)
+	b.add(a)
+	waitFor(t, "first test", 15*time.Second, func() bool {
+		db := a.m.Reachability().DialBack
+		return db.State == PortOpen && !db.Running
+	})
+	connected(t, a, b)
+
+	// Ask again at once: Bob ignores that, so the test is still running
+	// when the connection ends.
+	a.m.mu.Lock()
+	first := a.m.dialBack.At
+	s := a.m.friends[b.id.ID].sess
+	s.askedDialBack = time.Time{}
+	a.m.dialBack.wanted = true
+	a.m.mu.Unlock()
+	a.m.reachChanged()
+	running := func() bool {
+		a.m.mu.Lock()
+		defer a.m.mu.Unlock()
+		return a.m.dialBack.Running
+	}
+	waitFor(t, "second test", 5*time.Second, running)
+	time.Sleep(100 * time.Millisecond)
+	if !running() {
+		t.Fatal("Bob answered")
+	}
+	s.close(codeDuplicate, "duplicate connection")
+	waitFor(t, "test on the next connection", 15*time.Second, func() bool {
+		db := a.m.Reachability().DialBack
+		return db.State == PortOpen && db.At.After(first)
+	})
+}
+
 // TestDialBackOverlap: a result from before the mapping or the network
 // changed isn't recorded.
 func TestDialBackOverlap(t *testing.T) {

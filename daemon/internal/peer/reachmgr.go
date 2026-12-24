@@ -494,6 +494,8 @@ func (m *Manager) maybeDialBackOver(test *portTest, v4 bool) {
 		defer m.wg.Done()
 		if res, ok := m.runDialBack(helper, target, mapped); ok {
 			m.dialBackDone(test, v4, before, res)
+		} else {
+			m.dialBackLost(test, before)
 		}
 	}()
 }
@@ -517,8 +519,19 @@ func (m *Manager) dialBackDone(test *portTest, v4 bool, before netState, res Dia
 	m.reachChanged()
 }
 
-// runDialBack asks helper to test target. It returns false if we stopped
-// meanwhile.
+// dialBackLost: a port test ended without a result. The last result stands,
+// and it's tested again once a friend can help.
+func (m *Manager) dialBackLost(test *portTest, before netState) {
+	m.mu.Lock()
+	if m.netChanges == before.network { // else the test was reset
+		test.Running, test.wanted = false, true
+	}
+	m.mu.Unlock()
+	m.reachChanged()
+}
+
+// runDialBack asks helper to test target. It returns false if the
+// connection to helper ended before the answer, or we stopped.
 func (m *Manager) runDialBack(helper *session, target string, mapped bool) (DialBack, bool) {
 	nonce := randUint64()
 	ch := make(chan dialBackOutcome, 4)
@@ -539,27 +552,39 @@ func (m *Manager) runDialBack(helper *session, target string, mapped bool) (Dial
 		}}})
 	}
 	if err != nil {
-		res.Error = err.Error()
-	} else {
-		t := time.NewTimer(dialBackWait)
+		m.log.Debug("port test not sent", "by", helper.peer.Fingerprint(), "err", err)
+		return DialBack{}, false
+	}
+	answered := func(o dialBackOutcome) {
+		switch {
+		case o.ok || o.arrived:
+			res.State = PortOpen
+			if mapped {
+				res.State = PortMapped
+			}
+		default:
+			res.State, res.Error = PortClosed, o.err
+		}
+	}
+	t := time.NewTimer(dialBackWait)
+	defer t.Stop()
+	select {
+	case o := <-ch:
+		answered(o)
+	case <-helper.done:
+		// Most often because both of us dialed and the other connection was
+		// kept. The answer may have come just before.
 		select {
 		case o := <-ch:
-			switch {
-			case o.ok || o.arrived:
-				res.State = PortOpen
-				if mapped {
-					res.State = PortMapped
-				}
-			default:
-				res.State, res.Error = PortClosed, o.err
-			}
-		case <-t.C:
-			res.Error = "the friend asked didn't answer"
-		case <-m.ctx.Done():
-			t.Stop()
+			answered(o)
+		default:
+			m.log.Debug("port test lost with the connection", "by", helper.peer.Fingerprint())
 			return DialBack{}, false
 		}
-		t.Stop()
+	case <-t.C:
+		res.Error = "the friend asked didn't answer"
+	case <-m.ctx.Done():
+		return DialBack{}, false
 	}
 	res.At = time.Now()
 	m.log.Info("port test", "address", target, "by", helper.peer.Fingerprint(), "result", res.State, "err", res.Error)
