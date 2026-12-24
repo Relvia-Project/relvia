@@ -53,31 +53,85 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: golang:1.26-trixie
+    env:
+      GO_CACHE: go-daemon
     steps:
       - uses: actions/checkout@v7
+      # Go's modules and compiled packages, as setup-go keeps them for
+      # Windows and macOS: saved once for each Go version and go.sum. Nearly
+      # all the time goes into the modules, so Relvia's own packages needn't
+      # be up to date in it. Each job has its own, as they compile
+      # differently (-race, other systems, fuzzing).
+      - &go-cache-find
+        name: Find Go's caches
+        id: go
+        run: |
+          echo "version=$(go env GOVERSION)" >>"$GITHUB_OUTPUT"
+          echo "modules=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
+          # Holds go-build, and staticcheck's own.
+          echo "builds=$(dirname "$(go env GOCACHE)")" >>"$GITHUB_OUTPUT"
+      - &go-cache-restore
+        name: Restore Go's caches
+        id: go-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ steps.go.outputs.modules }}
+            ${{ steps.go.outputs.builds }}
+          key: ${{ env.GO_CACHE }}-${{ steps.go.outputs.version }}-${{ hashFiles('daemon/go.sum') }}
+      - &go-cache-keep
+        name: Keep Go from trimming them
+        # Once a day, Go deletes what it hasn't used for five days: with an
+        # older cache that's everything the job's first command doesn't use.
+        # This says it was done just now.
+        run: |
+          for cache in go-build staticcheck; do
+            mkdir -p "${{ steps.go.outputs.builds }}/$cache"
+            date +%s >"${{ steps.go.outputs.builds }}/$cache/trim.txt"
+          done
       - name: Check, test and cross-compile
         run: sh scripts/ci/daemon.sh
+      - &go-cache-save
+        name: Save Go's caches
+        if: ${{ github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ steps.go.outputs.modules }}
+            ${{ steps.go.outputs.builds }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   fuzz:
     runs-on: ubuntu-latest
     container:
       image: golang:1.26-trixie
+    env:
+      GO_CACHE: go-fuzz
     steps:
       - uses: actions/checkout@v7
+      - *go-cache-find
+      - *go-cache-restore
+      - *go-cache-keep
       - name: Fuzz each parser briefly
         run: FUZZTIME=20s sh scripts/ci/fuzz.sh
+      - *go-cache-save
 
   gui-linux:
     runs-on: ubuntu-latest
     container:
       # Debian 13 ships Qt 6.8, the oldest supported version.
       image: golang:1.26-trixie
+    env:
+      GO_CACHE: go-gui-linux
     steps:
       - name: Install build dependencies
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends cmake ninja-build g++ qt6-base-dev dbus-daemon ccache
       - uses: actions/checkout@v7
+      - *go-cache-find
+      - *go-cache-restore
+      - *go-cache-keep
       - &ccache-setup
         name: Set up ccache
         shell: bash
@@ -112,6 +166,7 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - *go-cache-save
 
   windows:
     runs-on: windows-latest
