@@ -60,11 +60,10 @@ StatisticsDialog::StatisticsDialog(DaemonClient *client, QWidget *parent)
         value->setMinimumWidth(value->fontMetrics().horizontalAdvance(u"0,000.00 MiB/s"_s));
         form->addRow(new QLabel(name, this), value);
     };
-    addRow(tr("Total network size:"), m_network);
+    addRow(tr("Unique network size:"), m_network);
     addRow(tr("Unique files:"), m_files);
     const QString networkHelp = tr("Everything you and your friends share. Identical files are counted once. "
-                                   "It includes what your friends share with you, also while they're offline, "
-                                   "but not what their other friends share. "
+                                   "It includes what your friends share with you, even while they're offline. "
                                    "Calculated when you open this window.");
     const bool hasNetwork = m_client->state() == DaemonClient::State::Connected
         && m_client->status().has("stats.network"_L1);
