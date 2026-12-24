@@ -45,10 +45,13 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
     m_tray->setContextMenu(m_menu);
     connect(this, &QObject::destroyed, m_menu, &QObject::deleteLater);
 
+#ifndef Q_OS_MACOS
+    // On macOS a click opens the menu, and Qt reports that as a click too.
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
         if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick)
             Q_EMIT showWindowRequested();
     });
+#endif
     connect(m_tray, &QSystemTrayIcon::messageClicked, this, &TrayIcon::onMessageClicked);
 
     connect(m_client, &DaemonClient::stateChanged, this, [this] {

@@ -88,6 +88,15 @@ target_link_libraries(tst_theme PRIVATE relvia_client relvia_models Qt6::Widgets
 add_test(NAME theme COMMAND tst_theme)
 set_tests_properties(theme PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
+qt_add_executable(tst_dockevents
+    tst_dockevents.cpp
+    ../src/views/DockEvents.cpp
+    ../src/views/DockEvents.h)
+target_include_directories(tst_dockevents PRIVATE ../src)
+target_link_libraries(tst_dockevents PRIVATE Qt6::Gui Qt6::Test)
+add_test(NAME dockevents COMMAND tst_dockevents)
+set_tests_properties(dockevents PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
 # SettingsDialog.h declares every settings page, so all of them are built.
 qt_add_executable(tst_generalsettings
     tst_generalsettings.cpp

@@ -8,6 +8,7 @@
 
 class BrowsePage;
 class DisconnectedPage;
+class DockEvents;
 class DownloadActions;
 class FileActions;
 class FileListService;
@@ -129,6 +130,8 @@ private:
     QList<QAction *> m_pageActions;
     TrayIcon *m_tray;
     QPointer<StatisticsDialog> m_statistics; // while open
+    DockEvents *m_dock = nullptr; // macOS only
+    bool m_started = false; // showAtStartup was called
     bool m_quitting = false;
     QString m_setupOffered; // profile the wizard was last offered for
     // The controller a profile had before pairing again.

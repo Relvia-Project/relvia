@@ -11,6 +11,7 @@
 #include "views/BrowsePage.h"
 #include "views/ConnectionsDialog.h"
 #include "views/DisconnectedPage.h"
+#include "views/DockEvents.h"
 #include "views/DownloadActions.h"
 #include "views/FileActions.h"
 #include "views/SetupWizard.h"
@@ -161,6 +162,14 @@ MainWindow::MainWindow(DaemonClient *client, ProfileStore *profiles, QWidget *pa
         m_transfersPage->showGroup(id);
     });
     connect(m_tray, &TrayIcon::quitRequested, this, &MainWindow::quit);
+#ifdef Q_OS_MACOS
+    m_dock = new DockEvents(this);
+    connect(m_dock, &DockEvents::activated, this, [this] {
+        if (isHidden() && !m_quitting && m_started)
+            bringToFront();
+    });
+    connect(m_dock, &DockEvents::quitRequested, this, &MainWindow::quit);
+#endif
     connect(m_updateBar, &UpdateBar::newNotice, this, [this](const UpdateNotice &n) {
         m_tray->showMessage(tr("Relvia %1 is available").arg(n.latest), n.text);
     });
@@ -723,12 +732,12 @@ void MainWindow::showAbout()
                           m_client->status().os.toHtmlEscaped(),
                           m_client->status().arch.toHtmlEscaped());
 
-    // The licenses of what the installer or AppImage bundles (Qt, the Go
+    // The licenses of what the installer, AppImage or Mac app bundles (Qt, the Go
     // modules in the daemon, …). Packages built against the system's Qt
     // have none of their own.
     QString licenses;
     const QDir appDir(QCoreApplication::applicationDirPath());
-    for (const QString &rel : {u"licenses"_s, u"../share/doc/relvia"_s}) {
+    for (const QString &rel : {u"licenses"_s, u"../share/doc/relvia"_s, u"../Resources/licenses"_s}) {
         if (appDir.exists(rel)) {
             licenses = tr("<p>The licenses of Qt and of the other third-party software included "
                           "are in the <a href=\"%1\">licenses folder</a>.</p>")
@@ -776,6 +785,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::showAtStartup(bool minimized)
 {
+    m_started = true;
     if (!minimized) {
         show();
         return;
@@ -800,6 +810,8 @@ void MainWindow::quit()
     if (m_quitting)
         return;
     m_quitting = true;
+    if (m_dock)
+        m_dock->allowQuit();
     saveSettings();
     // Only a daemon we started: one started otherwise (the Windows service,
     // a systemd unit, by hand) was meant to run without us.
