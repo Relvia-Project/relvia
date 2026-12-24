@@ -24,8 +24,10 @@ go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 echo "== go test -race"
 CGO_ENABLED=1 go test -race -count=1 ./...
 
+# macOS builds need cgo to watch folders (scripts/ci/macos.sh tests that);
+# this checks that the rest compiles there without it.
 echo "== cross-compile"
-for target in linux/amd64 linux/arm64 linux/arm windows/amd64; do
+for target in linux/amd64 linux/arm64 linux/arm windows/amd64 darwin/arm64 darwin/amd64; do
     echo "   $target"
     GOOS=${target%/*} GOARCH=${target#*/} GOARM=7 CGO_ENABLED=0 go build ./...
 done

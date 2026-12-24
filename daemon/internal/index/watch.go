@@ -26,7 +26,7 @@ type event struct {
 	overflow bool
 }
 
-// backend is an OS-specific change notifier. Recursive backends (Windows)
+// backend is an OS-specific change notifier. Recursive backends (Windows, macOS)
 // watch a whole share from addShare; per-folder backends (inotify) are
 // told about each folder through addDir as scans walk them.
 type backend interface {

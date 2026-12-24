@@ -59,7 +59,10 @@ Rules and practical notes for anyone changing this repository, people and coding
 
 ## Daemon (Go)
 
-- No cgo: release builds use `CGO_ENABLED=0`, so dependencies must be pure Go.
+- No cgo: release builds use `CGO_ENABLED=0`, so dependencies must be pure Go. That keeps the
+  Linux binaries static and lets one machine build for every system. The one exception is the
+  macOS folder watcher (`internal/index/watch_darwin.go`), as FSEvents needs cgo; everything
+  must still compile for macOS without it.
 - **Protobuf:** regenerate with `go generate ./proto` (buf in pure Go; no protoc). Never reuse
   or renumber a field number or message tag. New ones come out of the reserved ranges, which
   then shrink. Friends run mixed versions, so changes are additive; new peer capabilities are

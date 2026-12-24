@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build !linux && !windows
+//go:build !linux && !windows && !darwin
 
 package index
 
