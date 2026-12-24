@@ -262,7 +262,7 @@ you and your friends share, with identical files counted once. That is calculate
 lists on your computer each time you open the window.
 
 **Notifications** tell you when a download finishes, a friend comes online or someone sends a
-friend request.
+friend request. Click one to open what it's about.
 
 ## Connecting to friends
 

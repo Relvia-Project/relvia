@@ -7,6 +7,7 @@
 #include "models/TransfersModel.h"
 #include "views/AppIcon.h"
 #include "views/AppSettings.h"
+#include "views/DesktopNotifications.h"
 #include "views/FileActions.h"
 
 #include <QLocale>
@@ -30,6 +31,7 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
     , m_transfers(transfers)
     , m_files(files)
     , m_notices(new DownloadNotices(transfers, this))
+    , m_notifications(new DesktopNotifications(this))
     , m_tray(new QSystemTrayIcon(this))
     , m_menu(new QMenu)
     , m_icon(AppIcon::icon())
@@ -52,7 +54,10 @@ TrayIcon::TrayIcon(DaemonClient *client, FriendsService *friends, TransfersServi
             Q_EMIT showWindowRequested();
     });
 #endif
-    connect(m_tray, &QSystemTrayIcon::messageClicked, this, &TrayIcon::onMessageClicked);
+    connect(m_tray, &QSystemTrayIcon::messageClicked, this, [this] {
+        if (m_trayTarget)
+            open(Target(*m_trayTarget));
+    });
 
     connect(m_client, &DaemonClient::stateChanged, this, [this] {
         if (m_client->state() == DaemonClient::State::Connected) {
@@ -137,21 +142,22 @@ void TrayIcon::pauseAll(bool pause)
 
 void TrayIcon::showMessage(const QString &title, const QString &text)
 {
-    if (!m_tray->isVisible())
-        return;
-    m_clicked = Clicked::Nothing;
-    m_tray->showMessage(title, text, m_icon);
+    notify({}, title, text);
 }
 
-void TrayIcon::notify(Clicked what, const QString &title, const QString &text, qint64 id,
-                      const QString &path)
+void TrayIcon::notify(const Target &target, const QString &title, const QString &text)
 {
-    if (!m_tray->isVisible() || !QSystemTrayIcon::supportsMessages())
+    if (!m_tray->isVisible())
         return;
-    m_clicked = what;
-    m_clickedId = id;
-    m_clickedPath = path;
-    m_tray->showMessage(title, text, m_icon);
+    m_trayTarget.reset();
+    m_notifications->show(
+        title, text, m_icon, [this, target] { open(target); },
+        [this, target, title, text] {
+            if (!m_tray->isVisible() || !QSystemTrayIcon::supportsMessages())
+                return;
+            m_trayTarget = target;
+            m_tray->showMessage(title, text, m_icon);
+        });
 }
 
 void TrayIcon::onDownloadsFinished(const QList<DownloadNotices::Item> &items)
@@ -171,7 +177,7 @@ void TrayIcon::onDownloadsFinished(const QList<DownloadNotices::Item> &items)
             text = tr("%1 and 1 more").arg(text);
         else if (more > 1)
             text = tr("%1 and %2 more").arg(text, loc.toString(more));
-        notify(Clicked::Downloads, tr("%1 downloads finished").arg(loc.toString(items.size())), text);
+        notify({Clicked::Downloads}, tr("%1 downloads finished").arg(loc.toString(items.size())), text);
         return;
     }
     const DownloadNotices::Item &it = items.first();
@@ -188,9 +194,9 @@ void TrayIcon::onDownloadsFinished(const QList<DownloadNotices::Item> &items)
     if (m_files->isMapped(it.path))
         text += u'\n' + tr("Click to show it in its folder.");
     if (it.groupId == 0)
-        notify(Clicked::Download, tr("Download finished"), text, it.downloadId, it.path);
+        notify({Clicked::Download, it.downloadId, it.path}, tr("Download finished"), text);
     else
-        notify(Clicked::Group, tr("Download finished"), text, it.groupId, it.path);
+        notify({Clicked::Group, it.groupId, it.path}, tr("Download finished"), text);
 }
 
 void TrayIcon::onFriendsReset()
@@ -218,7 +224,7 @@ void TrayIcon::onFriendUpdated(int index)
     m_online.insert(f.id);
     const bool quiet = !m_connectedFor.isValid() || m_connectedFor.elapsed() < QuietAfterConnectMs;
     if (!quiet && AppSettings::instance()->notifyOnline())
-        notify(Clicked::Friend, tr("%1 is online").arg(f.displayName()), tr("Relvia"));
+        notify({Clicked::Friend}, tr("%1 is online").arg(f.displayName()), tr("Relvia"));
 }
 
 void TrayIcon::onRequestsChanged()
@@ -235,26 +241,26 @@ void TrayIcon::onRequestsChanged()
     updateState();
     if (fresh.isEmpty() || !AppSettings::instance()->notifyRequests())
         return;
-    notify(Clicked::Request, tr("Friend request"),
+    notify({Clicked::Request}, tr("Friend request"),
            fresh.size() == 1 ? tr("%1 wants to be your friend.").arg(fresh.first())
                              : tr("%n people want to be your friend.", nullptr, int(fresh.size())));
 }
 
-void TrayIcon::onMessageClicked()
+void TrayIcon::open(const Target &target)
 {
-    switch (m_clicked) {
+    switch (target.what) {
     case Clicked::Download:
-        if (m_files->isMapped(m_clickedPath))
-            m_files->showInFolder(m_clickedPath, nullptr);
+        if (m_files->isMapped(target.path))
+            m_files->showInFolder(target.path, nullptr);
         else
-            Q_EMIT showTransfersRequested(m_clickedId);
+            Q_EMIT showTransfersRequested(target.id);
         break;
     case Clicked::Group:
         // The folder it made, selected in the folder holding it.
-        if (m_files->isMapped(m_clickedPath))
-            m_files->showInFolder(m_clickedPath, nullptr);
+        if (m_files->isMapped(target.path))
+            m_files->showInFolder(target.path, nullptr);
         else
-            Q_EMIT showDownloadGroupRequested(m_clickedId);
+            Q_EMIT showDownloadGroupRequested(target.id);
         break;
     case Clicked::Downloads:
         Q_EMIT showTransfersRequested(0);

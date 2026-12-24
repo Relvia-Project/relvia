@@ -121,6 +121,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/ChoiceButton.h
     src/views/ConnectionsDialog.cpp
     src/views/ConnectionsDialog.h
+    src/views/DesktopNotifications.cpp
+    src/views/DesktopNotifications.h
     src/views/DockEvents.cpp
     src/views/DockEvents.h
     src/views/DownloadDetailPane.cpp
@@ -178,7 +180,7 @@ qt_add_executable(relvia-gui WIN32
     src/views/WelcomeDialog.h
 )
 target_link_libraries(relvia-gui PRIVATE relvia_client relvia_models Qt6::Widgets)
-# Show in Folder uses the freedesktop FileManager1 D-Bus interface on Linux
+# Show in Folder and notifications use freedesktop D-Bus interfaces on Linux
 # (Qt6::DBus and RELVIA_HAVE_DBUS come with relvia_client).
 target_compile_definitions(relvia-gui PRIVATE RELVIA_VERSION="${RELVIA_VERSION}")
 if(WIN32)

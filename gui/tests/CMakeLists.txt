@@ -99,6 +99,15 @@ target_link_libraries(tst_dockevents PRIVATE Qt6::Gui Qt6::Test)
 add_test(NAME dockevents COMMAND tst_dockevents)
 set_tests_properties(dockevents PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
+qt_add_executable(tst_desktopnotifications
+    tst_desktopnotifications.cpp
+    ../src/views/DesktopNotifications.cpp
+    ../src/views/DesktopNotifications.h)
+target_include_directories(tst_desktopnotifications PRIVATE ../src)
+target_link_libraries(tst_desktopnotifications PRIVATE relvia_client Qt6::Gui Qt6::Test)
+add_test(NAME desktopnotifications COMMAND tst_desktopnotifications)
+set_tests_properties(desktopnotifications PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
+
 # SettingsDialog.h declares every settings page, so all of them are built.
 qt_add_executable(tst_generalsettings
     tst_generalsettings.cpp

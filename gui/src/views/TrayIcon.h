@@ -8,7 +8,10 @@
 #include <QSet>
 #include <QSystemTrayIcon>
 
+#include <optional>
+
 class DaemonClient;
+class DesktopNotifications;
 class FileActions;
 class FriendsService;
 class TransfersService;
@@ -42,6 +45,13 @@ Q_SIGNALS:
 
 private:
     enum class Clicked { Nothing, Download, Group, Downloads, Request, Friend };
+    // What a notification was about, for when it's clicked.
+    struct Target
+    {
+        Clicked what = Clicked::Nothing;
+        qint64 id = 0; // the download or folder download
+        QString path = {};
+    };
 
     void updateVisibility();
     void updateState();
@@ -50,10 +60,8 @@ private:
     void onFriendsReset();
     void onFriendUpdated(int index);
     void onRequestsChanged();
-    void onMessageClicked();
-    // id: the download or folder download clicking shows.
-    void notify(Clicked what, const QString &title, const QString &text, qint64 id = 0,
-                const QString &path = {});
+    void open(const Target &target);
+    void notify(const Target &target, const QString &title, const QString &text);
     void pauseAll(bool pause);
 
     DaemonClient *m_client;
@@ -61,6 +69,7 @@ private:
     TransfersService *m_transfers;
     FileActions *m_files;
     DownloadNotices *m_notices;
+    DesktopNotifications *m_notifications;
     QSystemTrayIcon *m_tray;
     QMenu *m_menu;
     QAction *m_pause;
@@ -74,8 +83,8 @@ private:
     bool m_requestsKnown = false;
     QElapsedTimer m_connectedFor; // friends coming online right after connecting aren't news
 
-    // What the last notification was about, for when it's clicked.
-    Clicked m_clicked = Clicked::Nothing;
-    qint64 m_clickedId = 0;
-    QString m_clickedPath;
+    // The last notification shown by m_tray, which doesn't say which one was
+    // clicked. Unset while m_notifications shows them: on Linux, Qt (6.8
+    // to 6.11 at least) reports clicks on any program's notifications.
+    std::optional<Target> m_trayTarget;
 };
