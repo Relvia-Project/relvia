@@ -198,8 +198,9 @@ Send each other your friend codes, and both add the other's: choose **Friends �
 often connect even if neither router lets connections in.
 
 If your friend can already reach you, one of you is enough: the other gets a friend request on
-the **Friends** tab, and accepting it adds them. You can turn friend requests off under
-**Settings ▸ Privacy**, and block anyone who sends requests you don't want.
+the **Friends** tab, and accepting it adds them. Double-click a request to read everything that
+came with it. You can turn friend requests off under **Settings ▸ Privacy**, and block anyone who
+sends requests you don't want.
 
 If their Relvia can't reach yours (your router doesn't let it in, or the code they used has an
 old address), a friend you both have can pass the request on. It then shows "Via" and that

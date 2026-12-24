@@ -57,6 +57,7 @@ qt_add_executable(tst_friendspage
     ../src/views/IntroduceDialog.cpp
     ../src/views/LeftEdgeResize.cpp
     ../src/views/MyCodeDialog.cpp
+    ../src/views/RequestDialog.cpp
     ../src/views/SuggestionsDialog.cpp
     ../src/views/UiHelpers.cpp)
 target_include_directories(tst_friendspage PRIVATE ../src)

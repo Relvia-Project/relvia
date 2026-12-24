@@ -130,6 +130,7 @@ private Q_SLOTS:
         FriendRequest introduced = passed;
         introduced.introduced = true;
         QCOMPARE(FriendsModel::requestFromText(introduced, &f), u"Introduced by Bob"_s);
+        QVERIFY(FriendsModel::requestFromToolTip(introduced, &f).isEmpty());
 
         // Reachability, and how the connection was made.
         QCOMPARE(f.reach, u"unknown"_s);

@@ -9,7 +9,6 @@ class FriendsModel;
 class QAction;
 class QGroupBox;
 class QLabel;
-class QPlainTextEdit;
 class QPushButton;
 class QSortFilterProxyModel;
 class QStackedWidget;
@@ -31,16 +30,9 @@ public:
 Q_SIGNALS:
     void browseRequested(const QString &friendId);
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
 private:
     void updateRequests();
     void updateSuggestions();
-    void updateRequestTexts();
-    void sizeRequestTexts();
-    // What came with a request, as lines ("" if nothing).
-    QString requestText(const FriendRequest &r) const;
     void updateEmptyState();
     void updateActions();
     void selectPending();
@@ -59,6 +51,7 @@ private:
     // error) if any failed.
     using RequestCall = void (FriendsService::*)(const QString &, QObject *, FriendsService::Done);
     void forSelectedRequests(RequestCall start, const QString &what);
+    void openRequest(const QString &id);
     void acceptRequest();
     void rejectRequest();
     void rejectAllRequests();
@@ -75,7 +68,6 @@ private:
     QGroupBox *m_requestsBox;
     QLabel *m_requestsLabel;
     QTreeWidget *m_requests;
-    QPlainTextEdit *m_requestTexts; // what came with the selected request
     QPushButton *m_accept;
     QPushButton *m_reject;
     QPushButton *m_blockRequest;

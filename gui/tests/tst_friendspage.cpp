@@ -4,6 +4,7 @@
 #include "client/FriendsService.h"
 #include "views/FriendsPage.h"
 #include "views/IntroduceDialog.h"
+#include "views/RequestDialog.h"
 #include "views/SuggestionsDialog.h"
 
 #include <QAction>
@@ -13,9 +14,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTest>
+#include <QTimer>
 #include <QTreeView>
 #include <QTreeWidget>
 
@@ -43,6 +44,24 @@ QJsonObject suggestion(const QString &id, const QString &name, const QString &by
 QPushButton *okButton(QDialog &d)
 {
     return d.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+}
+
+QPushButton *button(const QWidget &w, const QString &text)
+{
+    for (auto *b : w.findChildren<QPushButton *>()) {
+        if (b->text() == text)
+            return b;
+    }
+    return nullptr;
+}
+
+bool showsText(const QWidget &w, const QString &text)
+{
+    for (auto *l : w.findChildren<QLabel *>()) {
+        if (l->isVisible() && l->text() == text)
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -76,6 +95,14 @@ class TestFriendsPage : public QObject
         const auto found = view->model()->match(view->model()->index(0, 0), Qt::DisplayRole, name);
         QCOMPARE(found.size(), 1);
         view->setCurrentIndex(found.first());
+    }
+    QTreeWidget *requestList() const
+    {
+        for (auto *t : m_page->findChildren<QTreeWidget *>()) {
+            if (t->accessibleName() == u"Friend requests"_s)
+                return t;
+        }
+        return nullptr;
     }
     QAction *introduceAction() const
     {
@@ -231,11 +258,7 @@ private Q_SLOTS:
             return QJsonObject();
         });
         startNew();
-        QTreeWidget *list = nullptr;
-        for (auto *t : m_page->findChildren<QTreeWidget *>()) {
-            if (t->accessibleName() == u"Friend requests"_s)
-                list = t;
-        }
+        QTreeWidget *list = requestList();
         QVERIFY(list);
         QTRY_COMPARE(list->topLevelItemCount(), 3);
         QCOMPARE(list->selectedItems().size(), 1);
@@ -245,55 +268,93 @@ private Q_SLOTS:
         QTRY_COMPARE(m_daemon->callCount(u"friends.requests"_s), loads + 1);
         QTest::qWait(50);
         QCOMPARE(list->selectedItems().size(), 2);
-        for (auto *b : m_page->findChildren<QPushButton *>()) {
-            if (b->text() == u"&Accept"_s)
-                b->click();
-        }
+        button(*m_page, u"&Accept"_s)->click();
         QTRY_COMPARE(accepted.size(), 2);
         accepted.sort();
         QCOMPARE(accepted, (QStringList{u"R1"_s, u"R3"_s}));
     }
 
-    // What others wrote is shown as it is, never as HTML.
-    void requestTexts()
+    // The list shows what came with a request. What others wrote is never
+    // taken for HTML.
+    void requestColumns()
     {
         startNew();
-        auto *texts = m_page->findChild<QPlainTextEdit *>(u"requestTexts"_s);
-        QTRY_VERIFY(texts->isVisible());
-        QCOMPARE(texts->toPlainText(), u"Rita writes: Hello\nBob writes: <b>Nice</b>"_s);
+        QTreeWidget *list = requestList();
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        const QTreeWidgetItem *item = list->topLevelItem(0);
+        QCOMPARE(item->text(2), u"Introduced by Bob: <b>Nice</b>"_s);
+        QCOMPARE(item->toolTip(2), u"<qt>Introduced by Bob: &lt;b&gt;Nice&lt;/b&gt;</qt>"_s);
+        QCOMPARE(item->text(3), u"Hello"_s);
+        QVERIFY(!list->isColumnHidden(3));
     }
 
-    // Selecting requests with long, short and no texts moves nothing, and
-    // without any texts their area is gone.
-    void requestTextsKeepTheirSize()
+    // The message column is there only if a request has a message.
+    void messageColumnHides()
     {
-        QJsonArray requests{QJsonObject{{"id", "R1"}, {"name", "Long"}, {"message", u"word "_s.repeated(60)}},
-                            QJsonObject{{"id", "R2"}, {"name", "Short"}, {"message", "Hi"}},
-                            QJsonObject{{"id", "R3"}, {"name", "None"}}};
+        QJsonArray requests{QJsonObject{{"id", "R1"}, {"name", "None"}}};
         m_daemon->on("friends.requests", [&](const QJsonValue &, bool &) { return requests; });
-        m_page->resize(700, 600);
         startNew();
-        auto *texts = m_page->findChild<QPlainTextEdit *>(u"requestTexts"_s);
-        auto *friends = m_page->findChild<QTreeView *>(u"friendsList"_s);
-        QTreeWidget *list = m_page->findChild<QTreeWidget *>();
-        QTRY_COMPARE(list->topLevelItemCount(), 3);
-        QTRY_VERIFY(texts->isVisible());
-        QTest::qWait(50);
-        const int height = texts->height(), top = friends->mapTo(m_page.get(), QPoint()).y();
-        QVERIFY(height > 2 * texts->fontMetrics().lineSpacing());
-        for (const QString &text : {u"Long writes: "_s + u"word "_s.repeated(60), u"Short writes: Hi"_s, QString()}) {
-            list->setCurrentItem(list->topLevelItem(text.isEmpty() ? 2 : text.startsWith(u'S') ? 1 : 0));
-            QTest::qWait(50);
-            QCOMPARE(texts->toPlainText(), text);
-            QVERIFY(texts->isVisible());
-            QCOMPARE(texts->height(), height);
-            QCOMPARE(friends->mapTo(m_page.get(), QPoint()).y(), top);
-        }
-        QCOMPARE(texts->placeholderText(), u"No message"_s);
+        QTreeWidget *list = requestList();
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        QVERIFY(list->isColumnHidden(3));
+        requests.append(QJsonObject{{"id", "R2"}, {"name", "Some"}, {"message", "Two\nlines"}});
+        m_daemon->notifyAll(u"friend.requestsChanged"_s, QJsonObject{{"count", 2}});
+        QTRY_COMPARE(list->topLevelItemCount(), 2);
+        QVERIFY(!list->isColumnHidden(3));
+        QCOMPARE(list->topLevelItem(1)->text(3), u"Two lines"_s);
+    }
 
-        requests = {QJsonObject{{"id", "R3"}, {"name", "None"}}};
-        m_daemon->notifyAll(u"friend.requestsChanged"_s, QJsonObject{{"count", 1}});
-        QTRY_VERIFY(!texts->isVisible());
+    void openRequest()
+    {
+        startNew();
+        QTreeWidget *list = requestList();
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        bool opened = false;
+        QTimer::singleShot(0, this, [&] {
+            auto *d = m_page->findChild<RequestDialog *>();
+            opened = d && showsText(*d, u"Rita wants to be your friend"_s);
+            if (d)
+                d->reject();
+        });
+        Q_EMIT list->itemActivated(list->topLevelItem(0), 0);
+        QVERIFY(opened);
+        QCOMPARE(m_daemon->callCount(u"friends.acceptRequest"_s), 0);
+    }
+
+    // It closes once the answer got through, and says why if it didn't.
+    void requestDialog()
+    {
+        bool fail = true;
+        QString accepted;
+        m_daemon->on("friends.acceptRequest", [&](const QJsonValue &p, bool &) {
+            if (fail)
+                return QJsonObject{{"__error", QJsonObject{{"code", -32602}, {"message", "no such request"}}}};
+            accepted = p.toObject().value("id").toString();
+            return QJsonObject();
+        });
+        startNew();
+        QTRY_COMPARE(m_friends->requests().size(), 1);
+        RequestDialog d(m_friends.get(), m_friends->requests().first());
+        d.show();
+        QVERIFY(showsText(d, u"Hello"_s));
+        QVERIFY(showsText(d, u"<b>Nice</b>"_s));
+        for (auto *l : d.findChildren<QLabel *>()) {
+            if (l->text() == u"<b>Nice</b>"_s)
+                QCOMPARE(l->textFormat(), Qt::PlainText);
+        }
+        // It's opened with Enter: another one mustn't accept.
+        QVERIFY(d.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Close)->isDefault());
+        QPushButton *accept = button(d, u"&Accept"_s);
+        QVERIFY(!accept->autoDefault());
+        accept->click();
+        QVERIFY(!accept->isEnabled());
+        QTRY_VERIFY(showsText(d, u"No such request."_s));
+        QVERIFY(d.isVisible());
+        QVERIFY(accept->isEnabled());
+        fail = false;
+        accept->click();
+        QTRY_COMPARE(d.result(), int(QDialog::Accepted));
+        QCOMPARE(accepted, u"R"_s);
     }
 };
 

@@ -157,6 +157,8 @@ qt_add_executable(relvia-gui WIN32
     src/views/PlaceholderPage.h
     src/views/RemoteFolderDialog.cpp
     src/views/RemoteFolderDialog.h
+    src/views/RequestDialog.cpp
+    src/views/RequestDialog.h
     src/views/SearchPage.cpp
     src/views/SearchPage.h
     src/views/ShareDialog.cpp
