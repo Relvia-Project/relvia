@@ -9,6 +9,7 @@
 #include "views/FileActions.h"
 #include "views/FilterHeader.h"
 #include "models/StatusIcon.h"
+#include "models/SteadySortProxy.h"
 #include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
 
@@ -23,7 +24,6 @@
 #include <QLocale>
 #include <QMenu>
 #include <QSettings>
-#include <QSortFilterProxyModel>
 #include <QScopedValueRollback>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -34,6 +34,8 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <map>
+#include <tuple>
 
 using namespace Qt::StringLiterals;
 
@@ -121,7 +123,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     , m_header(new FilterHeader(NameColumn, m_view))
     , m_noMatches(new QLabel(m_view->viewport()))
     , m_model(new QStandardItemModel(0, ContentColumnCount, this))
-    , m_proxy(new QSortFilterProxyModel(this))
+    , m_proxy(new SteadySortProxy(this))
     , m_messagePage(new QWidget(this))
     , m_messageTitle(new QLabel(this))
     , m_messageText(new QLabel(this))
@@ -223,6 +225,7 @@ BrowsePage::BrowsePage(FriendsService *friends, FileListService *lists, SharesSe
     // (Ctrl+F is Find Files).
     connect(m_header, &FilterHeader::filterChanged, this, [this](const QString &text) {
         m_proxy->setFilterFixedString(text);
+        m_proxy->resort(); // rows that show again go to their place
         updateNoMatches();
     });
     auto *find = new QAction(tr("&Filter by Name…"), this);
@@ -643,8 +646,53 @@ void BrowsePage::load(const Place &place, const QString &select)
         });
 }
 
+// Shows rows as the folder's contents. When the folder shown is only
+// refreshed and has nothing new, they're updated in place: sizes change all
+// the time while a share is indexed, and mustn't move rows sorted by them.
+void BrowsePage::setRows(const QList<QList<QStandardItem *>> &rows, bool refresh)
+{
+    using Key = std::tuple<bool, qint64, QString>;
+    const auto keyOf = [](const QStandardItem *name) {
+        return Key(name->data(IsFolderRole).toBool(), name->data(FolderShareRole).toLongLong(),
+                   name->data(NameRole).toString());
+    };
+    std::map<Key, QList<QStandardItem *>> next;
+    for (const QList<QStandardItem *> &row : rows)
+        next.emplace(keyOf(row.first()), row);
+    int kept = 0;
+    for (int i = 0; refresh && i < m_model->rowCount(); ++i)
+        kept += int(next.count(keyOf(m_model->item(i, NameColumn))));
+    if (refresh && kept == rows.size() && next.size() == size_t(rows.size())) {
+        for (int i = m_model->rowCount() - 1; i >= 0; --i) {
+            const auto it = next.find(keyOf(m_model->item(i, NameColumn)));
+            if (it == next.end()) {
+                m_model->removeRow(i);
+                continue;
+            }
+            // Not setItem(): it announces a new layout, which sorts the rows.
+            for (int c = 0; c < it->second.size(); ++c) {
+                for (int role : {int(Qt::DisplayRole), int(Qt::DecorationRole), int(Qt::ToolTipRole),
+                                 int(Qt::ForegroundRole), int(ContentSortRole), int(HashRole), int(FileIndexRole)})
+                    m_model->item(i, c)->setData(it->second.at(c)->data(role), role);
+            }
+        }
+        for (const QList<QStandardItem *> &row : rows)
+            qDeleteAll(row);
+        return;
+    }
+    m_model->removeRows(0, m_model->rowCount());
+    // Each row goes to its place as it's added, rather than sorting all of
+    // them for each.
+    m_proxy->setDynamicSortFilter(true);
+    for (const QList<QStandardItem *> &row : rows)
+        m_model->appendRow(row);
+    m_proxy->setDynamicSortFilter(false);
+}
+
 void BrowsePage::showListing(const BrowseListing &l, const QString &select)
 {
+    const bool refresh = m_haveListing && l.friendId == m_listing.friendId && l.shareId == m_listing.shareId
+                         && l.path == m_listing.path;
     m_listing = l;
     m_haveListing = true;
     updateBreadcrumb();
@@ -657,7 +705,7 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
     if (!select.isEmpty())
         selected = {select};
 
-    m_model->removeRows(0, m_model->rowCount());
+    QList<QList<QStandardItem *>> rows;
     for (const BrowseFolder &f : l.folders) {
         auto *name = new QStandardItem(Ui::folderIcon(), f.name);
         name->setData(nameKey(true, f.name), ContentSortRole);
@@ -673,7 +721,7 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         type->setData(u"0"_s, ContentSortRole);
         auto *modified = new QStandardItem;
         modified->setData(QString(), ContentSortRole);
-        m_model->appendRow({name, size, type, modified});
+        rows.append({name, size, type, modified});
     }
     for (const BrowseFile &f : l.files) {
         auto *name = new QStandardItem(Ui::fileIcon(f.name), f.name);
@@ -691,8 +739,9 @@ void BrowsePage::showListing(const BrowseListing &l, const QString &select)
         const QDateTime local = f.modTime.toLocalTime();
         auto *modified = new QStandardItem(QLocale().toString(local, QLocale::ShortFormat));
         modified->setData(local, ContentSortRole);
-        m_model->appendRow({name, size, type, modified});
+        rows.append({name, size, type, modified});
     }
+    setRows(rows, refresh);
     updateFileStates();
     updateNoMatches();
 

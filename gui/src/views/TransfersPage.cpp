@@ -4,6 +4,7 @@
 #include "client/DaemonClient.h"
 #include "client/SharesService.h"
 #include "client/TransfersService.h"
+#include "models/SteadySortProxy.h"
 #include "models/TransfersModel.h"
 #include "views/DownloadDetailPane.h"
 #include "views/FileActions.h"
@@ -26,7 +27,6 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
-#include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
@@ -199,7 +199,7 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     , m_files(files)
     , m_downloadsModel(new DownloadsModel(transfers, friends, this))
     , m_uploadsModel(new UploadsModel(transfers, friends, this))
-    , m_uploadsProxy(new QSortFilterProxyModel(this))
+    , m_uploadsProxy(new SteadySortProxy(this))
     , m_tabs(new QTabWidget(this))
     , m_summary(new CornerLabel(m_tabs))
     , m_downloadsStack(new QStackedWidget(this))
@@ -265,7 +265,8 @@ TransfersPage::TransfersPage(DaemonClient *client, TransfersService *transfers,
     m_uploads->setObjectName(u"uploadsList"_s);
     m_uploads->setRootIsDecorated(false);
     m_uploads->setSortingEnabled(true);
-    m_uploads->sortByColumn(UploadsModel::SpeedColumn, Qt::DescendingOrder);
+    // Not by speed: it changes all the time, and rows stay where they are.
+    m_uploads->sortByColumn(UploadsModel::NameColumn, Qt::AscendingOrder);
     m_uploads->header()->setSectionResizeMode(UploadsModel::NameColumn, QHeaderView::Stretch);
     m_uploads->header()->resizeSection(UploadsModel::SizeColumn, 80);
     m_uploads->header()->resizeSection(UploadsModel::SentColumn, 80);

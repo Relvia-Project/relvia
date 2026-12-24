@@ -14,9 +14,9 @@ class FileListService;
 class FriendsService;
 struct Friend;
 class SharesService;
+class SteadySortProxy;
 class QComboBox;
 class QLabel;
-class QSortFilterProxyModel;
 class QStackedWidget;
 class QStandardItem;
 class QStandardItemModel;
@@ -70,6 +70,7 @@ private:
     void loadRoots();
     void navigate(const Place &place, const QString &select = {});
     void load(const Place &place, const QString &select);
+    void setRows(const QList<QList<QStandardItem *>> &rows, bool refresh);
     void showListing(const BrowseListing &listing, const QString &select);
     void showMessage(const QString &title, const QString &text = {});
     void updateStatus();
@@ -127,7 +128,7 @@ private:
     FilterHeader *m_header;
     QLabel *m_noMatches;
     QStandardItemModel *m_model;
-    QSortFilterProxyModel *m_proxy;
+    SteadySortProxy *m_proxy;
     QWidget *m_messagePage;
     QLabel *m_messageTitle;
     QLabel *m_messageText;

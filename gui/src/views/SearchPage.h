@@ -12,11 +12,11 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QSortFilterProxyModel;
 class QStackedWidget;
 class QTimer;
 class QTreeView;
 class SearchModel;
+class SteadySortProxy;
 
 // The Search page: searches every friend's file list as you type, with
 // identical files grouped into one result.
@@ -41,6 +41,7 @@ private:
     void scheduleSearch(int delayMs);
     void runSearch();
     void showResults(const SearchResults &results, const SearchParams &params);
+    void fillResults(const SearchResults &results, bool refresh);
     void showMessage(const QString &title, const QString &text = {});
     void rebuildFriendFilter();
     void onListChanged();
@@ -54,7 +55,7 @@ private:
     FileListService *m_lists;
     DownloadActions *m_downloads;
     SearchModel *m_model;
-    QSortFilterProxyModel *m_proxy;
+    SteadySortProxy *m_proxy;
 
     QLineEdit *m_query;
     QComboBox *m_kind;

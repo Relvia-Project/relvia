@@ -98,6 +98,8 @@ add_library(relvia_models STATIC
     src/models/SearchModel.h
     src/models/StatusIcon.cpp
     src/models/StatusIcon.h
+    src/models/SteadySortProxy.cpp
+    src/models/SteadySortProxy.h
     src/models/TransfersModel.cpp
     src/models/TransfersModel.h
 )

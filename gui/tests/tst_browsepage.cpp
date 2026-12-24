@@ -235,6 +235,62 @@ private Q_SLOTS:
         QVERIFY(m_header->sectionsMovable());
     }
 
+    // Sizes change while a share is indexed: rows sorted by size stay where
+    // they are, until there's a new file.
+    void refreshKeepsRowsInPlace()
+    {
+        QJsonArray files;
+        const auto set = [&files](const QList<std::pair<QString, int>> &list) {
+            files = {};
+            for (const auto &[name, size] : list) {
+                QJsonObject f = file(name, u"audio"_s);
+                f["size"] = size;
+                files.append(f);
+            }
+        };
+        m_daemon->on("shares.browse", [&](const QJsonValue &params, bool &) {
+            QJsonValue v = browseReply(params);
+            QJsonObject o = v.toObject();
+            if (o.contains("files"))
+                o["files"] = files;
+            return QJsonValue(o);
+        });
+        const auto refresh = [this] { m_daemon->notifyAll(u"share.listChanged"_s, QJsonObject()); };
+        const auto sizeOf = [this](const QString &name) {
+            const auto found = m_view->model()->match(m_view->model()->index(0, 0), Qt::DisplayRole, name);
+            return found.isEmpty() ? QString() : found.first().siblingAtColumn(1).data(Qt::ToolTipRole).toString();
+        };
+        set({{u"a"_s, 1}, {u"b"_s, 2}, {u"c"_s, 3}});
+        m_view->sortByColumn(1, Qt::AscendingOrder);
+        refresh();
+        QTRY_VERIFY(names(m_view).contains(u"c"_s));
+        QStringList shown = names(m_view);
+        shown.removeAll(u"Albums"_s);
+        QCOMPARE(shown, (QStringList{u"a"_s, u"b"_s, u"c"_s}));
+        const QStringList before = names(m_view);
+        m_view->setCurrentIndex(m_view->model()->match(m_view->model()->index(0, 0), Qt::DisplayRole, u"b"_s).first());
+
+        set({{u"a"_s, 9}, {u"b"_s, 8}, {u"c"_s, 7}});
+        refresh();
+        QTRY_VERIFY(sizeOf(u"a"_s).startsWith(u'9'));
+        QCOMPARE(names(m_view), before);
+        QCOMPARE(m_view->currentIndex().siblingAtColumn(0).data().toString(), u"b"_s);
+
+        set({{u"a"_s, 9}, {u"b"_s, 8}, {u"c"_s, 7}, {u"d"_s, 6}});
+        refresh();
+        QTRY_VERIFY(names(m_view).contains(u"d"_s));
+        shown = names(m_view);
+        shown.removeAll(u"Albums"_s);
+        QCOMPARE(shown, (QStringList{u"d"_s, u"c"_s, u"b"_s, u"a"_s}));
+
+        // Rows a filter hid come back to their place.
+        const QStringList all = names(m_view);
+        m_header->setFilterText(u"b"_s);
+        QVERIFY(m_view->model()->rowCount() < all.size());
+        m_header->setFilterText({});
+        QCOMPARE(names(m_view), all);
+    }
+
     // Files and folders both, ignoring case.
     void filtersFilesAndFolders()
     {

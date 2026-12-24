@@ -8,6 +8,7 @@
 #include "views/UiHelpers.h"
 
 #include <QEvent>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -308,13 +309,22 @@ void DownloadDetailPane::showDetail(const DownloadDetail &det)
     m_summary->setText(summary);
 
     // Update rows in place, so the view doesn't flicker or lose its scroll.
-    while (m_sources->topLevelItemCount() > det.sources.size())
-        delete m_sources->takeTopLevelItem(m_sources->topLevelItemCount() - 1);
-    for (int i = 0; i < det.sources.size(); ++i) {
-        const DownloadSource &s = det.sources.at(i);
-        QTreeWidgetItem *item = m_sources->topLevelItem(i);
+    // A friend keeps their row: the daemon lists those who sent most first,
+    // which changes all the time.
+    QHash<QString, QTreeWidgetItem *> rows;
+    for (int i = m_sources->topLevelItemCount() - 1; i >= 0; --i) {
+        const QString id = m_sources->topLevelItem(i)->data(FriendCol, Qt::UserRole).toString();
+        if (std::any_of(det.sources.begin(), det.sources.end(),
+                        [&id](const DownloadSource &s) { return s.friendId == id; }))
+            rows.insert(id, m_sources->topLevelItem(i));
+        else
+            delete m_sources->takeTopLevelItem(i);
+    }
+    for (const DownloadSource &s : det.sources) {
+        QTreeWidgetItem *item = rows.value(s.friendId);
         if (!item) {
             item = new QTreeWidgetItem(m_sources);
+            item->setData(FriendCol, Qt::UserRole, s.friendId);
             for (int c : {HasCol, SpeedCol, RequestsCol, ReceivedCol, DamagedCol})
                 item->setTextAlignment(c, Qt::AlignRight | Qt::AlignVCenter);
         }

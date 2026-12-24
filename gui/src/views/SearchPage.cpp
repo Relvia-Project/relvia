@@ -4,6 +4,7 @@
 #include "client/FriendsService.h"
 #include "client/TransfersService.h"
 #include "models/SearchModel.h"
+#include "models/SteadySortProxy.h"
 #include "views/DownloadActions.h"
 #include "views/LeftEdgeResize.h"
 #include "views/UiHelpers.h"
@@ -20,7 +21,6 @@
 #include <QLocale>
 #include <QMenu>
 #include <QScrollBar>
-#include <QSortFilterProxyModel>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QTreeView>
@@ -67,7 +67,7 @@ SearchPage::SearchPage(FriendsService *friends, FileListService *lists, Download
     , m_lists(lists)
     , m_downloads(downloads)
     , m_model(new SearchModel(friends, this))
-    , m_proxy(new QSortFilterProxyModel(this))
+    , m_proxy(new SteadySortProxy(this))
     , m_query(new QLineEdit(this))
     , m_kind(new QComboBox(this))
     , m_size(new QComboBox(this))
@@ -314,44 +314,13 @@ void SearchPage::runSearch()
 
 void SearchPage::showResults(const SearchResults &results, const SearchParams &params)
 {
-    // A refresh of the same search keeps the selection and scroll position.
+    // A refresh of the same search (a friend's list changed) updates the rows
+    // where they are. With new results, the list is filled again and only
+    // keeps the selection and scroll position.
     const bool refresh = params == m_shown;
-    QStringList selected;
-    QString current;
-    int scroll = 0;
-    if (refresh) {
-        for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
-            if (i.data(SearchModel::IsResultRole).toBool())
-                selected << i.data(SearchModel::HashRole).toString();
-        current = m_view->currentIndex().data(SearchModel::HashRole).toString();
-        scroll = m_view->verticalScrollBar()->value();
-    }
-    QStringList expanded;
-    for (int row = 0; refresh && row < m_proxy->rowCount(); ++row) {
-        const QModelIndex i = m_proxy->index(row, 0);
-        if (m_view->isExpanded(i))
-            expanded << i.data(SearchModel::HashRole).toString();
-    }
-
+    if (!refresh || !m_model->updateResults(results))
+        fillResults(results, refresh);
     m_shown = params;
-    m_model->setResults(results);
-
-    for (const QString &hash : std::as_const(expanded))
-        m_view->expand(m_proxy->mapFromSource(m_model->indexOfHash(hash)));
-    QItemSelection sel;
-    for (const QString &hash : std::as_const(selected)) {
-        const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(hash));
-        if (i.isValid())
-            sel.select(i, i.siblingAtColumn(SearchModel::ColumnCount - 1));
-    }
-    if (!current.isEmpty())
-        if (const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(current)); i.isValid())
-            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
-    m_view->selectionModel()->select(sel, QItemSelectionModel::ClearAndSelect);
-    if (refresh)
-        m_view->verticalScrollBar()->setValue(scroll);
-    else
-        m_view->scrollToTop();
 
     const QLocale loc;
     if (results.results.isEmpty()) {
@@ -375,6 +344,45 @@ void SearchPage::showResults(const SearchResults &results, const SearchParams &p
     status += results.elapsedMs < 1 ? tr(" · under 1 ms")
                                      : tr(" · %1 ms").arg(loc.toString(qRound(results.elapsedMs)));
     m_status->setText(status);
+}
+
+void SearchPage::fillResults(const SearchResults &results, bool refresh)
+{
+    QStringList selected;
+    QString current;
+    int scroll = 0;
+    if (refresh) {
+        for (const QModelIndex &i : m_view->selectionModel()->selectedRows())
+            if (i.data(SearchModel::IsResultRole).toBool())
+                selected << i.data(SearchModel::HashRole).toString();
+        current = m_view->currentIndex().data(SearchModel::HashRole).toString();
+        scroll = m_view->verticalScrollBar()->value();
+    }
+    QStringList expanded;
+    for (int row = 0; refresh && row < m_proxy->rowCount(); ++row) {
+        const QModelIndex i = m_proxy->index(row, 0);
+        if (m_view->isExpanded(i))
+            expanded << i.data(SearchModel::HashRole).toString();
+    }
+
+    m_model->setResults(results);
+
+    for (const QString &hash : std::as_const(expanded))
+        m_view->expand(m_proxy->mapFromSource(m_model->indexOfHash(hash)));
+    QItemSelection sel;
+    for (const QString &hash : std::as_const(selected)) {
+        const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(hash));
+        if (i.isValid())
+            sel.select(i, i.siblingAtColumn(SearchModel::ColumnCount - 1));
+    }
+    if (!current.isEmpty())
+        if (const QModelIndex i = m_proxy->mapFromSource(m_model->indexOfHash(current)); i.isValid())
+            m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
+    m_view->selectionModel()->select(sel, QItemSelectionModel::ClearAndSelect);
+    if (refresh)
+        m_view->verticalScrollBar()->setValue(scroll);
+    else
+        m_view->scrollToTop();
 }
 
 void SearchPage::showMessage(const QString &title, const QString &text)

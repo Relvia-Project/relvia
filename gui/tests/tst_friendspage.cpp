@@ -9,6 +9,7 @@
 
 #include <QAction>
 #include <QDialogButtonBox>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -242,6 +243,56 @@ private Q_SLOTS:
         m_suggestions.append(suggestion("Y", "Yuri", "C"));
         m_daemon->notifyAll(u"friend.suggestionsChanged"_s, QJsonObject());
         QTRY_COMPARE(m_friends->suggestionsText(), u"2 friends want to introduce you to 2 people."_s);
+    }
+
+    // Friends going on and offline don't move the rows; sorting, a new
+    // friend and renaming one do.
+    void friendsStayInPlace()
+    {
+        QJsonArray list{friendObject("B", "Bob"), friendObject("C", "Carol"), friendObject("D", "Dave")};
+        m_daemon->on("friends.list", [&](const QJsonValue &, bool &) { return list; });
+        startNew();
+        auto *view = m_page->findChild<QTreeView *>(u"friendsList"_s);
+        const auto names = [view] {
+            QStringList out;
+            for (int i = 0; i < view->model()->rowCount(); ++i)
+                out << view->model()->index(i, 0).data().toString();
+            return out;
+        };
+        QTRY_COMPARE(names(), (QStringList{u"Bob"_s, u"Carol"_s, u"Dave"_s}));
+        view->sortByColumn(1, Qt::AscendingOrder); // Status
+        QJsonObject dave = friendObject("D", "Dave");
+        dave["state"] = "online";
+        m_daemon->notifyAll(u"friend.status"_s, dave);
+        QTRY_VERIFY(m_friends->findFriend(u"D"_s)->isOnline());
+        QCOMPARE(names(), (QStringList{u"Bob"_s, u"Carol"_s, u"Dave"_s}));
+        view->sortByColumn(1, Qt::AscendingOrder);
+        QCOMPARE(names().first(), u"Dave"_s);
+
+        view->sortByColumn(0, Qt::AscendingOrder);
+        list = {friendObject("A", "Alice"), friendObject("B", "Bob"), friendObject("C", "Carol"), dave};
+        m_daemon->notifyAll(u"friend.listChanged"_s, QJsonObject());
+        QTRY_COMPARE(names(), (QStringList{u"Alice"_s, u"Bob"_s, u"Carol"_s, u"Dave"_s}));
+
+        m_daemon->on("friends.rename", [&](const QJsonValue &p, bool &) {
+            QJsonObject bob = friendObject("B", "Bob");
+            bob["nickname"] = p.toObject().value("nickname");
+            list[1] = bob;
+            m_daemon->notifyAll(u"friend.listChanged"_s, QJsonObject());
+            return QJsonValue(true);
+        });
+        select(u"Bob"_s);
+        QTimer::singleShot(0, this, [this] {
+            auto *d = m_page->findChild<QInputDialog *>();
+            QVERIFY(d);
+            d->setTextValue(u"Zed"_s);
+            d->accept();
+        });
+        for (auto *b : m_page->findChildren<QPushButton *>()) {
+            if (b->text() == u"Re&name…"_s)
+                b->click();
+        }
+        QTRY_COMPARE(names(), (QStringList{u"Alice"_s, u"Carol"_s, u"Dave"_s, u"Zed (Bob)"_s}));
     }
 
     // Accept works on every selected request, and a refresh of the list (they

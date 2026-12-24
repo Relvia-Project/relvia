@@ -6,11 +6,11 @@
 #include <QWidget>
 
 class FriendsModel;
+class SteadySortProxy;
 class QAction;
 class QGroupBox;
 class QLabel;
 class QPushButton;
-class QSortFilterProxyModel;
 class QStackedWidget;
 class QTreeView;
 class QTreeWidget;
@@ -39,6 +39,7 @@ private:
     QString currentId() const;
     QString currentName() const;
     void renameSelected();
+    void sortRenamed();
     void limitsSelected();
     void removeSelected();
     void blockSelected();
@@ -60,7 +61,7 @@ private:
 
     FriendsService *m_service;
     FriendsModel *m_model;
-    QSortFilterProxyModel *m_proxy;
+    SteadySortProxy *m_proxy;
 
     QGroupBox *m_suggestionsBox;
     QLabel *m_suggestionsLabel;
@@ -88,5 +89,9 @@ private:
     QPushButton *m_remove;
     QPushButton *m_block;
 
+    // A friend being renamed, and the name before: their row moves to its
+    // new place once the list has the new name.
+    QString m_renamed;
+    QString m_renamedFrom;
     QString m_selectAfterReset; // friend to select once the list contains it
 };

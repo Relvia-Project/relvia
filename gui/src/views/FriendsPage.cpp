@@ -3,6 +3,7 @@
 
 #include "client/FriendsService.h"
 #include "models/FriendsModel.h"
+#include "models/SteadySortProxy.h"
 #include "views/AddFriendDialog.h"
 #include "views/IntroduceDialog.h"
 #include "views/LeftEdgeResize.h"
@@ -26,7 +27,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSortFilterProxyModel>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTreeView>
@@ -42,7 +42,7 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     : QWidget(parent)
     , m_service(service)
     , m_model(new FriendsModel(service, this))
-    , m_proxy(new QSortFilterProxyModel(this))
+    , m_proxy(new SteadySortProxy(this))
     , m_suggestionsBox(new QGroupBox(tr("Introductions"), this))
     , m_suggestionsLabel(new QLabel(this))
     , m_requestsBox(new QGroupBox(tr("Friend requests"), this))
@@ -129,6 +129,9 @@ FriendsPage::FriendsPage(FriendsService *service, QWidget *parent)
     // --- Friend list ----------------------------------------------------
     m_proxy->setSourceModel(m_model);
     m_proxy->setSortRole(FriendsModel::SortRole);
+    // Connected after the model, which has the new name by then.
+    connect(m_service, &FriendsService::friendUpdated, this, &FriendsPage::sortRenamed);
+    connect(m_service, &FriendsService::friendsReset, this, &FriendsPage::sortRenamed);
     m_view->setModel(m_proxy);
     // A new name for the saved column widths since the name took the spare
     // width from the status, which the widths saved before would bring back.
@@ -414,6 +417,7 @@ void FriendsPage::renameSelected()
     if (!f)
         return;
     const QString id = f->id;
+    const QString before = f->displayName(), nickname = f->nickname;
     bool ok = false;
     const QString nick = QInputDialog::getText(
         this, tr("Rename Friend"),
@@ -423,10 +427,23 @@ void FriendsPage::renameSelected()
         QLineEdit::Normal, f->nickname, &ok);
     if (!ok)
         return;
+    m_renamed = nick.trimmed() == nickname ? QString() : id;
+    m_renamedFrom = before;
     m_service->renameFriend(id, nick, this, [this](const RpcError *e) {
-        if (e)
+        if (e) {
+            m_renamed.clear();
             showError(tr("Couldn't rename the friend."), e->message);
+        }
     });
+}
+
+void FriendsPage::sortRenamed()
+{
+    const Friend *f = m_renamed.isEmpty() ? nullptr : m_service->findFriend(m_renamed);
+    if (!f || f->displayName() == m_renamedFrom)
+        return;
+    m_renamed.clear();
+    m_proxy->resort();
 }
 
 void FriendsPage::limitsSelected()

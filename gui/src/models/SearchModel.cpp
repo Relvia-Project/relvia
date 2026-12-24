@@ -6,9 +6,13 @@
 
 #include <QLocale>
 
+#include <algorithm>
+#include <numeric>
+#include <utility>
+
 using namespace Qt::StringLiterals;
 
-// internalId: 0 for result rows, result row + 1 for copies.
+// internalId: 0 for result rows, the result's key (never 0) for copies.
 
 SearchModel::SearchModel(FriendsService *friends, QObject *parent)
     : QAbstractItemModel(parent)
@@ -74,8 +78,84 @@ void SearchModel::setResults(const SearchResults &results)
 {
     beginResetModel();
     m_results = results;
+    m_keys.resize(results.results.size());
+    std::iota(m_keys.begin(), m_keys.end(), quintptr(1));
+    setKeys();
     m_markCache.clear();
     endResetModel();
+}
+
+void SearchModel::setKeys()
+{
+    m_rowOfKey.clear();
+    for (int i = 0; i < m_keys.size(); ++i)
+        m_rowOfKey.insert(m_keys[i], i);
+}
+
+bool SearchModel::updateResults(const SearchResults &results)
+{
+    QHash<QString, const SearchResult *> next;
+    for (const SearchResult &r : results.results)
+        next.insert(r.hash, &r);
+    QList<SearchResult> &rows = m_results.results;
+    const auto kept = std::count_if(rows.begin(), rows.end(),
+                                    [&next](const SearchResult &r) { return next.contains(r.hash); });
+    if (kept != next.size())
+        return false;
+
+    m_markCache.clear();
+    for (int i = int(rows.size()) - 1; i >= 0; --i) {
+        if (next.contains(rows[i].hash))
+            continue;
+        beginRemoveRows({}, i, i);
+        rows.removeAt(i);
+        m_keys.removeAt(i);
+        setKeys();
+        endRemoveRows();
+    }
+
+    const auto same = [](const SearchLocation &a, const SearchLocation &b) {
+        return a.friendId == b.friendId && a.shareId == b.shareId && a.path == b.path && a.name == b.name;
+    };
+    for (int i = 0; i < rows.size(); ++i) {
+        SearchResult r = *next.value(rows[i].hash);
+        // The copies keep their order too, with new ones at the end.
+        const QList<SearchLocation> old = rows[i].locations;
+        const auto was = [&](const SearchLocation &l) {
+            return std::find_if(old.begin(), old.end(), [&](const SearchLocation &o) { return same(o, l); })
+                   - old.begin();
+        };
+        std::stable_sort(r.locations.begin(), r.locations.end(),
+                         [&](const SearchLocation &a, const SearchLocation &b) { return was(a) < was(b); });
+        const QModelIndex parent = index(i, 0);
+        const int children = rowCount(parent);
+        if (std::equal(old.begin(), old.end(), r.locations.begin(), r.locations.end(), same)) {
+            rows[i] = r;
+            if (children > 0)
+                Q_EMIT dataChanged(index(0, 0, parent), index(children - 1, ColumnCount - 1, parent));
+            continue;
+        }
+        if (children > 0) {
+            beginRemoveRows(parent, 0, children - 1);
+            rows[i].locations.clear();
+            endRemoveRows();
+        }
+        const QList<SearchLocation> copies = std::exchange(r.locations, {});
+        rows[i] = r;
+        if (copies.size() > 1) {
+            beginInsertRows(parent, 0, int(copies.size()) - 1);
+            rows[i].locations = copies;
+            endInsertRows();
+        } else {
+            rows[i].locations = copies;
+        }
+    }
+    m_results.total = results.total;
+    m_results.totalFiles = results.totalFiles;
+    m_results.elapsedMs = results.elapsedMs;
+    if (!rows.isEmpty())
+        Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
+    return true;
 }
 
 void SearchModel::clear()
@@ -87,7 +167,7 @@ const SearchResult *SearchModel::resultAt(const QModelIndex &index) const
 {
     if (!index.isValid() || index.model() != this)
         return nullptr;
-    const qsizetype row = index.internalId() == 0 ? index.row() : qsizetype(index.internalId() - 1);
+    const qsizetype row = index.internalId() == 0 ? index.row() : rowOfKey(index.internalId());
     return row >= 0 && row < m_results.results.size() ? &m_results.results[row] : nullptr;
 }
 
@@ -118,14 +198,15 @@ QModelIndex SearchModel::index(int row, int column, const QModelIndex &parent) c
     if (parent.internalId() != 0)
         return {};
     const SearchResult &r = m_results.results[parent.row()];
-    return row < r.locations.size() ? createIndex(row, column, quintptr(parent.row() + 1)) : QModelIndex();
+    return row < r.locations.size() ? createIndex(row, column, m_keys[parent.row()]) : QModelIndex();
 }
 
 QModelIndex SearchModel::parent(const QModelIndex &child) const
 {
     if (!child.isValid() || child.internalId() == 0)
         return {};
-    return createIndex(int(child.internalId() - 1), 0, quintptr(0));
+    const int row = rowOfKey(child.internalId());
+    return row < 0 ? QModelIndex() : createIndex(row, 0, quintptr(0));
 }
 
 int SearchModel::rowCount(const QModelIndex &parent) const

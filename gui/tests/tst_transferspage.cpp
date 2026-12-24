@@ -18,6 +18,7 @@
 #include <QTabWidget>
 #include <QTest>
 #include <QTreeView>
+#include <QTreeWidget>
 
 #include <cmath>
 #include <cstdlib>
@@ -113,6 +114,78 @@ private Q_SLOTS:
         QTRY_VERIFY(map->isVisible());
         m_list->selectionModel()->clear();
         QTRY_VERIFY(!map->isVisible());
+    }
+
+    // Uploads stay where they are while their speeds change and others
+    // finish, also when sorted by speed.
+    void uploadsStayInPlace()
+    {
+        auto *view = m_page->findChild<QTreeView *>(u"uploadsList"_s);
+        const auto names = [view] {
+            QStringList out;
+            for (int i = 0; i < view->model()->rowCount(); ++i)
+                out << view->model()->index(i, 0).data().toString();
+            return out;
+        };
+        const auto notify = [this](const QList<std::pair<QString, int>> &uploads) {
+            QJsonArray a;
+            for (const auto &[name, speed] : uploads)
+                a.append(QJsonObject{{"friend", "F1"}, {"name", name}, {"hash", name}, {"active", true},
+                                     {"bytesPerSec", speed}});
+            m_daemon->notifyAll(u"upload.progress"_s, QJsonObject{{"uploads", a}, {"bytesPerSec", 1}});
+        };
+        const auto speedOf = [this](const QString &name) {
+            for (const Upload &u : m_transfers->uploads()) {
+                if (u.name == name)
+                    return u.bytesPerSec;
+            }
+            return -1.0;
+        };
+        notify({{u"b"_s, 1}, {u"a"_s, 2}, {u"c"_s, 3}});
+        QTRY_COMPARE(names(), (QStringList{u"a"_s, u"b"_s, u"c"_s}));
+        view->sortByColumn(3, Qt::DescendingOrder); // Speed
+        QCOMPARE(names(), (QStringList{u"c"_s, u"a"_s, u"b"_s}));
+        notify({{u"a"_s, 5}, {u"b"_s, 9}, {u"c"_s, 4}});
+        QTRY_COMPARE(speedOf(u"b"_s), 9.0);
+        QCOMPARE(names(), (QStringList{u"c"_s, u"a"_s, u"b"_s}));
+        notify({{u"b"_s, 9}, {u"c"_s, 4}});
+        QTRY_COMPARE(names(), (QStringList{u"c"_s, u"b"_s}));
+        // A new one is sorted in.
+        notify({{u"d"_s, 6}, {u"b"_s, 9}, {u"c"_s, 4}});
+        QTRY_COMPARE(names(), (QStringList{u"b"_s, u"d"_s, u"c"_s}));
+    }
+
+    // The daemon lists the friends who sent most first: rows don't follow.
+    void sourcesStayInPlace()
+    {
+        QStringList order{u"F1"_s, u"F2"_s, u"F3"_s};
+        m_daemon->on("downloads.detail", [&](const QJsonValue &, bool &) {
+            QJsonArray sources;
+            for (const QString &id : std::as_const(order))
+                sources.append(QJsonObject{{"friend", id}, {"state", "active"}});
+            return QJsonObject{{"download", download()}, {"sources", sources}, {"map", ""}, {"cells", 0},
+                               {"peers", QJsonArray()}};
+        });
+        QTreeWidget *list = nullptr;
+        for (auto *t : m_page->findChildren<QTreeWidget *>()) {
+            if (t->accessibleName() == u"Sources"_s)
+                list = t;
+        }
+        QVERIFY(list);
+        const auto names = [list] {
+            QStringList out;
+            for (int i = 0; i < list->topLevelItemCount(); ++i)
+                out << list->topLevelItem(i)->text(0);
+            return out;
+        };
+        m_list->setCurrentIndex(m_list->model()->index(0, 0));
+        QTRY_COMPARE(names(), order);
+        order = {u"F3"_s, u"F2"_s, u"F1"_s};
+        const int calls = m_daemon->callCount(u"downloads.detail"_s);
+        QTRY_VERIFY(m_daemon->callCount(u"downloads.detail"_s) >= calls + 2);
+        QCOMPARE(names(), (QStringList{u"F1"_s, u"F2"_s, u"F3"_s}));
+        order = {u"F4"_s, u"F3"_s, u"F1"_s};
+        QTRY_COMPARE(names(), (QStringList{u"F1"_s, u"F3"_s, u"F4"_s}));
     }
 
     // The speeds are level with the tabs' text, not on the line under them.

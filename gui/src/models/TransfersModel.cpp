@@ -659,23 +659,35 @@ void UploadsModel::update()
         if (u.active)
             next.append(u);
     }
-    // The same uploads (the usual case, every second): update in place so
-    // selections survive.
-    const bool same = next.size() == m_uploads.size()
-                      && std::equal(next.begin(), next.end(), m_uploads.begin(),
-                                    [](const Upload &a, const Upload &b) {
-                                        return a.friendId == b.friendId && a.hash == b.hash
-                                               && a.shareId == b.shareId && a.path == b.path;
-                                    });
-    if (same) {
-        m_uploads = next;
-        if (!m_uploads.isEmpty())
-            Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
-        return;
+    // Rows are updated in place, whatever order the daemon lists them in, so
+    // selections survive and nothing moves.
+    const auto find = [](const QList<Upload> &list, const Upload &u) {
+        return std::find_if(list.begin(), list.end(), [&u](const Upload &o) {
+            return o.friendId == u.friendId && o.hash == u.hash && o.shareId == u.shareId && o.path == u.path;
+        });
+    };
+    for (int i = int(m_uploads.size()) - 1; i >= 0; --i) {
+        if (find(next, m_uploads.at(i)) != next.end())
+            continue;
+        beginRemoveRows({}, i, i);
+        m_uploads.removeAt(i);
+        endRemoveRows();
     }
-    beginResetModel();
-    m_uploads = next;
-    endResetModel();
+    QList<Upload> added;
+    for (const Upload &u : std::as_const(next)) {
+        const auto it = find(m_uploads, u);
+        if (it == m_uploads.end())
+            added.append(u);
+        else
+            m_uploads[it - m_uploads.begin()] = u;
+    }
+    if (!m_uploads.isEmpty())
+        Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
+    if (!added.isEmpty()) {
+        beginInsertRows({}, int(m_uploads.size()), int(m_uploads.size() + added.size()) - 1);
+        m_uploads.append(added);
+        endInsertRows();
+    }
 }
 
 const Upload *UploadsModel::uploadAt(const QModelIndex &index) const

@@ -47,6 +47,9 @@ public:
     const Mark &cachedMark(qsizetype row) const;
 
     void setResults(const SearchResults &results);
+    // The same search again: updates the rows in place, so they keep their
+    // order. Does nothing and returns false if there are new results.
+    bool updateResults(const SearchResults &results);
     void clear();
     const SearchResults &results() const { return m_results; }
 
@@ -74,6 +77,13 @@ private:
     QPointer<FriendsService> m_friends;
     std::function<QIcon(const QString &)> m_icons;
     std::function<Mark(const SearchResult &)> m_marks;
+    int rowOfKey(quintptr key) const { return m_rowOfKey.value(key, -1); }
+    void setKeys();
+
     SearchResults m_results;
+    // What identifies each result in its copies' indexes. Unlike the row, it
+    // stays the same when other results are removed.
+    QList<quintptr> m_keys;
+    QHash<quintptr, int> m_rowOfKey;
     mutable QList<std::optional<Mark>> m_markCache; // by result row
 };

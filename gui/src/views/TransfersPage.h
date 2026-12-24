@@ -9,13 +9,13 @@ class DownloadsModel;
 class FileActions;
 class FriendsService;
 class SharesService;
+class SteadySortProxy;
 class TransfersService;
 class UploadsModel;
 class QLabel;
 class QMenu;
 class QModelIndex;
 class QPushButton;
-class QSortFilterProxyModel;
 class QSplitter;
 class QStackedWidget;
 class QTimer;
@@ -70,7 +70,7 @@ private:
     FileActions *m_files;
     DownloadsModel *m_downloadsModel;
     UploadsModel *m_uploadsModel;
-    QSortFilterProxyModel *m_uploadsProxy;
+    SteadySortProxy *m_uploadsProxy;
     QTabWidget *m_tabs;
     QLabel *m_summary; // beside the tabs
     QStackedWidget *m_downloadsStack;

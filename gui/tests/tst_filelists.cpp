@@ -6,7 +6,9 @@
 #include "models/FriendsModel.h"
 #include "models/SearchModel.h"
 #include "models/StatusIcon.h"
+#include "models/SteadySortProxy.h"
 
+#include <QAbstractItemModelTester>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -217,6 +219,67 @@ private Q_SLOTS:
         QCOMPARE(asked, 3);
         m.clear();
         QCOMPARE(m.rowCount(), 0);
+    }
+
+    // The same search again, as friends come online: results and copies keep
+    // their places, whatever order the daemon returns them in.
+    void searchRefreshKeepsOrder()
+    {
+        const auto result = [](const QString &hash, int online, const QStringList &friends) {
+            SearchResult r;
+            r.hash = r.name = hash;
+            r.sources = r.copies = int(friends.size());
+            r.online = online;
+            for (const QString &f : friends) {
+                SearchLocation l;
+                l.friendId = f;
+                l.name = hash;
+                r.locations.append(l);
+            }
+            return r;
+        };
+        SearchModel m;
+        QAbstractItemModelTester tester(&m, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        SteadySortProxy proxy;
+        proxy.setSortRole(SearchModel::SortRole);
+        proxy.setSourceModel(&m);
+        const auto shown = [&proxy] {
+            QStringList out;
+            for (int i = 0; i < proxy.rowCount(); ++i) {
+                const QModelIndex p = proxy.index(i, 0);
+                out << p.data().toString();
+                for (int c = 0; c < proxy.rowCount(p); ++c)
+                    out << u"-"_s + proxy.index(c, SearchModel::SourcesColumn, p).data().toString().left(2);
+            }
+            return out;
+        };
+        const QString f1 = u"f1"_s, f2 = u"f2"_s, f3 = u"f3"_s;
+        m.setResults({{result(u"a"_s, 0, {f1}), result(u"b"_s, 1, {f1, f2}), result(u"c"_s, 2, {f1, f2})}, 3});
+        proxy.sort(SearchModel::SourcesColumn, Qt::DescendingOrder);
+        QCOMPARE(shown().first(), u"c"_s);
+        proxy.sort(-1);
+        const QStringList before{u"a"_s, u"b"_s, u"-f1"_s, u"-f2"_s, u"c"_s, u"-f1"_s, u"-f2"_s};
+        QCOMPARE(shown(), before);
+        const QPersistentModelIndex copy = m.index(1, 0, m.index(2, 0));
+
+        QVERIFY(m.updateResults({{result(u"c"_s, 0, {f2, f1}), result(u"b"_s, 2, {f2, f1}), result(u"a"_s, 1, {f1})}, 3}));
+        QCOMPARE(shown(), before);
+        QCOMPARE(m.resultAt(m.index(1, 0))->online, 2);
+
+        // One gone, and one with another copy.
+        QVERIFY(m.updateResults({{result(u"c"_s, 0, {f2, f1}), result(u"b"_s, 2, {f3, f2, f1})}, 2}));
+        QCOMPARE(shown(), (QStringList{u"b"_s, u"-f1"_s, u"-f2"_s, u"-f3"_s, u"c"_s, u"-f1"_s, u"-f2"_s}));
+        QVERIFY(copy.isValid());
+        QCOMPARE(m.resultAt(copy)->hash, u"c"_s);
+        QCOMPARE(m.parent(copy), m.index(1, 0));
+
+        // Down to a single copy, which needs no row of its own.
+        QVERIFY(m.updateResults({{result(u"c"_s, 0, {f2, f1}), result(u"b"_s, 1, {f3})}, 2}));
+        QCOMPARE(shown(), (QStringList{u"b"_s, u"c"_s, u"-f1"_s, u"-f2"_s}));
+
+        // New results: the caller fills the list again.
+        QVERIFY(!m.updateResults({{result(u"d"_s, 0, {f1})}, 1}));
+        QCOMPARE(m.rowCount(), 2);
     }
 
     // Alice shares files; Bob browses and searches them through the GUI's
